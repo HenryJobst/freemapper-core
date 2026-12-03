@@ -7,6 +7,12 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.35.0]
+
+### Hinzugefügt
+
+- `freemapper-georef` und `freemapper-contract` unterstützen ETRS89 / UTM 29N, 30N und 31N für Karten in Großbritannien (ADR 0048).
+
 ## [0.34.0] - 2026-11-28
 
 ### Hinzugefügt

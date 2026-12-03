@@ -25,7 +25,7 @@ pub enum Rule {
     ScaleAllowed,
     /// `scale_denominator` equals the scale of the map.
     ScaleMatchesMap,
-    /// `crs` is 25832 or 25833.
+    /// `crs` is an ETRS89 / UTM zone supported by the suite.
     CrsKnown,
     /// The CRS text of the map is `+init=epsg:<crs>`.
     CrsText,
@@ -61,7 +61,7 @@ pub struct Violation {
     pub detail: String,
 }
 
-const CRS_CODES: [u32; 2] = [25832, 25833];
+const CRS_CODES: std::ops::RangeInclusive<u32> = 25829..=25834;
 
 /// Checks a map (OOM XML) and its sidecar (the text of `freemapper.toml`) against the rules. A map or
 /// sidecar that cannot be read at all is an error; everything else comes back as violations.
@@ -312,7 +312,16 @@ mod tests {
     }
 
     #[test]
-    fn a_crs_outside_the_two_zones_is_reported() {
+    fn british_utm_zones_are_valid_map_coordinates() {
+        for epsg in [25829, 25830, 25831] {
+            let map = test_map(1000, &format!("+init=epsg:{epsg}"), &good_parts());
+            let sidecar = sidecar_with("crs", &format!("crs = {epsg}"));
+            assert_eq!(rules(&map, &sidecar), [], "EPSG:{epsg}");
+        }
+    }
+
+    #[test]
+    fn a_crs_outside_supported_zones_is_reported() {
         let map = test_map(1000, "+init=epsg:4326", &good_parts());
         let sidecar = sidecar_with("crs", "crs = 4326");
         assert_eq!(rules(&map, &sidecar), [Rule::CrsKnown]);

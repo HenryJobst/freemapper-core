@@ -7,6 +7,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.35.0]
+
+### Added
+
+- `freemapper-georef` and `freemapper-contract` support ETRS89 / UTM zones 29N, 30N and 31N for maps in Great Britain (ADR 0048).
+
 ## [0.34.0] - 2026-11-28
 
 ### Added

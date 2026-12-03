@@ -76,9 +76,15 @@ pub const EPSG_UTM33: u32 = 25833;
 /// Central meridian of UTM zone 33 in degrees (zone 32: 9°).
 use crate::tm::{GRS80, Projected, TransverseMercator};
 
-/// A projected CRS freemapper works in: ETRS89 / UTM zone 32N, 33N or 34N.
+/// A projected CRS freemapper works in: ETRS89 / UTM zones 29N through 34N.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Crs {
+    /// EPSG:25829, western Scotland.
+    Utm29,
+    /// EPSG:25830, most of Great Britain.
+    Utm30,
+    /// EPSG:25831, eastern Great Britain.
+    Utm31,
     /// EPSG:25832, Saxony-Anhalt, Hamburg, Thuringia, Hesse.
     Utm32,
     /// EPSG:25833, Brandenburg, Berlin, Saxony.
@@ -89,15 +95,14 @@ pub enum Crs {
 
 impl Crs {
     pub fn epsg(self) -> u32 {
-        match self {
-            Self::Utm32 => 25832,
-            Self::Utm33 => EPSG_UTM33,
-            Self::Utm34 => 25834,
-        }
+        25800 + u32::from(self.utm_zone())
     }
 
     pub fn from_epsg(epsg: u32) -> Option<Self> {
         match epsg {
+            25829 => Some(Self::Utm29),
+            25830 => Some(Self::Utm30),
+            25831 => Some(Self::Utm31),
             25832 => Some(Self::Utm32),
             EPSG_UTM33 => Some(Self::Utm33),
             25834 => Some(Self::Utm34),
@@ -105,19 +110,27 @@ impl Crs {
         }
     }
 
-    /// UTM zone number: 32, 33 or 34.
+    /// UTM zone number.
     pub fn utm_zone(self) -> u8 {
         match self {
+            Self::Utm29 => 29,
+            Self::Utm30 => 30,
+            Self::Utm31 => 31,
             Self::Utm32 => 32,
             Self::Utm33 => 33,
             Self::Utm34 => 34,
         }
     }
 
-    /// The zone of `p` by its longitude: below 12° E zone 32, from 12° to below 18° zone 33, from 18°
-    /// zone 34. The three zones freemapper knows; a position farther away still gets the nearest.
+    /// The UTM zone of the longitude, limited to zones 29 through 34.
     pub fn for_position(p: LatLon) -> Self {
-        if p.lon < 12.0 {
+        if p.lon < -6.0 {
+            Self::Utm29
+        } else if p.lon < 0.0 {
+            Self::Utm30
+        } else if p.lon < 6.0 {
+            Self::Utm31
+        } else if p.lon < 12.0 {
             Self::Utm32
         } else if p.lon < 18.0 {
             Self::Utm33
@@ -448,8 +461,35 @@ mod tests {
     }
 
     #[test]
+    fn great_britain_projects_to_the_local_etrs89_utm_zone() {
+        // Reference positions from PROJ (EPSG:4258 to EPSG:25829, 25830 and 25831).
+        for (lat, lon, epsg, easting, northing) in [
+            (57.9, -6.9, 25829, 624_463.079_371, 6_419_509.481_213),
+            (51.5, -0.1, 25830, 701_277.665_129, 5_709_417.124_724),
+            (52.6, 1.3, 25831, 384_865.208_484, 5_829_132.413_784),
+        ] {
+            let position = LatLon { lat, lon };
+            let crs = Crs::for_position(position);
+            assert_eq!(crs.epsg(), epsg);
+            assert_eq!(Crs::from_epsg(epsg), Some(crs));
+            let projected = crs.forward(position);
+            assert!((projected.easting - easting).abs() < 0.001);
+            assert!((projected.northing - northing).abs() < 0.001);
+            let restored = crs.inverse(projected).unwrap();
+            assert!((restored.lat - lat).abs() < 1e-8);
+            assert!((restored.lon - lon).abs() < 1e-8);
+        }
+    }
+
+    #[test]
     fn for_position_picks_the_zone_by_longitude() {
         let at = |lon| Crs::for_position(LatLon { lat: 52.0, lon });
+        assert_eq!(at(-6.01), Crs::Utm29);
+        assert_eq!(at(-6.0), Crs::Utm30);
+        assert_eq!(at(-0.01), Crs::Utm30);
+        assert_eq!(at(0.0), Crs::Utm31);
+        assert_eq!(at(5.99), Crs::Utm31);
+        assert_eq!(at(6.0), Crs::Utm32);
         assert_eq!(at(11.99), Crs::Utm32);
         assert_eq!(at(12.0), Crs::Utm33);
         assert_eq!(at(17.99), Crs::Utm33);
