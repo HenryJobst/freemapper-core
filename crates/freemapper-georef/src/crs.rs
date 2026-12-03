@@ -484,6 +484,12 @@ mod tests {
     #[test]
     fn for_position_picks_the_zone_by_longitude() {
         let at = |lon| Crs::for_position(LatLon { lat: 52.0, lon });
+        assert_eq!(at(-6.01), Crs::Utm29);
+        assert_eq!(at(-6.0), Crs::Utm30);
+        assert_eq!(at(-0.01), Crs::Utm30);
+        assert_eq!(at(0.0), Crs::Utm31);
+        assert_eq!(at(5.99), Crs::Utm31);
+        assert_eq!(at(6.0), Crs::Utm32);
         assert_eq!(at(11.99), Crs::Utm32);
         assert_eq!(at(12.0), Crs::Utm33);
         assert_eq!(at(17.99), Crs::Utm33);
