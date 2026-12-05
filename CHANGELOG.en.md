@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-05
+
 ### Added
 
 - `freemapper-course`: `read_ppen_with_variations` also reads the forks and loops of a Purple Pen course as a `VariationCourse`, with `RefusedCourse` and `VariationError` for courses it cannot read. `VariationCourse` counts the variations without listing them (`count`), gives variation codes by Purple Pen's rule (`codes`, `first_codes`, `variation_path`) and turns a code into an ordinary course `<course> <code>` with `expand`. `share_specials` and `variation_name` come with it (ADR 0049).

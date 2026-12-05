@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.36.0] - 2026-12-05
+
 ### Hinzugefügt
 
 - `freemapper-course`: `read_ppen_with_variations` liest zusätzlich die Gabeln und Schleifen einer Purple-Pen-Bahn als `VariationCourse`, mit `RefusedCourse` und `VariationError` für Bahnen, die er nicht lesen kann. `VariationCourse` zählt die Varianten ohne Aufzählung (`count`), gibt Variantencodes nach Purple Pens Regel (`codes`, `first_codes`, `variation_path`) und macht aus einem Code mit `expand` eine gewöhnliche Bahn `<Bahn> <Code>`. Dazu `share_specials` und `variation_name` (Entscheidung 0049).
