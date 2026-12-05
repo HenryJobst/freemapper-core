@@ -17,8 +17,8 @@
 //!
 //! The reader accepts some shapes that no Purple Pen sample shows with expected codes. For these the
 //! letters rest on Purple Pen's rule as its source states it, not on a sample: a loop inside a branch
-//! other than the one the trunk arrives at, loops in sequence, a fork followed by a loop on the trunk, and
-//! a loop at the start of the course.
+//! other than the one the trunk arrives at, loops in sequence and a fork followed by a loop on the trunk.
+//! (A loop at the start of the course is refused: [`super::Shape::LoopAtStart`].)
 
 use super::{SplitKind, VariationCourse};
 
@@ -30,8 +30,10 @@ const LETTERS: &[u8; 52] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy
 
 /// Why a code cannot be resolved or the codes cannot be listed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum CodeError {
-    /// The course has no variation with this code. Codes compare case-sensitively.
+    /// The course has no variation with this code. Codes compare case-sensitively. `code` is the string the
+    /// caller passed, unchanged and of any length: a caller that shows it caps its length first.
     #[error("the course {course:?} has no variation {code:?}")]
     Unknown {
         /// The course's name.

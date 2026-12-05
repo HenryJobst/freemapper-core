@@ -12,7 +12,7 @@
 //! Letters and codes must match Purple Pen's exactly, and Purple Pen's own sample files with their expected
 //! codes are the test. A course whose shape no sample shows is refused with
 //! [`VariationError::Unverified`]: a loop inside a loop body, two forks in one loop body, a split inside a
-//! fork inside a loop body, deeper nesting, and a loop at the end of the course. [`VariationCourse::count`],
+//! fork inside a loop body, deeper nesting, and a loop at the start or at the end of the course. [`VariationCourse::count`],
 //! [`VariationCourse::codes`] and [`VariationCourse::variation_path`] give the variations.
 //!
 //! Purple Pen's structure (`src/PurplePenCore/EventDB.cs`, `QueryEvent.cs`, commit
@@ -45,30 +45,31 @@ pub const MAX_SPLIT_DEPTH: usize = 16;
 /// Why a variation course cannot be walked. Each case refuses one course; the other courses of the file
 /// read as before. `id` is a course-control id, or a control id for [`VariationError::Control`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum VariationError {
     /// The `variation` attribute of course-control `id` is neither `fork` nor `loop`.
-    #[error("the variation of course-control {id} is {value:?}, not fork or loop")]
+    #[error("a course-control has the variation {value:?}, which is neither fork nor loop")]
     UnknownKind { id: i64, value: String },
     /// A split without `variation-end`.
-    #[error("course-control {id} has a variation but no variation-end")]
+    #[error("a fork or loop has no end")]
     MissingEnd { id: i64 },
     /// A split without a list of members, with an entry that is no number, or a loop with no body.
-    #[error("course-control {id} has a variation but no usable list of branches")]
+    #[error("a fork or loop has no usable list of branches")]
     MissingBranches { id: i64 },
     /// `<variation>` entries on a course-control that has no `variation` attribute.
-    #[error("course-control {id} lists branches but has no variation")]
+    #[error("a course-control lists branches but is not a fork or loop")]
     BranchesWithoutVariation { id: i64 },
     /// A course-control that a link or list names but the file does not define (id 0: the course has none).
-    #[error("course-control {id} is used but not defined")]
+    #[error("the course uses a course-control that the file does not define")]
     Undefined { id: i64 },
     /// The members of a group disagree on kind, end or list, or the trunk arrives at the wrong member.
-    #[error("the members of the group at course-control {id} disagree on kind, end or list")]
+    #[error("the branches of a fork or loop disagree on kind, end or list")]
     Mismatch { id: i64 },
     /// A branch that never reaches the end of its group, or that runs in a circle.
-    #[error("a branch at course-control {id} never reaches the end of its group")]
+    #[error("a branch never reaches the end of its fork or loop")]
     Unreachable { id: i64 },
     /// A course-control that two branches, or a branch and the trunk, both pass.
-    #[error("course-control {id} is used twice")]
+    #[error("a course-control is used twice")]
     UsedTwice { id: i64 },
     /// More branch starts than letters ([`MAX_BRANCH_LETTERS`]).
     #[error("the course has more than {MAX_BRANCH_LETTERS} branches")]
@@ -77,13 +78,16 @@ pub enum VariationError {
     #[error("forks and loops are nested deeper than {MAX_SPLIT_DEPTH} levels")]
     TooDeep,
     /// A structure whose letters no Purple Pen sample confirms; refused rather than guessed.
-    #[error("the structure {shape} is not verified against Purple Pen's letters")]
-    Unverified { shape: &'static str },
+    #[error("{shape} is not verified against Purple Pen's letters")]
+    Unverified {
+        /// The shape.
+        shape: Shape,
+    },
     /// A score course with a split.
     #[error("a score course cannot have forks or loops")]
     Score,
     /// A control that is not defined or has no location; `id` is the control id.
-    #[error("control {id} is not defined or has no location")]
+    #[error("a control of the course is not defined or has no location")]
     Control { id: i64 },
     /// More course-controls than [`MAX_STOPS_PER_COURSE`].
     #[error("the course has more than {MAX_STOPS_PER_COURSE} stops")]
@@ -91,6 +95,38 @@ pub enum VariationError {
     /// The course would exceed the point or text budget the variation courses of one file share.
     #[error("the course is too large to read together with the others")]
     TooLarge,
+}
+
+/// A shape of forks and loops that no Purple Pen sample shows with expected codes and whose letters the
+/// source does not settle, so the reader refuses it ([`VariationError::Unverified`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Shape {
+    /// A loop inside the body of a loop.
+    LoopInLoopBody,
+    /// Two forks one after the other in one loop body.
+    TwoForksInLoopBody,
+    /// A fork or loop inside a fork inside a loop body.
+    SplitInForkInLoopBody,
+    /// Forks and loops nested deeper than in the samples.
+    DeepNesting,
+    /// A loop whose exit is the last course-control.
+    LoopAtEnd,
+    /// A loop whose exit is the first course-control.
+    LoopAtStart,
+}
+
+impl std::fmt::Display for Shape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Shape::LoopInLoopBody => "a loop inside a loop body",
+            Shape::TwoForksInLoopBody => "two forks in one loop body",
+            Shape::SplitInForkInLoopBody => "a fork or loop inside a fork inside a loop body",
+            Shape::DeepNesting => "forks and loops nested deeper than in Purple Pen's samples",
+            Shape::LoopAtEnd => "a loop at the end of the course",
+            Shape::LoopAtStart => "a loop at the start of the course",
+        })
+    }
 }
 
 /// The variation courses of one file, in course order.
@@ -107,6 +143,10 @@ pub struct Variations {
 pub struct RefusedCourse {
     /// The course's name.
     pub name: String,
+    /// The position in `RawEvent::courses` the course would have had.
+    pub index: usize,
+    /// The course's print scale, as for [`crate::Course::print_scale_hint`].
+    pub print_scale_hint: Option<u32>,
     /// Why it cannot be walked.
     pub error: VariationError,
 }
@@ -272,13 +312,13 @@ pub(crate) fn link(raw: Vec<RawNode>) -> Result<(Vec<Node>, Vec<Split>), Variati
 /// sequence are shown on the trunk and inside a fork branch; a loop body holds at most one fork. `around`
 /// are the kinds of the groups whose branches hold the new split, outermost first. Anything else returns
 /// the shape that is not verified.
-fn unverified_shape(around: &[SplitKind], kind: SplitKind) -> Option<&'static str> {
+fn unverified_shape(around: &[SplitKind], kind: SplitKind) -> Option<Shape> {
     use SplitKind::{Fork, Loop};
     match (around, kind) {
         ([] | [Fork], _) | ([Loop] | [Fork, Loop], Fork) => None,
-        (_, Loop) if around.contains(&Loop) => Some("a loop inside a loop body"),
-        ([.., Loop, Fork], _) => Some("a fork or loop inside a fork inside a loop body"),
-        _ => Some("forks and loops nested deeper than in Purple Pen's samples"),
+        (_, Loop) if around.contains(&Loop) => Some(Shape::LoopInLoopBody),
+        ([.., Loop, Fork], _) => Some(Shape::SplitInForkInLoopBody),
+        _ => Some(Shape::DeepNesting),
     }
 }
 
@@ -291,7 +331,7 @@ struct Walker {
     /// The kinds of the groups whose branch the walk is in, outermost first.
     around: Vec<SplitKind>,
     /// The first shape the walk found that no Purple Pen sample confirms.
-    unverified: Option<&'static str>,
+    unverified: Option<Shape>,
 }
 
 impl Walker {
@@ -312,7 +352,7 @@ impl Walker {
 
     /// Records the first shape no sample confirms; the walk goes on so that a broken structure later in
     /// the course is still reported as such.
-    fn unverified(&mut self, shape: Option<&'static str>) {
+    fn unverified(&mut self, shape: Option<Shape>) {
         if self.unverified.is_none() {
             self.unverified = shape;
         }
@@ -388,7 +428,11 @@ impl Walker {
         }
         self.unverified(unverified_shape(&self.around, kind));
         if kind == SplitKind::Loop && self.nodes[n].next.is_none() {
-            self.unverified(Some("a loop at the end of the course"));
+            self.unverified(Some(Shape::LoopAtEnd));
+        }
+        // Purple Pen's rule gives the letters, but no sample starts with a loop and the exit as first stop.
+        if kind == SplitKind::Loop && self.around.is_empty() && n == 0 {
+            self.unverified(Some(Shape::LoopAtStart));
         }
         let at = self.splits.len();
         self.splits.push(Split {
@@ -415,7 +459,7 @@ impl Walker {
             }
             let inner = self.chain(rest, Some(end), depth + 1)?;
             if kind == SplitKind::Loop && inner > 1 {
-                self.unverified(Some("two forks in one loop body"));
+                self.unverified(Some(Shape::TwoForksInLoopBody));
             }
         }
         self.around.pop();

@@ -6,7 +6,7 @@ use freemapper_course::model::{ControlKind, CourseNote, MAX_STOPS_PER_COURSE};
 use std::collections::BTreeSet;
 
 use freemapper_course::variation::{
-    CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, VariationCourse,
+    CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, Shape, VariationCourse,
     VariationError, Variations, share_specials, variation_name,
 };
 use freemapper_course::{
@@ -509,7 +509,7 @@ fn nesting_beyond_the_depth_limit_is_too_deep_and_below_it_unverified() {
     // A fork inside a fork is what Purple Pen's samples show (relay.ppen `NestedBranch`); a third level is not.
     assert_eq!(nested(2).accepted().index, 1);
     nested(MAX_SPLIT_DEPTH as i64).refused(VariationError::Unverified {
-        shape: "forks and loops nested deeper than in Purple Pen's samples",
+        shape: Shape::DeepNesting,
     });
     nested(MAX_SPLIT_DEPTH as i64 + 1).refused(VariationError::TooDeep);
 }
@@ -840,7 +840,7 @@ fn shapes_no_sample_shows_are_refused() {
         c
     });
     d.clone().refused(VariationError::Unverified {
-        shape: "a loop inside a loop body",
+        shape: Shape::LoopInLoopBody,
     });
     // The first shape on the walk is the one named: the outer loop ends the course, then its body holds
     // a loop.
@@ -849,7 +849,7 @@ fn shapes_no_sample_shows_are_refused() {
         c
     })
     .refused(VariationError::Unverified {
-        shape: "a loop at the end of the course",
+        shape: Shape::LoopAtEnd,
     });
 
     // A fork inside a fork inside a loop body.
@@ -864,7 +864,7 @@ fn shapes_no_sample_shows_are_refused() {
         c
     });
     d.refused(VariationError::Unverified {
-        shape: "a fork or loop inside a fork inside a loop body",
+        shape: Shape::SplitInForkInLoopBody,
     });
 
     // Two forks one after the other in one loop body.
@@ -883,7 +883,7 @@ fn shapes_no_sample_shows_are_refused() {
             c
         });
     d.refused(VariationError::Unverified {
-        shape: "two forks in one loop body",
+        shape: Shape::TwoForksInLoopBody,
     });
 
     // A loop whose exit is the last course-control.
@@ -893,7 +893,7 @@ fn shapes_no_sample_shows_are_refused() {
             c
         })
         .refused(VariationError::Unverified {
-            shape: "a loop at the end of the course",
+            shape: Shape::LoopAtEnd,
         });
 }
 
@@ -1130,4 +1130,62 @@ fn local_real_file() {
     for (i, r) in v.refused.iter().enumerate() {
         println!("refused {i}: {:?}", r.error);
     }
+}
+
+#[test]
+fn a_loop_at_the_start_of_the_course_is_refused() {
+    // The exit of the loop is the first course-control: no Purple Pen sample starts like this.
+    let m = [3, 4];
+    doc(vec![
+        cc(3, 3, 7).lp(3, &m),
+        cc(4, 3, 8).lp(3, &m),
+        cc(8, 4, 3),
+        cc(7, 7, 0),
+    ])
+    .refused(VariationError::Unverified {
+        shape: Shape::LoopAtStart,
+    });
+    // The same loop after one plain stop is accepted.
+    doc(vec![
+        cc(1, 1, 3),
+        cc(3, 3, 7).lp(3, &m),
+        cc(4, 3, 8).lp(3, &m),
+        cc(8, 4, 3),
+        cc(7, 7, 0),
+    ])
+    .accepted();
+    assert!(Shape::LoopAtStart.to_string().contains("start"));
+}
+
+#[test]
+fn a_loop_of_52_bodies_is_the_most_and_53_are_refused() {
+    loop_of(MAX_BRANCH_LETTERS as i64).accepted();
+    loop_of(MAX_BRANCH_LETTERS as i64 + 1).refused(VariationError::TooManyBranches);
+}
+
+#[test]
+fn a_refused_course_keeps_its_place_and_print_scale() {
+    let d = lp3().edit(3, |mut c| {
+        c.next = None;
+        c
+    });
+    let xml = d.xml().replace(
+        "<name>Gabel</name>",
+        "<name>Gabel</name><options print-scale=\"7500\"/>",
+    );
+    let (ev, v) = read_ppen_with_variations(xml.as_bytes()).unwrap();
+    assert_eq!(ev.courses.len(), 1);
+    assert_eq!(v.refused.len(), 1);
+    assert_eq!(v.refused[0].index, 1);
+    assert_eq!(v.refused[0].print_scale_hint, Some(7500));
+    // A readable course of the same file has the same fields.
+    let ok = lp3().xml().replace(
+        "<name>Gabel</name>",
+        "<name>Gabel</name><options print-scale=\"7500\"/>",
+    );
+    let (_, v) = read_ppen_with_variations(ok.as_bytes()).unwrap();
+    assert_eq!(
+        (v.courses[0].index, v.courses[0].print_scale_hint),
+        (1, Some(7500))
+    );
 }

@@ -946,8 +946,8 @@ impl State {
                 if let Some((_, c)) = self.cc.as_mut() {
                     let split = c.split.get_or_insert_with(PSplit::default);
                     match member {
-                        // One entry more than a loop of the most branches has.
-                        _ if split.members.len() > MAX_BRANCH_LETTERS + 1 => split.overflow = true,
+                        // A loop of the most branches lists its exit and that many bodies; one entry more overflows.
+                        _ if split.members.len() > MAX_BRANCH_LETTERS => split.overflow = true,
                         Some(m) => split.members.push(m),
                         None => split.bad_entry = true,
                     }
@@ -1370,6 +1370,8 @@ impl State {
                         Ok(v) => variation_courses.courses.push(v),
                         Err(error) => variation_courses.refused.push(RefusedCourse {
                             name: pc.name.clone(),
+                            index: place.0,
+                            print_scale_hint: pc.print_scale.and_then(scale),
                             error,
                         }),
                     }

@@ -52,7 +52,7 @@ pub use ppen::write::{
 };
 pub use ppen::{course_obj_ratio, read_ppen, read_ppen_with_variations};
 pub use variation::{
-    CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, RefusedCourse,
+    CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, RefusedCourse, Shape,
     VariationCourse, VariationError, Variations, share_specials, variation_name,
 };
 
