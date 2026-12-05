@@ -2,7 +2,7 @@
 
 //! The fork and loop graph of Purple Pen courses (ADR 0048).
 
-use freemapper_course::model::{CourseNote, MAX_STOPS_PER_COURSE};
+use freemapper_course::model::{ControlKind, CourseNote, MAX_STOPS_PER_COURSE};
 use std::collections::BTreeSet;
 
 use freemapper_course::variation::{
@@ -956,7 +956,9 @@ fn codes_that_differ_only_in_case_keep_byte_order() {
 
 /// `Gabel` is a fork whose branch A passes controls 2, 3 (with a number position) and 5; `Gabel A` is the
 /// plain course with the same stops. The leg from control 3 to 5 bends and is flagged, control 5 has circle
-/// gaps, and course-control 7 is a map exchange that flips the map.
+/// gaps, course-controls 4 (a branch control) and 7 (the join) are map exchanges that flip the map, control 7
+/// is a map exchange of its own kind between the join and the finish (its legs are marked routes by Purple
+/// Pen's rule), and the finish has the symbol 14.1.
 fn fork_and_its_plain_twin() -> String {
     "<course-scribe-event><event id=\"1\"><title>T</title><map kind=\"none\" scale=\"10000\"></map></event>\
      <control id=\"1\" kind=\"start\"><location x=\"0\" y=\"0\"/></control>\
@@ -965,7 +967,8 @@ fn fork_and_its_plain_twin() -> String {
      <control id=\"4\" kind=\"normal\"><code>33</code><location x=\"20\" y=\"-10\"/></control>\
      <control id=\"5\" kind=\"normal\"><code>34</code><location x=\"30\" y=\"0\"/>\
        <circle-gaps scale=\"10000\">10:20</circle-gaps></control>\
-     <control id=\"6\" kind=\"finish\"><location x=\"40\" y=\"0\"/></control>\
+     <control id=\"6\" kind=\"finish\"><location x=\"40\" y=\"0\"/><description box=\"all\" iof-2004-ref=\"14.1\"/></control>\
+     <control id=\"7\" kind=\"map-exchange\"><location x=\"35\" y=\"0\"/></control>\
      <leg id=\"1\" start-control=\"3\" end-control=\"5\"><flagging kind=\"all\"/>\
        <bends><location x=\"25\" y=\"9\"/></bends></leg>\
      <course id=\"1\" kind=\"normal\" order=\"1\"><name>Gabel</name><secondary-title>Zwei</secondary-title>\
@@ -977,14 +980,16 @@ fn fork_and_its_plain_twin() -> String {
        <variation course-control=\"2\"/><variation course-control=\"3\"/></course-control>\
      <course-control id=\"3\" control=\"2\" variation=\"fork\" variation-end=\"7\"><next course-control=\"5\"/>\
        <variation course-control=\"2\"/><variation course-control=\"3\"/></course-control>\
-     <course-control id=\"4\" control=\"3\"><next course-control=\"7\"/><number-location x=\"1\" y=\"2\"/></course-control>\
+     <course-control id=\"4\" control=\"3\" map-exchange=\"true\" map-flip=\"true\"><next course-control=\"7\"/><number-location x=\"1\" y=\"2\"/></course-control>\
      <course-control id=\"5\" control=\"4\"><next course-control=\"7\"/></course-control>\
-     <course-control id=\"7\" control=\"5\"><next course-control=\"8\"/></course-control>\
+     <course-control id=\"7\" control=\"5\" map-exchange=\"true\" map-flip=\"true\"><next course-control=\"9\"/></course-control>\
+     <course-control id=\"9\" control=\"7\"><next course-control=\"8\"/></course-control>\
      <course-control id=\"8\" control=\"6\"/>\
      <course-control id=\"101\" control=\"1\"><next course-control=\"102\"/></course-control>\
      <course-control id=\"102\" control=\"2\"><next course-control=\"103\"/></course-control>\
-     <course-control id=\"103\" control=\"3\"><next course-control=\"104\"/><number-location x=\"1\" y=\"2\"/></course-control>\
-     <course-control id=\"104\" control=\"5\"><next course-control=\"105\"/></course-control>\
+     <course-control id=\"103\" control=\"3\" map-exchange=\"true\" map-flip=\"true\"><next course-control=\"104\"/><number-location x=\"1\" y=\"2\"/></course-control>\
+     <course-control id=\"104\" control=\"5\" map-exchange=\"true\" map-flip=\"true\"><next course-control=\"106\"/></course-control>\
+     <course-control id=\"106\" control=\"7\"><next course-control=\"105\"/></course-control>\
      <course-control id=\"105\" control=\"6\"/>\
      </course-scribe-event>"
         .to_string()
@@ -996,7 +1001,12 @@ fn expanded_course_equals_plain_course_with_its_path() {
     assert!(v.refused.is_empty(), "{:?}", v.refused);
     let plain = ev.courses.iter().find(|c| c.name == "Gabel A").unwrap();
     // Not a vacuous comparison: the twin has the details the expansion must carry over.
-    assert_eq!(plain.stops.len(), 5);
+    assert_eq!(plain.stops.len(), 6);
+    assert_eq!(plain.stops[2].kind, Some(ControlKind::MapExchange));
+    assert!(plain.stops[2].map_flip && plain.stops[3].map_flip);
+    // Marked by flagging (3 to 5), by the exchange (5 to 7) and by the finish symbol (7 to 6).
+    let marked: Vec<_> = plain.legs.iter().map(|l| l.marked_route).collect();
+    assert_eq!(marked, [false, false, true, true, true]);
     assert!(plain.stops[2].number_text_at.is_some());
     assert!(plain.legs[2].marked_route);
     assert_eq!(plain.legs[2].bends.len(), 1);
@@ -1017,7 +1027,13 @@ fn expanded_course_equals_plain_course_with_its_path() {
 
 #[test]
 fn loop_expansion_visits_the_centre_each_time() {
-    let c = course_of("loop.ppen", "Schleife");
+    // A bend on the leg from 44 back to the centre 42 shows that legs follow the path through the exit.
+    let src = text("loop.ppen").replace(
+        "</course-scribe-event>",
+        "<leg id=\"1\" start-control=\"5\" end-control=\"3\"><bends><location x=\"25\" y=\"5\"/></bends></leg></course-scribe-event>",
+    );
+    let (_, v) = read(&src);
+    let c = v.courses.into_iter().next().unwrap();
     let x = c.expand("BCA").unwrap();
     let codes: Vec<_> = x.stops.iter().map(|s| s.control.as_str()).collect();
     assert_eq!(
@@ -1027,6 +1043,8 @@ fn loop_expansion_visits_the_centre_each_time() {
         ]
     );
     assert_eq!(x.legs.len(), x.stops.len() - 1);
+    let bends: Vec<_> = x.legs.iter().map(|l| l.bends.len()).collect();
+    assert_eq!(bends, [0, 0, 0, 1, 0, 0, 0, 0, 0]);
     assert_eq!(x.name, "Schleife BCA");
     assert_eq!(x.family.as_deref(), Some("Schleife"));
     assert_eq!(x.length_m, None);

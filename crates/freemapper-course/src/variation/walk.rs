@@ -49,6 +49,18 @@ pub enum CodeError {
         /// [`MAX_VARIATIONS_LISTED`].
         cap: usize,
     },
+    /// The variation has more stops than [`crate::model::MAX_STOPS_PER_COURSE`]. A course the reader
+    /// accepts has at most that many course-controls and a route passes each once, so this guards the
+    /// expansion rather than a case the reader lets through.
+    #[error("the variation {code:?} of the course {course:?} has more than {cap} stops")]
+    TooLong {
+        /// The course's name.
+        course: String,
+        /// The code asked for.
+        code: String,
+        /// [`crate::model::MAX_STOPS_PER_COURSE`].
+        cap: usize,
+    },
 }
 
 impl VariationCourse {

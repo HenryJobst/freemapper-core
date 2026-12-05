@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use super::{CodeError, SplitKind, VariationCourse, make_leg};
-use crate::model::{Course, CourseFilter, RawPoint, Special};
+use crate::model::{Course, CourseFilter, MAX_STOPS_PER_COURSE, RawPoint, Special};
 
 /// The name a variation sheet carries: `"<course> <code>"`.
 pub fn variation_name(course: &str, code: &str) -> String {
@@ -30,7 +30,13 @@ impl VariationCourse {
     /// The variation `code` as an ordinary course, as the plain reader would give it for a course with
     /// these stops: the name is `"<course> <code>"`, the family the course's name, and the stops, legs and
     /// circle gaps are those of the path. The length is left out (a sheet measures it along the path).
-    /// A code the course does not have is [`CodeError::Unknown`].
+    /// A code the course does not have is [`CodeError::Unknown`], a route past
+    /// [`MAX_STOPS_PER_COURSE`] stops [`CodeError::TooLong`].
+    ///
+    /// Purple Pen's note about a partly flagged leg (the reader's `CourseNote::UnknownElement`) is not
+    /// repeated here: the expansion has no note list, and the plain reader already noted it once for the
+    /// file. Each leg copies its bends and gaps; the copies are bounded by the number of stops, which is
+    /// bounded by the course-controls the reader accepted.
     pub fn expand(&self, code: &str) -> Result<Course<RawPoint>, CodeError> {
         let path = self.variation_path(code)?;
         let mut chosen = path.into_iter();
@@ -49,6 +55,7 @@ impl VariationCourse {
                 n
             };
             visited.push(at);
+            self.check_len(visited.len(), code)?;
             cur = self.nodes[at].next;
         }
         let stops = visited
@@ -76,6 +83,18 @@ impl VariationCourse {
             course_obj_ratio: self.course_obj_ratio,
             secondary_title: self.secondary_title.clone(),
         })
+    }
+
+    /// Refuses a route of `len` stops past [`MAX_STOPS_PER_COURSE`].
+    fn check_len(&self, len: usize, code: &str) -> Result<(), CodeError> {
+        if len > MAX_STOPS_PER_COURSE {
+            return Err(CodeError::TooLong {
+                course: self.name.clone(),
+                code: code.to_string(),
+                cap: MAX_STOPS_PER_COURSE,
+            });
+        }
+        Ok(())
     }
 
     /// The code of every control any variation visits, each once, in the order of the combined walk that
@@ -125,5 +144,31 @@ impl VariationCourse {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::read_ppen_with_variations;
+
+    #[test]
+    fn a_route_past_the_stop_cap_is_refused() {
+        let src = std::fs::read(format!(
+            "{}/tests/fixtures/courses/fork.ppen",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let (_, mut v) = read_ppen_with_variations(&src).unwrap();
+        let c = v.courses.remove(0);
+        assert_eq!(c.check_len(MAX_STOPS_PER_COURSE, "A"), Ok(()));
+        assert_eq!(
+            c.check_len(MAX_STOPS_PER_COURSE + 1, "A"),
+            Err(CodeError::TooLong {
+                course: "Gabel".into(),
+                code: "A".into(),
+                cap: MAX_STOPS_PER_COURSE,
+            })
+        );
     }
 }
