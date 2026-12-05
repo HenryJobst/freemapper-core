@@ -707,7 +707,7 @@ fn codes_equal_purple_pen_list() {
     assert_eq!(c.first_codes(10), codes[..10]);
     assert_eq!(c.first_codes(100), codes);
     assert!(c.first_codes(0).is_empty());
-    // `QueryEventTests.GetDesignatorsFromVariationChoices` (lines 2115-2175) picks AC, AD, BC and BD.
+    // `QueryEventTests.GetDesignatorsFromVariationChoices` (lines 2181-2238) picks AC, AD, BC and BD.
     let c = course_of("ppen/variations.ppen", "SimpleForks");
     assert_eq!(c.codes().unwrap(), ["AC", "AD", "BC", "BD"]);
     // Two forks, then a loop.
@@ -762,6 +762,10 @@ fn loop_of_eight_counts_without_enumerating() {
             "ABCDFEHG", "ABCDFGEH", "ABCDFGHE",
         ]
     );
+    // A preview is capped like a list.
+    let preview = c.first_codes(usize::MAX);
+    assert_eq!(preview.len(), MAX_VARIATIONS_LISTED);
+    assert_eq!(c.first_codes(MAX_VARIATIONS_LISTED + 1), preview);
     // A loop of 21 has more orders than u64 holds; listing still refuses at once.
     let c = loop_of(21).accepted();
     assert!(matches!(

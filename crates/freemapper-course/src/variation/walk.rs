@@ -14,6 +14,11 @@
 //!   route order, a loop's exit included. The code is the letters of that path, so exits add nothing.
 //! - **Count.** Splits one after the other multiply. A fork adds up its branches, and a loop of m
 //!   bodies counts m! times the product of its bodies. The arithmetic saturates at `u64::MAX`.
+//!
+//! The reader accepts some shapes that no Purple Pen sample shows with expected codes. For these the
+//! letters rest on Purple Pen's rule as its source states it, not on a sample: a loop inside a branch
+//! other than the one the trunk arrives at, loops in sequence, a fork followed by a loop on the trunk, and
+//! a loop at the start of the course.
 
 use super::{SplitKind, VariationCourse};
 
@@ -52,10 +57,15 @@ impl VariationCourse {
         self.count_chain(Some(0), None)
     }
 
-    /// The first `n` codes in letter order (`A` to `Z`, then `a` to `z`). Only these are built, so this
-    /// is quick on a course with very many variations. With at most 26 letters it is the start of
-    /// [`Self::codes`].
+    /// The first `n` codes in letter order (`A` to `Z`, then `a` to `z`), at most
+    /// [`MAX_VARIATIONS_LISTED`]. Only these are built, so this is quick on a course with very many
+    /// variations. With at most 26 letters it is the start of [`Self::codes`].
+    ///
+    /// Past 26 letters the order differs from Purple Pen's, so this is a preview only. Anything that must
+    /// match Purple Pen's order (the default variation, the listed codes when [`Self::count`] is at most
+    /// [`MAX_VARIATIONS_LISTED`]) uses [`Self::codes`].
     pub fn first_codes(&self, n: usize) -> Vec<String> {
+        let n = n.min(MAX_VARIATIONS_LISTED);
         let mut out = Vec::new();
         if n == 0 {
             return out;
@@ -86,12 +96,9 @@ impl VariationCourse {
             true
         });
         out.sort_by(|a, b| {
-            let upper = |s: &String| {
-                s.bytes()
-                    .map(|c| c.to_ascii_uppercase())
-                    .collect::<Vec<_>>()
-            };
-            upper(a).cmp(&upper(b)).then_with(|| a.cmp(b))
+            let a_upper = a.bytes().map(|c| c.to_ascii_uppercase());
+            let b_upper = b.bytes().map(|c| c.to_ascii_uppercase());
+            a_upper.cmp(b_upper).then_with(|| a.cmp(b))
         });
         Ok(out)
     }
