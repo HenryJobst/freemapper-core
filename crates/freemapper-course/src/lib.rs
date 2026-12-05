@@ -25,15 +25,18 @@
 pub mod description_symbols;
 #[cfg(feature = "fit")]
 pub mod fit;
+pub mod iof_teams;
 pub mod iof_xml;
 pub mod model;
 pub mod number_offset;
 pub mod placement;
 pub mod ppen;
+pub mod variation;
 pub mod xml;
 
 #[cfg(feature = "fit")]
 pub use fit::{Fit, FitError, FitNote, MapGrid, SkipReason, fit};
+pub use iof_teams::{MAX_TEAM_LEGS, TeamAssignments, TeamLeg, read_team_assignments};
 pub use iof_xml::read_iof_xml;
 #[cfg(feature = "fit")]
 pub use model::FittedEvent;
@@ -47,7 +50,11 @@ pub use ppen::write::{
     AssignedIds, Deletions, DescriptionStandard, KeptObject, LineEnding, MapStandard, PatchOptions,
     PpenMap, PpenWriteError, ScratchOptions, WriteNote, Written, write_ppen, write_ppen_patch,
 };
-pub use ppen::{course_obj_ratio, read_ppen};
+pub use ppen::{course_obj_ratio, read_ppen, read_ppen_with_variations};
+pub use variation::{
+    CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, RefusedCourse, Shape,
+    VariationCourse, VariationError, Variations, share_specials, variation_name,
+};
 
 /// Why a course file could not be read.
 #[derive(Debug, thiserror::Error)]

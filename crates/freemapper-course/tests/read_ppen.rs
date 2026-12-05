@@ -146,6 +146,13 @@ fn reads_legs_bends_gaps_and_circle_gaps() {
     );
     assert!(gaps_near(&c.legs[2].gaps, &[(70.4939, 70.4939 + 15.66552)]));
     assert!(c.stops[0].circle_gaps.is_empty());
+    // One bend and one leg gap, three circle gaps: what the output budget of the read counted.
+    assert_eq!(c.points(), 5);
+    assert_eq!(
+        ev.points(),
+        ev.courses.iter().map(|c| c.points()).sum::<usize>()
+            + ev.specials.iter().map(|s| s.points()).sum::<usize>()
+    );
     // The angle form wins over the bit string of the same scale.
     assert!(gaps_near(&c.stops[1].circle_gaps, &[(224.4232, 330.1188)]));
     assert!(gaps_near(
@@ -1221,4 +1228,129 @@ fn a_close_that_does_not_match_its_open_is_refused() {
     ] {
         assert!(read_ppen(&ppen(body)).is_err(), "{body}");
     }
+}
+
+/// The `fork.ppen` fixture (a plain course and a forked one) with `extra` before the closing tag.
+fn forked_fixture(extra: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/tests/fixtures/courses/fork.ppen",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(path)
+        .unwrap()
+        .replace(
+            "</course-scribe-event>",
+            &format!("{extra}</course-scribe-event>"),
+        )
+        .into_bytes()
+}
+
+#[test]
+fn a_forked_course_changes_nothing_in_read_ppen() {
+    // A partly flagged leg inside the forked course: the old reader never looked at it, so it adds no note.
+    let ev = read_ppen(&forked_fixture(
+        "<leg id=\"1\" start-control=\"2\" end-control=\"3\"><flagging kind=\"end-part\" x=\"1\" y=\"1\"/></leg>",
+    ))
+    .unwrap();
+    let names: Vec<_> = ev.courses.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Plain"]);
+    assert_eq!(
+        ev.notes,
+        [
+            CourseNote::Variations("Gabel".into()),
+            CourseNote::NoDescriptions
+        ]
+    );
+    // The same leg on a plain course is noted, as before.
+    let ev = read_ppen(&forked_fixture(
+        "<leg id=\"1\" start-control=\"1\" end-control=\"2\"><flagging kind=\"end-part\" x=\"1\" y=\"1\"/></leg>",
+    ))
+    .unwrap();
+    assert_eq!(
+        ev.notes,
+        [
+            CourseNote::UnknownElement("leg flagging end-part".into()),
+            CourseNote::Variations("Gabel".into()),
+            CourseNote::NoDescriptions
+        ]
+    );
+}
+
+#[test]
+fn a_forked_course_spends_none_of_the_budgets_of_read_ppen() {
+    let n = MAX_TOTAL_POINTS / MAX_POINTS_PER_PATH;
+    let bends = "<location x=\"1\" y=\"1\"/>".repeat(MAX_POINTS_PER_PATH);
+    let leg =
+        format!("<leg id=\"1\" start-control=\"1\" end-control=\"2\"><bends>{bends}</bends></leg>");
+    let forked = "<course id=\"900\" kind=\"normal\" order=\"900\"><name>Forked</name><first course-control=\"1001\"/></course>\
+         <course-control id=\"1001\" control=\"1\" variation=\"fork\" variation-end=\"1004\"><next course-control=\"1003\"/>\
+           <variation course-control=\"1001\"/><variation course-control=\"1002\"/></course-control>\
+         <course-control id=\"1002\" control=\"1\" variation=\"fork\" variation-end=\"1004\"><next course-control=\"1005\"/>\
+           <variation course-control=\"1001\"/><variation course-control=\"1002\"/></course-control>\
+         <course-control id=\"1003\" control=\"2\"><next course-control=\"1004\"/></course-control>\
+         <course-control id=\"1005\" control=\"2\"><next course-control=\"1004\"/></course-control>\
+         <course-control id=\"1004\" control=\"2\"/>";
+    // The plain courses use the whole point budget; the forked course must not make the read fail.
+    let bytes = String::from_utf8(shared(n, "", &leg))
+        .unwrap()
+        .replace(
+            "</course-scribe-event>",
+            &format!("{forked}</course-scribe-event>"),
+        )
+        .into_bytes();
+    let ev = read_ppen(&bytes).unwrap();
+    assert_eq!(ev.courses.len(), n);
+    let total: usize = ev.courses.iter().map(|c| c.legs[0].bends.len()).sum();
+    assert_eq!(total, MAX_TOTAL_POINTS);
+    assert!(ev.notes.contains(&CourseNote::Variations("Forked".into())));
+}
+
+#[test]
+fn variation_naming_at_course_level_is_no_unknown_element() {
+    // The only intended change of `read_ppen` with the variation graph (listed under Changed in the
+    // changelog): Purple Pen's `variation-naming` is known and ignored.
+    let ev = read_ppen(&ppen(
+        &TWO.replace("<name>B</name>", "<name>B</name><variation-naming/>"),
+    ))
+    .unwrap();
+    assert!(
+        !ev.notes
+            .iter()
+            .any(|n| matches!(n, CourseNote::UnknownElement(_)))
+    );
+}
+
+#[test]
+fn special_points_count_rings_paths_and_places() {
+    use freemapper_course::{CourseFilter, Special};
+    let p = |x: f64| RawPoint { x_mm: x, y_mm: 0.0 };
+    let all = || CourseFilter::All;
+    let ring = |n: usize| vec![(0..n).map(|i| p(i as f64)).collect::<Vec<_>>()];
+    assert_eq!(
+        Special::OutOfBounds {
+            id: None,
+            rings: vec![ring(3).remove(0), ring(4).remove(0)],
+            courses: all()
+        }
+        .points(),
+        7
+    );
+    assert_eq!(
+        Special::Boundary {
+            id: None,
+            path: vec![p(0.0), p(1.0)],
+            courses: all()
+        }
+        .points(),
+        2
+    );
+    assert_eq!(
+        Special::Water {
+            id: None,
+            pt: p(0.0),
+            courses: all()
+        }
+        .points(),
+        1
+    );
 }

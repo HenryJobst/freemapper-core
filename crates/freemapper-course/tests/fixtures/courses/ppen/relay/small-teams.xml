@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hand-made for freemapper-core (AGPL-3.0-or-later), 2026-12-05: a team table of two teams and two course
+     families, in the shape Purple Pen writes, plus an element a reader must ignore. -->
+<CourseData xmlns="http://www.orienteering.org/datastandard/3.0" iofVersion="3.0">
+  <RaceCourseData>
+    <TeamCourseAssignment>
+      <BibNumber>1</BibNumber>
+      <TeamName>Alpha</TeamName>
+      <TeamMemberCourseAssignment>
+        <Leg>1</Leg>
+        <CourseName>Wald 1 AC</CourseName>
+        <CourseFamily>Wald 1</CourseFamily>
+      </TeamMemberCourseAssignment>
+      <TeamMemberCourseAssignment>
+        <Leg>2</Leg>
+        <CourseName>Sprint BD</CourseName>
+        <CourseFamily>Sprint</CourseFamily>
+      </TeamMemberCourseAssignment>
+    </TeamCourseAssignment>
+    <TeamCourseAssignment>
+      <TeamName>Beta</TeamName>
+      <Surprise>ignored</Surprise>
+      <TeamMemberCourseAssignment>
+        <Leg>1</Leg>
+        <CourseName>Wald 1 AD</CourseName>
+        <CourseFamily>Wald 1</CourseFamily>
+      </TeamMemberCourseAssignment>
+      <TeamMemberCourseAssignment>
+        <Leg>2</Leg>
+        <CourseName>Wald 1 AC</CourseName>
+        <CourseFamily>Wald 1</CourseFamily>
+      </TeamMemberCourseAssignment>
+    </TeamCourseAssignment>
+  </RaceCourseData>
+</CourseData>

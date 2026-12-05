@@ -23,7 +23,8 @@
 //! - Ids: `control/@id` and `course/@id` become [`Control::id`] and [`Course::id`], so a writer can refer to
 //!   the same objects again; an id outside `u32` reads as `None`.
 //! - Courses: `first` starts a chain of `course-control`s linked by `next`. A course-control with a
-//!   `variation` (fork or loop) makes the course a variation course; it is left out and noted. Courses are
+//!   `variation` (fork or loop) makes the course a variation course; [`read_ppen`] leaves it out and notes it,
+//!   [`read_ppen_with_variations`] also returns its graph (see [`crate::variation`]). Courses are
 //!   sorted by `order`. `options/@print-scale` is the print scale hint, `@climb` and `@course-length` the
 //!   climb and length, `secondary-title` [`Course::secondary_title`]. `map-exchange="true"` at a normal control
 //!   sets [`Stop::kind`], and `map-flip="true"` with it [`Stop::map_flip`].
@@ -63,11 +64,28 @@ use quick_xml::events::BytesStart;
 
 use super::CourseError;
 use super::model::*;
+use super::variation::{
+    LegEnd, LegSpec, MAX_BRANCH_LETTERS, RawNode, RawSplit, RefusedCourse, SplitKind,
+    VariationCourse, VariationError, Variations, link, make_leg,
+};
 use super::xml::{Handler, Notes, TextBudget, attr, bounded, drive, local, number};
 
 /// Parses the bytes of a Purple Pen `.ppen` file.
 pub fn read_ppen(bytes: &[u8]) -> Result<RawEvent, CourseError> {
     let mut state = State::default();
+    drive(bytes, &mut state)?;
+    state.finish().map(|(event, _)| event)
+}
+
+/// Parses the bytes of a Purple Pen `.ppen` file, and keeps the courses with forks and loops that
+/// [`read_ppen`] leaves out as [`Variations`]. The event is the one `read_ppen` returns. The variation courses
+/// have their own point and text budgets, so this may use up to a second budget; a course that exceeds it is
+/// refused ([`VariationError::TooLarge`]) and leaves the budget partly spent for the courses after it.
+pub fn read_ppen_with_variations(bytes: &[u8]) -> Result<(RawEvent, Variations), CourseError> {
+    let mut state = State {
+        keep_variations: true,
+        ..State::default()
+    };
     drive(bytes, &mut state)?;
     state.finish()
 }
@@ -194,6 +212,7 @@ fn known_children(parent: &str, grand: &str) -> Option<&'static [&'static str]> 
             "part-options",
             "relay",
             "relay-branch",
+            "variation-naming",
         ],
         (ROOT, "course-control") => &[
             "next",
@@ -254,10 +273,23 @@ struct PCourse {
 struct PCc {
     control: i64,
     next: Option<i64>,
-    variation: bool,
+    /// A `variation` attribute or `<variation>` children: the course-control splits the course.
+    split: Option<PSplit>,
     map_exchange: bool,
     map_flip: bool,
     number_at: Option<Offset>,
+}
+
+/// The fork or loop data of a course-control.
+#[derive(Default)]
+struct PSplit {
+    /// The `variation` attribute; `None` when only `<variation>` children are there.
+    kind: Option<String>,
+    end: Option<i64>,
+    members: Vec<i64>,
+    /// More entries than a course may have branches, or an entry that is no number.
+    overflow: bool,
+    bad_entry: bool,
 }
 
 #[derive(Default)]
@@ -321,6 +353,9 @@ fn gap_key(scaling: ItemScaling, map_scale: Option<f64>, print_scale: Option<f64
 #[derive(Default)]
 struct State {
     stack: Vec<String>,
+    /// The caller wants the graphs of the variation courses; `read_ppen` does not, and its result must not
+    /// depend on them in any way.
+    keep_variations: bool,
     /// Per open element: the reader knows it and reads it.
     known: Vec<bool>,
     seen_root: bool,
@@ -478,6 +513,181 @@ fn simplify_gaps(gaps: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
         out[0].0 = last.0 - 360.0;
     }
     out
+}
+
+impl PLeg {
+    fn spec(&self) -> LegSpec {
+        LegSpec {
+            flagging: self.flagging.clone(),
+            bends: self.bends.clone(),
+            gaps: self.gaps.clone(),
+        }
+    }
+}
+
+/// What the leg rules need to know about a leg's control.
+fn leg_end(c: &PControl) -> LegEnd {
+    LegEnd {
+        map_issue: c.kind == PKind::MapIssue,
+        map_exchange: c.kind == PKind::MapExchange,
+        finish_14_1: c.kind == PKind::Finish && c.columns[0].as_deref() == Some("14.1"),
+    }
+}
+
+/// The stop of course-control `cc` at control `c` (code `code`), with its circle `gaps`.
+fn make_stop(
+    cc: &PCc,
+    c: &PControl,
+    code: &str,
+    gaps: &[(f64, f64)],
+    text: &mut TextBudget,
+) -> Result<Stop, CourseError> {
+    Ok(Stop {
+        control: text.copy(code)?,
+        kind: (cc.map_exchange && c.kind == PKind::Normal).then_some(ControlKind::MapExchange),
+        // Purple Pen honours the flip only at a map exchange.
+        number: None,
+        number_text_at: cc.number_at,
+        circle_gaps: gaps.to_vec(),
+        map_flip: cc.map_flip && cc.map_exchange,
+    })
+}
+
+/// What the graph of a variation course is built from.
+struct Env<'a> {
+    controls: &'a [PControl],
+    codes: &'a [String],
+    /// Control id to index in `controls`.
+    position: &'a HashMap<i64, usize>,
+    ccs: &'a HashMap<i64, PCc>,
+    legs: &'a HashMap<(i64, i64), PLeg>,
+    rules: &'a GapRules,
+}
+
+/// The fork or loop of course-control `id`, checked on its own.
+fn raw_split(id: i64, cc: &PCc) -> Result<Option<RawSplit>, VariationError> {
+    let Some(s) = &cc.split else {
+        return Ok(None);
+    };
+    let kind = match s.kind.as_deref() {
+        None => return Err(VariationError::BranchesWithoutVariation { id }),
+        Some("fork") => SplitKind::Fork,
+        Some("loop") => SplitKind::Loop,
+        Some(value) => {
+            return Err(VariationError::UnknownKind {
+                id,
+                value: value.to_string(),
+            });
+        }
+    };
+    let end = s.end.ok_or(VariationError::MissingEnd { id })?;
+    // A loop lists its exit and at least one body.
+    let least = if kind == SplitKind::Loop { 2 } else { 1 };
+    if s.members.len() < least || s.bad_entry {
+        return Err(VariationError::MissingBranches { id });
+    }
+    if s.overflow {
+        return Err(VariationError::TooManyBranches);
+    }
+    Ok(Some(RawSplit {
+        kind,
+        end,
+        members: s.members.clone(),
+    }))
+}
+
+/// The graph of the variation course `pc`, starting at its first course-control. `place` is the position the
+/// course would have in the event's courses, its circle-gap scale and its course object ratio. A limit of
+/// the course's own budgets refuses the course ([`VariationError::TooLarge`]), never the file.
+fn build_variation_course(
+    env: &Env<'_>,
+    pc: &PCourse,
+    (at, gap_key, ratio): (usize, i64, f64),
+    text: &mut TextBudget,
+    budget: &mut usize,
+) -> Result<VariationCourse, VariationError> {
+    let too_large = |_: CourseError| VariationError::TooLarge;
+    if pc.kind == CourseKind::Score {
+        return Err(VariationError::Score);
+    }
+    // Every course-control the splits can lead to, the first one first.
+    let mut raw: Vec<RawNode> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut todo: Vec<i64> = pc.first.into_iter().collect();
+    let mut controls_used: Vec<usize> = Vec::new();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if raw.len() >= MAX_STOPS_PER_COURSE {
+            return Err(VariationError::TooManyStops);
+        }
+        let cc = env.ccs.get(&id).ok_or(VariationError::Undefined { id })?;
+        let split = raw_split(id, cc)?;
+        let &i = env
+            .position
+            .get(&cc.control)
+            .ok_or(VariationError::Control { id: cc.control })?;
+        let c = &env.controls[i];
+        if c.position.is_none() {
+            return Err(VariationError::Control { id: c.id });
+        }
+        let gaps = env.rules.gaps_at(c, gap_key);
+        spend(budget, gaps.len()).map_err(too_large)?;
+        let stop = make_stop(cc, c, &env.codes[i], gaps, text).map_err(too_large)?;
+        if let Some(s) = &split {
+            todo.extend(s.members.iter().rev());
+            todo.push(s.end);
+        }
+        todo.extend(cc.next);
+        controls_used.push(i);
+        raw.push(RawNode {
+            cc: id,
+            control_id: c.id,
+            stop,
+            next: cc.next,
+            split,
+        });
+    }
+    let (nodes, splits) = link(raw)?;
+
+    let used: HashSet<i64> = nodes.iter().map(|n| n.control_id).collect();
+    let mut keys: Vec<(i64, i64)> = env
+        .legs
+        .keys()
+        .filter(|(a, b)| used.contains(a) && used.contains(b))
+        .copied()
+        .collect();
+    keys.sort_unstable();
+    let ends: HashMap<i64, LegEnd> = controls_used
+        .iter()
+        .map(|&i| (env.controls[i].id, leg_end(&env.controls[i])))
+        .collect();
+    let mut legs = HashMap::new();
+    for key in keys {
+        let spec = env.legs[&key].spec();
+        spend(budget, spec.bends.len() + spec.gaps.len()).map_err(too_large)?;
+        legs.insert(key, spec);
+    }
+    Ok(VariationCourse {
+        id: u32::try_from(pc.id).ok(),
+        name: pc.name.clone(),
+        index: at,
+        print_scale_hint: pc.print_scale.and_then(scale),
+        kind: pc.kind,
+        climb_m: pc.climb,
+        secondary_title: pc
+            .secondary_title
+            .as_deref()
+            .map(|t| text.copy(t))
+            .transpose()
+            .map_err(too_large)?,
+        course_obj_ratio: Some(ratio),
+        nodes,
+        splits,
+        legs,
+        ends,
+    })
 }
 
 impl Handler for State {
@@ -693,7 +903,18 @@ impl State {
                 }
                 self.cc_count += 1;
                 let id = need_int(e, "id", "course-control")?;
-                let variation = attr(e, "variation")?.is_some_and(|v| !v.trim().is_empty());
+                let kind = attr(e, "variation")?
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty());
+                let split = kind.map(|kind| PSplit {
+                    kind: Some(kind),
+                    // Lenient on purpose: a bad end is a refused course, not a failed file.
+                    end: attr(e, "variation-end")
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v.trim().parse().ok()),
+                    ..PSplit::default()
+                });
                 // Score points are not printed.
                 if int(e, "points", "course-control")?.is_some_and(|p| p != 0) {
                     self.notes
@@ -704,7 +925,7 @@ impl State {
                     PCc {
                         control: need_int(e, "control", "course-control")?,
                         next: None,
-                        variation,
+                        split,
                         map_exchange: boolean(e, "map-exchange", "course-control")?,
                         map_flip: boolean(e, "map-flip", "course-control")?,
                         number_at: None,
@@ -718,8 +939,18 @@ impl State {
                 }
             }
             ("course-control", "variation") => {
+                let member = attr(e, "course-control")
+                    .ok()
+                    .flatten()
+                    .and_then(|v| v.trim().parse::<i64>().ok());
                 if let Some((_, c)) = self.cc.as_mut() {
-                    c.variation = true;
+                    let split = c.split.get_or_insert_with(PSplit::default);
+                    match member {
+                        // A loop of the most branches lists its exit and that many bodies; one entry more overflows.
+                        _ if split.members.len() > MAX_BRANCH_LETTERS => split.overflow = true,
+                        Some(m) => split.members.push(m),
+                        None => split.bad_entry = true,
+                    }
                 }
             }
             ("course-control", "number-location") => {
@@ -988,7 +1219,7 @@ impl State {
         gap_key(self.item_scaling, self.map_scale, course.print_scale)
     }
 
-    fn finish(mut self) -> Result<RawEvent, CourseError> {
+    fn finish(mut self) -> Result<(RawEvent, Variations), CourseError> {
         if !self.stack.is_empty() || !self.seen_root {
             return Err(CourseError::Xml("unexpected end of file".into()));
         }
@@ -1064,6 +1295,11 @@ impl State {
             .collect();
         let mut text = TextBudget::default();
         let mut courses = Vec::new();
+        // The variation courses have a budget and a text budget of their own: they never change what
+        // `read_ppen` reads, whatever they hold.
+        let mut variation_courses = Variations::default();
+        let mut variation_text = TextBudget::default();
+        let mut variation_budget = MAX_TOTAL_POINTS;
         for &ci in &order {
             let pc = &self.courses[ci];
             // First the chain alone, so that a variation course is skipped before anything is copied.
@@ -1089,7 +1325,7 @@ impl State {
                         pc.name
                     ))
                 })?;
-                if cc.variation {
+                if cc.split.is_some() {
                     // A fork or loop: the `next` links of its branches lead back into the chain, so the
                     // walk stops here (QueryEvent.EnumCourseControlsAndSplitStartsToJoin follows them).
                     variations = true;
@@ -1114,6 +1350,32 @@ impl State {
                 // A course left out must always be named, also after the list was cut short.
                 self.notes
                     .add_final(CourseNote::Variations(text.copy(&pc.name)?));
+                if self.keep_variations {
+                    let env = Env {
+                        controls: &self.controls,
+                        codes: &codes,
+                        position: &index,
+                        ccs: &self.ccs,
+                        legs: &self.legs,
+                        rules: &rules,
+                    };
+                    let place = (courses.len(), self.gap_key(pc), self.course_obj_ratio(pc));
+                    match build_variation_course(
+                        &env,
+                        pc,
+                        place,
+                        &mut variation_text,
+                        &mut variation_budget,
+                    ) {
+                        Ok(v) => variation_courses.courses.push(v),
+                        Err(error) => variation_courses.refused.push(RefusedCourse {
+                            name: pc.name.clone(),
+                            index: place.0,
+                            print_scale_hint: pc.print_scale.and_then(scale),
+                            error,
+                        }),
+                    }
+                }
                 continue;
             }
             let mut stops = Vec::with_capacity(chain.len());
@@ -1122,43 +1384,23 @@ impl State {
                 let c = &self.controls[i];
                 let gaps = rules.gaps_at(c, self.gap_key(pc));
                 spend(&mut budget, gaps.len())?;
-                stops.push(Stop {
-                    control: text.copy(&codes[i])?,
-                    kind: (cc.map_exchange && c.kind == PKind::Normal)
-                        .then_some(ControlKind::MapExchange),
-                    // Purple Pen honours the flip only at a map exchange.
-                    number: None,
-                    number_text_at: cc.number_at,
-                    circle_gaps: gaps.to_vec(),
-                    map_flip: cc.map_flip && cc.map_exchange,
-                });
+                stops.push(make_stop(cc, c, &codes[i], gaps, &mut text)?);
                 ids.push(i);
             }
             let mut legs = Vec::new();
             for w in ids.windows(2) {
                 let (a, b) = (&self.controls[w[0]], &self.controls[w[1]]);
-                let leg = self.legs.get(&(a.id, b.id));
-                let flagging = leg.and_then(|l| l.flagging.as_deref()).unwrap_or("none");
-                let implied = a.kind == PKind::MapIssue
-                    || b.kind == PKind::MapExchange
-                    || (b.kind == PKind::Finish && b.columns[0].as_deref() == Some("14.1"));
-                let marked = implied || flagging == "all";
-                if !marked && flagging != "none" {
+                let spec = self.legs.get(&(a.id, b.id)).map(PLeg::spec);
+                if let Some(l) = &spec {
+                    spend(&mut budget, l.bends.len() + l.gaps.len())?;
+                }
+                let (leg, partly) = make_leg(leg_end(a), leg_end(b), spec.as_ref());
+                if let Some(flagging) = partly {
                     self.notes.add(CourseNote::UnknownElement(format!(
                         "leg flagging {flagging}"
                     )));
                 }
-                legs.push(Leg {
-                    bends: match leg {
-                        Some(l) => {
-                            spend(&mut budget, l.bends.len() + l.gaps.len())?;
-                            l.bends.clone()
-                        }
-                        None => Vec::new(),
-                    },
-                    gaps: leg.map(|l| l.gaps.clone()).unwrap_or_default(),
-                    marked_route: marked,
-                });
+                legs.push(leg);
             }
             courses.push(Course {
                 id: u32::try_from(pc.id).ok(),
@@ -1223,7 +1465,7 @@ impl State {
         if !any_description {
             self.notes.add_final(CourseNote::NoDescriptions);
         }
-        Ok(CourseEvent {
+        let event = CourseEvent {
             controls,
             courses,
             specials,
@@ -1236,7 +1478,8 @@ impl State {
                 item_scaling: Some(self.item_scaling),
             },
             notes: self.notes.into_vec(),
-        })
+        };
+        Ok((event, variation_courses))
     }
 
     /// One special object, or `None` with a note for kinds the model has no variant for.
@@ -1438,7 +1681,7 @@ mod tests {
         assert_eq!(rules.gaps_at(&state.controls[0], 1000), &[(-11.25, 11.25)]);
         assert_eq!(rules.gaps_at(&state.controls[0], 100_001), &[(1.0, 2.0)]);
         assert_eq!(state.controls[0].gaps.len(), MAX_GAP_SCALES);
-        let ev = state.finish().unwrap();
+        let ev = state.finish().unwrap().0;
         assert_eq!(ev.courses.len(), 300);
         let with_old = ev
             .courses

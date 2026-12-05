@@ -194,7 +194,7 @@ impl<'a> View<'a> {
                 let Some(cc) = st.ccs.get(&id).filter(|_| seen.insert(id)) else {
                     break;
                 };
-                if cc.variation {
+                if cc.split.is_some() {
                     variation = true;
                     break;
                 }

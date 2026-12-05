@@ -9,8 +9,8 @@ public IOF data standard 3.0 `CourseData` structure. They contain made-up data a
 same licence as this repository (AGPL-3.0-or-later). The IOF datastandard-v3 examples were not copied: their
 licence could not be confirmed.
 
-The Purple Pen fixtures in `ppen/` come from Purple Pen's repository under its BSD licence; `ppen/README.md`
-names source, commit and licence.
+The Purple Pen fixtures in `ppen/` (events and relay baselines) come from Purple Pen's repository under its
+BSD licence; `ppen/README.md` names source, commit and licence.
 
 | File | Purpose |
 |---|---|
@@ -18,6 +18,9 @@ names source, commit and licence.
 | `text-position.xml` | A score course with a `MapTextPosition` (an offset from the circle centre) on a control. |
 | `forked.xml` | Two courses of one `CourseFamily` (a fork), a plain course, and a course with alternative controls (a `CourseControl` with two `Control` children). |
 | `luebeck-georef.xml` | Course on `../maps/luebeck.omap` (EPSG:25832) with y-up `MapPosition` and `Position` (lat/lng) on every control; control 33 has only `Position`. See below for how the lat/lng were computed. |
+| `fork.ppen` | Hand-written on 2026-12-05 for the course variations (AGPL-3.0-or-later like the repository, made-up data). A plain course `Plain` and the course `Gabel` with one fork of two branches; both members of the fork use control 31 (course-controls 2 and 3), the branches go through controls 32 and 33 and join at control 34. Built after Purple Pen's structure (`variation`, `variation-end`, `<variation course-control>`). |
+| `pp-examples.ppen` | Hand-written on 2026-12-05 (AGPL-3.0-or-later, made-up controls and coordinates). `Course 1` of Purple Pen's `ppen/variations.ppen` rebuilt with the same course-control ids and links (the ids the letters research used), so the letters and codes of Purple Pen's tests apply to it unchanged. |
+| `loop.ppen` | Hand-written on 2026-12-05 for the course variations (AGPL-3.0-or-later, made-up data). The course `Schleife` with a loop of three bodies around control 42; course-control 3 is the exit, 4 to 6 are the members, each body goes through one more control (43, 44, 45) and returns to the exit. |
 
 ## How the lat/lng of `luebeck-georef.xml` were computed
 
