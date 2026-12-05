@@ -87,6 +87,8 @@ struct Doc {
     /// Control ids that get no location.
     no_location: Vec<i64>,
     score: bool,
+    /// Extra content of control 2.
+    control_extra: String,
 }
 
 fn doc(ccs: Vec<Cc>) -> Doc {
@@ -94,6 +96,7 @@ fn doc(ccs: Vec<Cc>) -> Doc {
         ccs,
         no_location: Vec::new(),
         score: false,
+        control_extra: String::new(),
     }
 }
 
@@ -110,8 +113,9 @@ impl Doc {
             } else {
                 format!("<location x=\"{id}\" y=\"0\"/>")
             };
+            let extra = if id == 2 { &self.control_extra } else { "" };
             x.push_str(&format!(
-                "<control id=\"{id}\" kind=\"{kind}\"><code>c{id}</code>{loc}</control>"
+                "<control id=\"{id}\" kind=\"{kind}\"><code>c{id}</code>{loc}{extra}</control>"
             ));
         }
         let kind = if self.score { "score" } else { "normal" };
@@ -514,4 +518,45 @@ fn nested_splits_are_valid() {
         c
     });
     d.accepted();
+}
+
+#[test]
+fn a_course_over_the_variation_budget_is_refused_not_the_file() {
+    // Control 2 has the most circle gaps a control may have; 300 stops of it need three million points, the
+    // variation courses of one file share two million. `Klein` comes first in course order and still reads.
+    let mut d = fork().edit(4, |mut c| {
+        c.next = Some(1000);
+        c
+    });
+    for i in 0..300 {
+        d.ccs
+            .push(cc(1000 + i, 2, if i == 299 { 7 } else { 1001 + i }));
+    }
+    d.control_extra = format!(
+        "<circle-gaps scale=\"15000\">{}</circle-gaps>",
+        vec!["1:2"; 10_000].join(",")
+    );
+    let klein = "<course id=\"3\" kind=\"normal\" order=\"1\"><name>Klein</name><first course-control=\"499\"/></course>\
+        <course-control id=\"499\" control=\"1\"><next course-control=\"500\"/></course-control>\
+        <course-control id=\"500\" control=\"3\" variation=\"fork\" variation-end=\"503\"><next course-control=\"503\"/>\
+          <variation course-control=\"500\"/><variation course-control=\"501\"/></course-control>\
+        <course-control id=\"501\" control=\"3\" variation=\"fork\" variation-end=\"503\"><next course-control=\"503\"/>\
+          <variation course-control=\"500\"/><variation course-control=\"501\"/></course-control>\
+        <course-control id=\"503\" control=\"4\"/>";
+    let xml = d.xml().replace(
+        "</course-scribe-event>",
+        &format!("{klein}</course-scribe-event>"),
+    );
+    // A refused course leaves the shared variation budget partly spent, so a later variation course of the
+    // same file can be refused too (deterministically). `read_ppen_with_variations` may thus use up to a
+    // second budget next to the one of `read_ppen`.
+    let (ev, v) = read(&xml);
+    let names: Vec<_> = v.courses.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Klein"]);
+    assert_eq!(v.refused.len(), 1, "{:?}", v.refused);
+    assert_eq!(v.refused[0].name, "Gabel");
+    assert_eq!(v.refused[0].error, VariationError::TooLarge);
+    let plain: Vec<_> = ev.courses.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(plain, ["Plain"]);
+    assert_eq!(read_ppen(xml.as_bytes()).unwrap(), ev);
 }

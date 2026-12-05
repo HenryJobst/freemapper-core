@@ -78,7 +78,9 @@ pub fn read_ppen(bytes: &[u8]) -> Result<RawEvent, CourseError> {
 }
 
 /// Parses the bytes of a Purple Pen `.ppen` file, and keeps the courses with forks and loops that
-/// [`read_ppen`] leaves out as [`Variations`]. The event is the one `read_ppen` returns.
+/// [`read_ppen`] leaves out as [`Variations`]. The event is the one `read_ppen` returns. The variation courses
+/// have their own point and text budgets, so this may use up to a second budget; a course that exceeds it is
+/// refused ([`VariationError::TooLarge`]) and leaves the budget partly spent for the courses after it.
 pub fn read_ppen_with_variations(bytes: &[u8]) -> Result<(RawEvent, Variations), CourseError> {
     let mut state = State {
         keep_variations: true,

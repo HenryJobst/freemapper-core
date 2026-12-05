@@ -1297,3 +1297,18 @@ fn a_forked_course_spends_none_of_the_budgets_of_read_ppen() {
     assert_eq!(total, MAX_TOTAL_POINTS);
     assert!(ev.notes.contains(&CourseNote::Variations("Forked".into())));
 }
+
+#[test]
+fn variation_naming_at_course_level_is_no_unknown_element() {
+    // The only intended change of `read_ppen` with the variation graph (listed under Changed in the
+    // changelog): Purple Pen's `variation-naming` is known and ignored.
+    let ev = read_ppen(&ppen(
+        &TWO.replace("<name>B</name>", "<name>B</name><variation-naming/>"),
+    ))
+    .unwrap();
+    assert!(
+        !ev.notes
+            .iter()
+            .any(|n| matches!(n, CourseNote::UnknownElement(_)))
+    );
+}
