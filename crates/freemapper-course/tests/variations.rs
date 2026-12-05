@@ -3,8 +3,11 @@
 //! The fork and loop graph of Purple Pen courses (ADR 0048).
 
 use freemapper_course::model::{CourseNote, MAX_STOPS_PER_COURSE};
+use std::collections::BTreeSet;
+
 use freemapper_course::variation::{
-    MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, VariationCourse, VariationError, Variations,
+    CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, VariationCourse,
+    VariationError, Variations,
 };
 use freemapper_course::{RawEvent, read_ppen, read_ppen_with_variations};
 
@@ -82,6 +85,7 @@ impl Cc {
 
 /// A generated event: the course `Plain` (first) and the course `Gabel` that starts at the first course-control
 /// of `ccs`. Controls 1 to 40 exist, control 1 is a start, the others carry the code `c<id>`.
+#[derive(Clone)]
 struct Doc {
     ccs: Vec<Cc>,
     /// Control ids that get no location.
@@ -230,8 +234,18 @@ fn nested(levels: i64) -> Doc {
 
 #[test]
 fn read_ppen_is_unchanged() {
-    let mut bodies: Vec<Vec<u8>> = ["fork.ppen", "loop.ppen"].iter().map(|f| file(f)).collect();
-    for f in ["lincoln-park", "overlapper", "sampleevent8"] {
+    let mut bodies: Vec<Vec<u8>> = ["fork.ppen", "loop.ppen", "pp-examples.ppen"]
+        .iter()
+        .map(|f| file(f))
+        .collect();
+    for f in [
+        "lincoln-park",
+        "overlapper",
+        "sampleevent8",
+        "variations",
+        "relay",
+        "gaffle",
+    ] {
         bodies.push(file(&format!("ppen/{f}.ppen")));
     }
     // The inline bodies of tests/read_ppen.rs (`variations_left_out_and_noted` and the loop test).
@@ -489,9 +503,12 @@ fn loop_without_a_body() {
 }
 
 #[test]
-fn nesting_is_read_to_the_depth_limit_and_refused_beyond() {
-    let at_limit = nested(MAX_SPLIT_DEPTH as i64).accepted();
-    assert_eq!(at_limit.index, 1);
+fn nesting_beyond_the_depth_limit_is_too_deep_and_below_it_unverified() {
+    // A fork inside a fork is what Purple Pen's samples show (relay.ppen `NestedBranch`); a third level is not.
+    assert_eq!(nested(2).accepted().index, 1);
+    nested(MAX_SPLIT_DEPTH as i64).refused(VariationError::Unverified {
+        shape: "forks and loops nested deeper than in Purple Pen's samples",
+    });
     nested(MAX_SPLIT_DEPTH as i64 + 1).refused(VariationError::TooDeep);
 }
 
@@ -508,7 +525,7 @@ fn nested_splits_are_valid() {
     d.ccs.push(cc(14, 10, 12));
     d.ccs.push(cc(12, 11, 7));
     d.accepted();
-    // A loop in a loop body and a fork in a loop body.
+    // A fork in a loop body.
     let mut d = lp3().edit(8, |c| c.fork(15, &[8, 16]));
     d.ccs.push(cc(16, 12, 17).fork(15, &[8, 16]));
     d.ccs.push(cc(17, 13, 15));
@@ -559,4 +576,374 @@ fn a_course_over_the_variation_budget_is_refused_not_the_file() {
     let plain: Vec<_> = ev.courses.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(plain, ["Plain"]);
     assert_eq!(read_ppen(xml.as_bytes()).unwrap(), ev);
+}
+
+// ---- Count, letters and codes (Task 2). Purple Pen's samples and expected strings are the oracle:
+// commit bcd20c43c15a1f7746c68fa1ea9c881228ea5aee, see tests/fixtures/courses/ppen/README.md.
+
+/// The variation course `name` of the fixture `path`; the file refuses no course.
+fn course_of(path: &str, name: &str) -> VariationCourse {
+    let (_, v) = read_ppen_with_variations(&file(path)).unwrap();
+    assert!(v.refused.is_empty(), "{path}: {:?}", v.refused);
+    v.courses
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("{path} has no variation course {name}"))
+}
+
+/// The distinct codes of a relay baseline of Purple Pen (`Team n: \t\t<code>\t<code>…` per line).
+fn baseline(name: &str) -> BTreeSet<String> {
+    text(&format!("ppen/relay/{name}.txt"))
+        .lines()
+        .flat_map(|l| l.split('\t').skip(1))
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+/// A loop of `m` bodies around course-control 3 (control 3); body i runs through one more control.
+fn loop_of(m: i64) -> Doc {
+    let members: Vec<i64> = std::iter::once(3).chain(100..100 + m).collect();
+    let mut ccs = vec![cc(1, 1, 2), cc(2, 2, 3), cc(3, 3, 999).lp(3, &members)];
+    for i in 0..m {
+        ccs.push(cc(100 + i, 3, 200 + i).lp(3, &members));
+        ccs.push(cc(200 + i, 4 + i % 30, 3));
+    }
+    ccs.push(cc(999, 35, 0));
+    doc(ccs)
+}
+
+/// A fork of two (A, B) and then a loop of three (C, D, E).
+fn fork_then_loop() -> Doc {
+    let m = [30, 31, 32, 33];
+    doc(vec![
+        cc(1, 1, 2),
+        cc(2, 2, 4).fork(7, &[2, 3]),
+        cc(3, 2, 5).fork(7, &[2, 3]),
+        cc(4, 3, 7),
+        cc(5, 4, 7),
+        cc(7, 5, 30),
+        cc(30, 6, 99).lp(30, &m),
+        cc(31, 6, 41).lp(30, &m),
+        cc(32, 6, 42).lp(30, &m),
+        cc(33, 6, 43).lp(30, &m),
+        cc(41, 7, 30),
+        cc(42, 8, 30),
+        cc(43, 9, 30),
+        cc(99, 10, 0),
+    ])
+}
+
+/// `QueryEventTests.GetAllVariations` (src/PurplePen_Tests/PurplePen/QueryEventTests.cs, lines 2070-2111):
+/// every code of `Course 1` in `variations.ppen`, sorted.
+const PURPLE_PEN_COURSE_1: [&str; 37] = [
+    "ACDEFH", "ACDEFI", "ACDEFJ", "ACDEGH", "ACDEGI", "ACDEGJ", "ACEFDH", "ACEFDI", "ACEFDJ",
+    "ACEGDH", "ACEGDI", "ACEGDJ", "ADCEFH", "ADCEFI", "ADCEFJ", "ADCEGH", "ADCEGI", "ADCEGJ",
+    "ADEFCH", "ADEFCI", "ADEFCJ", "ADEGCH", "ADEGCI", "ADEGCJ", "AEFCDH", "AEFCDI", "AEFCDJ",
+    "AEFDCH", "AEFDCI", "AEFDCJ", "AEGCDH", "AEGCDI", "AEGCDJ", "AEGDCH", "AEGDCI", "AEGDCJ", "B",
+];
+
+#[test]
+fn count_follows_purple_pen() {
+    assert_eq!(course_of("fork.ppen", "Gabel").count(), 2);
+    assert_eq!(course_of("loop.ppen", "Schleife").count(), 6);
+    assert_eq!(fork_then_loop().accepted().count(), 12);
+    // The plan expected 2 × (3! × 2) × 3 = 72; Purple Pen's list has 37: the loop and the fork H, I, J lie
+    // inside branch A (the fork at course-control 9 joins at 10, the join of the first fork), so 3! × 2 × 3 + 1.
+    assert_eq!(course_of("pp-examples.ppen", "Course 1").count(), 37);
+    assert_eq!(course_of("ppen/variations.ppen", "Course 1").count(), 37);
+    assert_eq!(course_of("ppen/variations.ppen", "SimpleForks").count(), 4);
+    // `RelayVariationsTests.PossiblePaths` (RelayVariationsTests.cs, lines 60-75).
+    for (name, n) in [
+        ("TwoWayBranch", 2),
+        ("DoubleBranch", 6),
+        ("ThreeLoop", 6),
+        ("Course 1", 37),
+    ] {
+        assert_eq!(course_of("ppen/relay.ppen", name).count(), n, "{name}");
+    }
+    assert_eq!(loop_of(8).accepted().count(), 40_320);
+    assert_eq!(loop_of(20).accepted().count(), 2_432_902_008_176_640_000);
+    assert_eq!(loop_of(21).accepted().count(), u64::MAX);
+}
+
+#[test]
+fn letters_follow_purple_pen() {
+    // `QueryEventTests.GetVariationString` (QueryEventTests.cs, lines 2045-2063): the path
+    // 2, 27, 30, 26, 25, 4, 28 is `AEFDCI`. The path of `ACDEFH` follows from the same letters (A 2, B 24;
+    // loop C 25, D 26, E 27; F 30, G 21; H 9, I 28, J 29); Purple Pen's tests give it only as a code.
+    for path in ["ppen/variations.ppen", "pp-examples.ppen"] {
+        let c = course_of(path, "Course 1");
+        assert_eq!(
+            c.variation_path("AEFDCI").unwrap(),
+            [2, 27, 30, 26, 25, 4, 28],
+            "{path}"
+        );
+        assert_eq!(
+            c.variation_path("ACDEFH").unwrap(),
+            [2, 25, 26, 27, 30, 4, 9],
+            "{path}"
+        );
+        assert_eq!(c.variation_path("B").unwrap(), [24], "{path}");
+    }
+    // A fork in each branch of a fork (relay.ppen `NestedBranch`): the other member's branch is walked
+    // first, so its fork takes C and D before the arriving branch's fork takes E, F and G.
+    let c = course_of("ppen/relay.ppen", "NestedBranch");
+    assert_eq!(c.variation_path("AE").unwrap(), [101, 102]);
+    assert_eq!(c.variation_path("BC").unwrap(), [98, 99]);
+    assert_eq!(c.variation_path("BD").unwrap(), [98, 111]);
+    // Two forks in sequence inside a branch (gaffle.ppen `Nested Fixed`).
+    let c = course_of("ppen/gaffle.ppen", "Nested Fixed");
+    assert_eq!(c.variation_path("CEGI").unwrap(), [121, 119, 117, 116]);
+    assert_eq!(c.variation_path("AD").unwrap(), [96, 118]);
+}
+
+#[test]
+fn codes_equal_purple_pen_list() {
+    let c = course_of("ppen/variations.ppen", "Course 1");
+    let codes = c.codes().unwrap();
+    assert_eq!(codes, PURPLE_PEN_COURSE_1);
+    assert_eq!(c.count(), codes.len() as u64);
+    assert_eq!(c.first_codes(10), codes[..10]);
+    assert_eq!(c.first_codes(100), codes);
+    assert!(c.first_codes(0).is_empty());
+    // `QueryEventTests.GetDesignatorsFromVariationChoices` (lines 2115-2175) picks AC, AD, BC and BD.
+    let c = course_of("ppen/variations.ppen", "SimpleForks");
+    assert_eq!(c.codes().unwrap(), ["AC", "AD", "BC", "BD"]);
+    // Two forks, then a loop.
+    let c = fork_then_loop().accepted();
+    assert_eq!(c.first_codes(3), ["ACDE", "ACED", "ADCE"]);
+    assert_eq!(c.variation_path("BEDC").unwrap(), [3, 33, 32, 31, 30]);
+}
+
+#[test]
+fn relay_baselines_name_existing_codes() {
+    // Each baseline of `RelayVariationsTests` (GenerateAssignment1 to 6, FixedBranches1, 6 and 9) assigns
+    // every variation of its course at least once, so its distinct codes are exactly the course's codes.
+    for (base, path, name, n) in [
+        ("twowayfork", "relay", "TwoWayBranch", 2),
+        ("threeloop", "relay", "ThreeLoop", 6),
+        ("doublebranch", "relay", "DoubleBranch", 6),
+        ("loopwithbranches", "relay", "LoopWithBranches", 24),
+        ("nestedbranches", "relay", "NestedBranch", 5),
+        ("complexuneven", "relay", "Course 1", 37),
+        ("twowayfixed", "relay", "ThreeWayBranch", 3),
+        ("fivewayfixed", "relay", "FiveWay", 5),
+        ("fixedinnnerbranch", "gaffle", "Nested Fixed", 15),
+    ] {
+        let c = course_of(&format!("ppen/{path}.ppen"), name);
+        let want = baseline(base);
+        assert_eq!(want.len(), n, "{base}");
+        for code in &want {
+            assert!(c.variation_path(code).is_ok(), "{base}: {code}");
+        }
+        let got: BTreeSet<String> = c.codes().unwrap().into_iter().collect();
+        assert_eq!(got, want, "{base}");
+        assert_eq!(c.count(), n as u64, "{base}");
+    }
+}
+
+#[test]
+fn loop_of_eight_counts_without_enumerating() {
+    let c = loop_of(8).accepted();
+    assert_eq!(
+        c.codes(),
+        Err(CodeError::TooMany {
+            course: "Gabel".into(),
+            count: 40_320,
+            cap: MAX_VARIATIONS_LISTED,
+        })
+    );
+    assert_eq!(MAX_VARIATIONS_LISTED, 5_000);
+    assert_eq!(
+        c.first_codes(10),
+        [
+            "ABCDEFGH", "ABCDEFHG", "ABCDEGFH", "ABCDEGHF", "ABCDEHFG", "ABCDEHGF", "ABCDFEGH",
+            "ABCDFEHG", "ABCDFGEH", "ABCDFGHE",
+        ]
+    );
+    // A loop of 21 has more orders than u64 holds; listing still refuses at once.
+    let c = loop_of(21).accepted();
+    assert!(matches!(
+        c.codes(),
+        Err(CodeError::TooMany {
+            count: u64::MAX,
+            ..
+        })
+    ));
+    assert_eq!(c.first_codes(1), ["ABCDEFGHIJKLMNOPQRSTU"]);
+}
+
+#[test]
+fn unknown_codes_are_refused() {
+    let c = course_of("loop.ppen", "Schleife");
+    assert_eq!(c.variation_path("BCA").unwrap(), [5, 6, 4, 3]);
+    for code in ["Z", "abc", "AB", "ABCA", "AAB", ""] {
+        assert_eq!(
+            c.variation_path(code),
+            Err(CodeError::Unknown {
+                course: "Schleife".into(),
+                code: code.into(),
+            }),
+            "{code:?}"
+        );
+    }
+    // A letter of another group in the place of the fork's.
+    assert!(matches!(
+        fork_then_loop().accepted().variation_path("CADE"),
+        Err(CodeError::Unknown { .. })
+    ));
+}
+
+#[test]
+fn every_purple_pen_sample_course_reads() {
+    for (path, names) in [
+        ("ppen/variations.ppen", &["Course 1", "SimpleForks"][..]),
+        (
+            "ppen/relay.ppen",
+            // In course order (`order` attribute), as the reader keeps it.
+            &[
+                "Course 1",
+                "TwoWayBranch",
+                "ThreeWayBranch",
+                "NestedBranch",
+                "DoubleBranch",
+                "ThreeLoop",
+                "LoopWithBranches",
+                "FiveWay",
+            ][..],
+        ),
+        ("ppen/gaffle.ppen", &["Nested Fixed"][..]),
+    ] {
+        let (_, v) = read_ppen_with_variations(&file(path)).unwrap();
+        assert!(v.refused.is_empty(), "{path}: {:?}", v.refused);
+        let got: Vec<_> = v.courses.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(got, names, "{path}");
+    }
+}
+
+#[test]
+fn shapes_no_sample_shows_are_refused() {
+    // A loop inside a loop body: course-control 8 of the loop's first body becomes a loop of its own.
+    let m = [8, 16];
+    let mut d = lp3().edit(8, |c| c.lp(8, &m));
+    d.ccs.push(cc(16, 12, 17).lp(8, &m));
+    d.ccs.push(cc(17, 13, 8));
+    d = d.edit(8, |mut c| {
+        c.next = Some(3);
+        c
+    });
+    d.clone().refused(VariationError::Unverified {
+        shape: "a loop inside a loop body",
+    });
+    // The first shape on the walk is the one named: the outer loop ends the course, then its body holds
+    // a loop.
+    d.edit(3, |mut c| {
+        c.next = None;
+        c
+    })
+    .refused(VariationError::Unverified {
+        shape: "a loop at the end of the course",
+    });
+
+    // A fork inside a fork inside a loop body.
+    let mut d = lp3().edit(8, |c| c.fork(15, &[8, 16]));
+    d.ccs.push(cc(16, 12, 18).fork(15, &[8, 16]));
+    d.ccs.push(cc(18, 13, 17).fork(17, &[18, 19]));
+    d.ccs.push(cc(19, 14, 17).fork(17, &[18, 19]));
+    d.ccs.push(cc(17, 15, 15));
+    d.ccs.push(cc(15, 16, 3));
+    d = d.edit(8, |mut c| {
+        c.next = Some(15);
+        c
+    });
+    d.refused(VariationError::Unverified {
+        shape: "a fork or loop inside a fork inside a loop body",
+    });
+
+    // Two forks one after the other in one loop body.
+    let mut d = lp3().edit(8, |c| c.fork(15, &[8, 16]));
+    d.ccs.push(cc(16, 12, 15).fork(15, &[8, 16]));
+    d.ccs.push(cc(15, 13, 20).fork(21, &[15, 20]));
+    d.ccs.push(cc(20, 14, 21).fork(21, &[15, 20]));
+    d.ccs.push(cc(21, 16, 3));
+    d = d
+        .edit(8, |mut c| {
+            c.next = Some(15);
+            c
+        })
+        .edit(15, |mut c| {
+            c.next = Some(21);
+            c
+        });
+    d.refused(VariationError::Unverified {
+        shape: "two forks in one loop body",
+    });
+
+    // A loop whose exit is the last course-control.
+    lp3()
+        .edit(3, |mut c| {
+            c.next = None;
+            c
+        })
+        .refused(VariationError::Unverified {
+            shape: "a loop at the end of the course",
+        });
+}
+
+/// Forks one after the other, of `sizes` members each; fork k uses course-controls `100k + i`, joins at
+/// `100k + 99` and that join is the next fork's first member (or the finish).
+fn forks_in_sequence(sizes: &[i64]) -> Doc {
+    let mut ccs = vec![cc(1, 1, 100)];
+    for (k, &n) in sizes.iter().enumerate() {
+        let base = 100 * (k as i64 + 1);
+        let join = if k + 1 < sizes.len() {
+            base + 100
+        } else {
+            9999
+        };
+        let members: Vec<i64> = (base..base + n).collect();
+        for &m in &members {
+            ccs.push(cc(m, 2 + k as i64, join).fork(join, &members));
+        }
+    }
+    ccs.push(cc(9999, 39, 0));
+    doc(ccs)
+}
+
+#[test]
+fn listing_stops_at_the_cap_and_sorts_past_z_without_case() {
+    // 5 × 5 × 5 × 5 × 8 = 5,000 variations: listed. Letters A to Z, then a and b for the last fork.
+    let c = forks_in_sequence(&[5, 5, 5, 5, 8]).accepted();
+    assert_eq!(c.count(), MAX_VARIATIONS_LISTED as u64);
+    let codes = c.codes().unwrap();
+    assert_eq!(codes.len(), MAX_VARIATIONS_LISTED);
+    // `a` sorts as `A`, before `U`; letter order puts it after `Z`.
+    assert_eq!(codes[..3], ["AFKPa", "AFKPb", "AFKPU"]);
+    assert_eq!(c.first_codes(3), ["AFKPU", "AFKPV", "AFKPW"]);
+    assert_eq!(
+        c.variation_path("AFKPb").unwrap(),
+        [100, 200, 300, 400, 507]
+    );
+    assert!(matches!(
+        c.variation_path("AFKPB"),
+        Err(CodeError::Unknown { .. })
+    ));
+    // One more branch: 5,625 variations, refused.
+    let c = forks_in_sequence(&[5, 5, 5, 5, 9]).accepted();
+    assert!(matches!(
+        c.codes(),
+        Err(CodeError::TooMany { count: 5_625, .. })
+    ));
+}
+
+#[test]
+fn codes_that_differ_only_in_case_keep_byte_order() {
+    // A fork of 28: `A`/`a` and `B`/`b` compare equal without case; the upper-case one comes first.
+    let c = forks_in_sequence(&[28]).accepted();
+    let codes = c.codes().unwrap();
+    assert_eq!(codes[..5], ["A", "a", "B", "b", "C"]);
+    assert_eq!(codes.last().map(String::as_str), Some("Z"));
+    assert_eq!(c.variation_path("a").unwrap(), [126]);
+    assert_eq!(c.variation_path("A").unwrap(), [100]);
 }

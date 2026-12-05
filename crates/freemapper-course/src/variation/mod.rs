@@ -9,6 +9,12 @@
 //! course the reader cannot walk is a [`RefusedCourse`] with the reason; the other courses of the file read
 //! as before.
 //!
+//! Letters and codes must match Purple Pen's exactly, and Purple Pen's own sample files with their expected
+//! codes are the test. A course whose shape no sample shows is refused with
+//! [`VariationError::Unverified`]: a loop inside a loop body, two forks in one loop body, a split inside a
+//! fork inside a loop body, deeper nesting, and a loop at the end of the course. [`VariationCourse::count`],
+//! [`VariationCourse::codes`] and [`VariationCourse::variation_path`] give the variations.
+//!
 //! Purple Pen's structure (`src/PurplePenCore/EventDB.cs`, `QueryEvent.cs`, commit
 //! `bcd20c43c15a1f7746c68fa1ea9c881228ea5aee`): a split is a course-control with `variation`, `variation-end`,
 //! a `next` and an ordered list of member course-controls (`<variation course-control="..."/>`). Every member
@@ -24,6 +30,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{CourseKind, Leg, MAX_STOPS_PER_COURSE, RawPoint, Stop};
+
+mod walk;
+
+pub use walk::{CodeError, MAX_VARIATIONS_LISTED};
 
 /// Most branch starts in one course: one letter each, `A` to `Z` and `a` to `z`.
 pub const MAX_BRANCH_LETTERS: usize = 52;
@@ -243,9 +253,31 @@ pub(crate) fn link(raw: Vec<RawNode>) -> Result<(Vec<Node>, Vec<Split>), Variati
         splits: Vec::new(),
         visited: HashSet::new(),
         letters: 0,
+        around: Vec::new(),
+        unverified: None,
     };
     w.chain(Some(0), None, 0)?;
+    // Only a course that can be walked is checked against the samples.
+    if let Some(shape) = w.unverified {
+        return Err(VariationError::Unverified { shape });
+    }
     Ok((w.nodes, w.splits))
+}
+
+/// The shapes Purple Pen's samples show with their expected codes (`variations.ppen`, `relay.ppen` and
+/// `gaffle.ppen`, see `tests/fixtures/courses/ppen/README.md`): any split on the trunk; a fork or a loop
+/// inside a fork branch; a fork inside a loop body, also when that loop lies in a fork branch. Splits in
+/// sequence are shown on the trunk and inside a fork branch; a loop body holds at most one fork. `around`
+/// are the kinds of the groups whose branches hold the new split, outermost first. Anything else returns
+/// the shape that is not verified.
+fn unverified_shape(around: &[SplitKind], kind: SplitKind) -> Option<&'static str> {
+    use SplitKind::{Fork, Loop};
+    match (around, kind) {
+        ([] | [Fork], _) | ([Loop] | [Fork, Loop], Fork) => None,
+        (_, Loop) if around.contains(&Loop) => Some("a loop inside a loop body"),
+        ([.., Loop, Fork], _) => Some("a fork or loop inside a fork inside a loop body"),
+        _ => Some("forks and loops nested deeper than in Purple Pen's samples"),
+    }
 }
 
 struct Walker {
@@ -254,6 +286,10 @@ struct Walker {
     splits: Vec<Split>,
     visited: HashSet<usize>,
     letters: usize,
+    /// The kinds of the groups whose branch the walk is in, outermost first.
+    around: Vec<SplitKind>,
+    /// The first shape the walk found that no Purple Pen sample confirms.
+    unverified: Option<&'static str>,
 }
 
 impl Walker {
@@ -272,20 +308,30 @@ impl Walker {
         Ok(())
     }
 
+    /// Records the first shape no sample confirms; the walk goes on so that a broken structure later in
+    /// the course is still reported as such.
+    fn unverified(&mut self, shape: Option<&'static str>) {
+        if self.unverified.is_none() {
+            self.unverified = shape;
+        }
+    }
+
     /// Follows `next` from `start` until `stop` (exclusive) or, without a `stop`, the end of the course.
-    /// A split on the way is walked and the chain goes on after its join.
+    /// A split on the way is walked and the chain goes on after its join. Returns the number of splits
+    /// on the chain itself (not those inside their branches).
     fn chain(
         &mut self,
         start: Option<usize>,
         stop: Option<usize>,
         depth: usize,
-    ) -> Result<(), VariationError> {
+    ) -> Result<usize, VariationError> {
         let mut local = HashSet::new();
         let mut cur = start;
         let mut last = None;
+        let mut splits = 0;
         while let Some(n) = cur {
             if Some(n) == stop {
-                return Ok(());
+                return Ok(splits);
             }
             if !local.insert(n) {
                 return Err(VariationError::Unreachable { id: self.cc(n) });
@@ -293,6 +339,7 @@ impl Walker {
             self.visit(n)?;
             last = Some(n);
             cur = if self.shapes[n].is_some() {
+                splits += 1;
                 self.split(n, depth)?
             } else {
                 self.nodes[n].next
@@ -300,7 +347,7 @@ impl Walker {
         }
         match (stop, last) {
             (Some(_), Some(n)) => Err(VariationError::Unreachable { id: self.cc(n) }),
-            _ => Ok(()),
+            _ => Ok(splits),
         }
     }
 
@@ -337,6 +384,10 @@ impl Walker {
         if !arrives_right {
             return Err(VariationError::Mismatch { id: self.cc(n) });
         }
+        self.unverified(unverified_shape(&self.around, kind));
+        if kind == SplitKind::Loop && self.nodes[n].next.is_none() {
+            self.unverified(Some("a loop at the end of the course"));
+        }
         let at = self.splits.len();
         self.splits.push(Split {
             kind,
@@ -350,6 +401,7 @@ impl Walker {
             SplitKind::Fork => &members,
             SplitKind::Loop => &members[1..],
         };
+        self.around.push(kind);
         for &m in bodies {
             if m != n {
                 self.visit(m)?;
@@ -359,8 +411,12 @@ impl Walker {
             if rest.is_none() {
                 return Err(VariationError::Unreachable { id: self.cc(m) });
             }
-            self.chain(rest, Some(end), depth + 1)?;
+            let inner = self.chain(rest, Some(end), depth + 1)?;
+            if kind == SplitKind::Loop && inner > 1 {
+                self.unverified(Some("two forks in one loop body"));
+            }
         }
+        self.around.pop();
         Ok(match kind {
             SplitKind::Fork => Some(end),
             SplitKind::Loop => self.nodes[n].next,

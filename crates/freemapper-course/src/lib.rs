@@ -50,7 +50,8 @@ pub use ppen::write::{
 };
 pub use ppen::{course_obj_ratio, read_ppen, read_ppen_with_variations};
 pub use variation::{
-    MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, RefusedCourse, VariationCourse, VariationError, Variations,
+    CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, RefusedCourse,
+    VariationCourse, VariationError, Variations,
 };
 
 /// Why a course file could not be read.
