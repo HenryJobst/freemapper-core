@@ -1,0 +1,89 @@
+<course-scribe-event>
+  <event id="1">
+    <title>Course data</title>
+    <map kind="none" scale="10000" />
+    <all-controls print-scale="10000" description-kind="symbols" />
+    <numbering start="31" disallow-invertible="false" />
+    <punch-card rows="3" columns="8" left-to-right="true" top-to-bottom="false" />
+    <course-appearance />
+    <descriptions lang="en" />
+  </event>
+  <control id="1" kind="start">
+    <location x="10" y="10" />
+  </control>
+  <control id="2" kind="normal">
+    <code>31</code>
+    <location x="40" y="20" />
+  </control>
+  <control id="3" kind="normal">
+    <code>32</code>
+    <location x="80" y="30" />
+  </control>
+  <control id="4" kind="normal">
+    <code>33</code>
+    <location x="120" y="20" />
+  </control>
+  <control id="5" kind="normal">
+    <code>34</code>
+    <location x="150" y="50" />
+  </control>
+  <control id="6" kind="finish">
+    <location x="170" y="60" />
+    <description box="all" iof-2004-ref="14.3" />
+  </control>
+  <course id="1" kind="normal" order="1">
+    <name>Long</name>
+    <secondary-title>Damen|Lang</secondary-title>
+    <labels label-kind="sequence" />
+    <first course-control="1" control-number="5" />
+    <options print-scale="10000" climb="85" load="120" course-length="3200" hide-from-reports="true" description-kind="symbols" />
+  </course>
+  <course id="2" kind="normal" order="2">
+    <name>Short</name>
+    <labels label-kind="sequence" />
+    <first course-control="11" />
+    <options print-scale="10000" description-kind="symbols" />
+  </course>
+  <course-control id="1" control="1">
+    <next course-control="2" />
+  </course-control>
+  <course-control id="2" control="2">
+    <next course-control="3" />
+  </course-control>
+  <course-control id="3" control="3">
+    <next course-control="4" />
+  </course-control>
+  <course-control id="4" control="4">
+    <next course-control="5" />
+  </course-control>
+  <course-control id="5" control="5">
+    <next course-control="6" />
+  </course-control>
+  <course-control id="6" control="6" />
+  <course-control id="11" control="1">
+    <next course-control="12" />
+  </course-control>
+  <course-control id="12" control="2" />
+  <leg id="1" start-control="1" end-control="2">
+    <flagging kind="beginning-part" x="25" y="12" />
+    <bends>
+      <location x="25" y="12" />
+    </bends>
+  </leg>
+  <leg id="2" start-control="2" end-control="3">
+    <flagging kind="end-part" x="60" y="22" />
+    <bends>
+      <location x="60" y="22" />
+      <location x="70" y="35" />
+    </bends>
+  </leg>
+  <leg id="3" start-control="3" end-control="4">
+    <flagging kind="all" />
+  </leg>
+  <leg id="4" start-control="4" end-control="5">
+    <flagging kind="map-issue-middle" x="135" y="35" />
+    <bends>
+      <location x="135" y="35" />
+    </bends>
+  </leg>
+</course-scribe-event>

@@ -9,11 +9,16 @@ use freemapper_course::model::{
     Special, Stop,
 };
 use freemapper_course::{
-    Control, Course, CourseError, CourseKind, Deletions, KeptObject, PatchOptions, PpenWriteError,
-    RawEvent, WriteNote, Written, read_ppen, write_ppen_patch,
+    Control, Course, CourseError, CourseKind, Deletions, KeptObject, LegFlagKind, LegFlagPart,
+    PatchOptions, PpenWriteError, RawEvent, WriteNote, Written, read_ppen, write_ppen_patch,
 };
 
-const FIXTURES: [&str; 3] = ["lincoln-park.ppen", "overlapper.ppen", "sampleevent8.ppen"];
+const FIXTURES: [&str; 4] = [
+    "lincoln-park.ppen",
+    "overlapper.ppen",
+    "sampleevent8.ppen",
+    "course-data.ppen",
+];
 
 fn fixture(name: &str) -> String {
     let path = format!(
@@ -90,6 +95,9 @@ fn course(name: &str, stops: &[&str], print_scale: Option<u32>) -> Course<RawPoi
         print_scale_hint: print_scale,
         course_obj_ratio: None,
         secondary_title: None,
+        load: None,
+        hide_from_reports: false,
+        first_control_number: 1,
     }
 }
 
@@ -918,6 +926,7 @@ fn kept_courses_keep_their_legs_and_circle_gaps() {
             bends: Vec::new(),
             gaps: Vec::new(),
             marked_route: false,
+            flag_part: None,
         });
     }
     c1.legs[i].bends.push(RawPoint {
@@ -1449,4 +1458,140 @@ fn a_course_with_variations_is_not_deleted() {
         Err(PpenWriteError::Unsupported(m)) => assert!(m.contains("variations"), "{m}"),
         other => panic!("{:?}", other.map(|w| w.text)),
     }
+}
+
+#[test]
+fn course_data_changes_touch_only_their_attributes() {
+    let base = fixture("course-data.ppen");
+    let mut ev = read(&base);
+    let c = &mut ev.courses[0];
+    c.load = Some(300);
+    c.hide_from_reports = false;
+    c.first_control_number = 9;
+    c.length_m = None;
+    let w = patch(&base, &ev);
+    let want = base
+        .replace("control-number=\"5\"", "control-number=\"9\"")
+        .replace(
+            "climb=\"85\" load=\"120\" course-length=\"3200\" hide-from-reports=\"true\" ",
+            "climb=\"85\" load=\"300\" ",
+        );
+    assert_eq!(w.text, want);
+    let back = read(&w.text);
+    assert_eq!(back.courses[0].load, Some(300));
+    assert!(!back.courses[0].hide_from_reports);
+    assert_eq!(back.courses[0].first_control_number, 9);
+    assert_eq!(back.courses[0].length_m, None);
+}
+
+#[test]
+fn course_data_is_added_to_a_course_that_has_none() {
+    let base = fixture("course-data.ppen");
+    let mut ev = read(&base);
+    let c = &mut ev.courses[1];
+    c.load = Some(40);
+    c.hide_from_reports = true;
+    c.first_control_number = 3;
+    let w = patch(&base, &ev);
+    let want = base
+        .replace(
+            "<first course-control=\"11\" />",
+            "<first course-control=\"11\" control-number=\"3\" />",
+        )
+        .replace(
+            "<options print-scale=\"10000\" description-kind=\"symbols\" />\n  </course>\n  <course-control id=\"1\"",
+            "<options print-scale=\"10000\" load=\"40\" hide-from-reports=\"true\" description-kind=\"symbols\" />\n  </course>\n  <course-control id=\"1\"",
+        );
+    assert_eq!(w.text, want);
+    let back = read(&w.text);
+    assert_eq!(back.courses[1].load, Some(40));
+    assert!(back.courses[1].hide_from_reports);
+    assert_eq!(back.courses[1].first_control_number, 3);
+}
+
+#[test]
+fn flag_parts_are_changed_removed_and_added() {
+    let base = fixture("course-data.ppen");
+    let mut ev = read(&base);
+    let legs = &mut ev.courses[0].legs;
+    // Leg 1: beginning part to end part. Leg 2: no flagging. Leg 3 (all): beginning part, on a bend. Leg 5
+    // has no leg element yet.
+    legs[0].flag_part.as_mut().unwrap().kind = LegFlagKind::End;
+    legs[1].flag_part = None;
+    legs[2].marked_route = false;
+    legs[2].bends.push(RawPoint {
+        x_mm: 100.0,
+        y_mm: 25.0,
+    });
+    legs[2].flag_part = Some(LegFlagPart {
+        kind: LegFlagKind::Beginning,
+        at: RawPoint {
+            x_mm: 100.0,
+            y_mm: 25.0,
+        },
+    });
+    // Course Short draws the same leg (start to 31): one leg per pair of controls.
+    ev.courses[1].legs[0] = ev.courses[0].legs[0].clone();
+    let w = patch(&base, &ev);
+    assert!(w.notes.is_empty(), "{:?}", w.notes);
+    let text = &w.text;
+    assert!(text.contains("<flagging kind=\"end-part\" x=\"25\" y=\"12\" />"));
+    assert!(
+        !text.contains("x=\"60\" y=\"22\" />\n    <bends>"),
+        "{text}"
+    );
+    assert!(text.contains("<flagging kind=\"beginning-part\" x=\"100\" y=\"25\" />"));
+    // The untouched leg 4 keeps its bytes.
+    assert!(text.contains(element(&base, "leg", 4)));
+    let back = read(text);
+    let part = |i: usize| back.courses[0].legs[i].flag_part.map(|p| p.kind);
+    assert_eq!(part(0), Some(LegFlagKind::End));
+    assert_eq!(part(1), None);
+    assert_eq!(part(2), Some(LegFlagKind::Beginning));
+    assert_eq!(part(3), Some(LegFlagKind::IssuePointMiddle));
+    assert!(!back.courses[0].legs[2].marked_route);
+}
+
+#[test]
+fn a_new_flag_part_creates_its_leg() {
+    let base = fixture("course-data.ppen");
+    let mut ev = read(&base);
+    let at = RawPoint {
+        x_mm: 160.0,
+        y_mm: 55.0,
+    };
+    let leg = &mut ev.courses[0].legs[4];
+    leg.bends.push(at);
+    leg.flag_part = Some(LegFlagPart {
+        kind: LegFlagKind::End,
+        at,
+    });
+    let w = patch(&base, &ev);
+    assert!(w.notes.is_empty(), "{:?}", w.notes);
+    let leg = &read(&w.text).courses[0].legs[4];
+    assert_eq!(
+        leg.flag_part,
+        Some(LegFlagPart {
+            kind: LegFlagKind::End,
+            at
+        })
+    );
+}
+
+#[test]
+fn a_flag_point_that_is_no_bend_is_left_out_with_a_note() {
+    let base = fixture("course-data.ppen");
+    let mut ev = read(&base);
+    ev.courses[0].legs[0].bends.clear();
+    ev.courses[1].legs[0] = ev.courses[0].legs[0].clone();
+    let w = patch(&base, &ev);
+    assert_eq!(
+        w.notes,
+        [WriteNote::PartialFlaggingDropped {
+            course: "Long".into(),
+            from: "STA1".into(),
+            to: "31".into()
+        }]
+    );
+    assert!(read(&w.text).courses[0].legs[0].flag_part.is_none());
 }

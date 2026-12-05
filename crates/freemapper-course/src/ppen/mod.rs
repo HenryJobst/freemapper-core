@@ -26,7 +26,9 @@
 //!   `variation` (fork or loop) makes the course a variation course; [`read_ppen`] leaves it out and notes it,
 //!   [`read_ppen_with_variations`] also returns its graph (see [`crate::variation`]). Courses are
 //!   sorted by `order`. `options/@print-scale` is the print scale hint, `@climb` and `@course-length` the
-//!   climb and length, `secondary-title` [`Course::secondary_title`]. `map-exchange="true"` at a normal control
+//!   climb and length, `secondary-title` [`Course::secondary_title`]. `options/@load` is [`Course::load`] (a
+//!   negative load reads as none), `@hide-from-reports` [`Course::hide_from_reports`] and `first/@control-number`
+//!   [`Course::first_control_number`] (a number below 1 is refused, as Purple Pen refuses it). `map-exchange="true"` at a normal control
 //!   sets [`Stop::kind`], and `map-flip="true"` with it [`Stop::map_flip`].
 //!   `number-location` is the number text centre relative to the control, kept as an [`Offset`]. The
 //!   control's `all-controls-code-angle` places the code in the all-controls view only and is not read.
@@ -38,14 +40,15 @@
 //! - Legs belong to an ordered pair of controls (`start-control`, `end-control`) and carry `bends`, `gaps`
 //!   (start and length along the leg) and `flagging`. A leg is a marked route when its flagging is `all`, or
 //!   when Purple Pen flags it on its own: from a map issue point, into a map exchange control, or into a
-//!   finish whose symbol is 14.1. A partly flagged leg is drawn as a normal leg and noted.
+//!   finish whose symbol is 14.1. A leg flagged in part (`beginning-part`, `end-part`, `map-issue-middle`, each
+//!   with its point `x` and `y`) is no marked route and keeps the kind and the point in [`Leg::flag_part`]; one
+//!   without its point, or of an unknown kind, is drawn as a normal leg and noted.
 //! - Special objects map to [`Special`]; see `special()`. The courses of a special are `courses/@all` or a
 //!   list of course ids; id 0 is the all-controls view and has no course of its own.
 //!
-//! - Notes for settings the overprint cannot honour: `first/@control-number` other than 1
-//!   (`course:control-number`), `labels/@label-kind` other than sequence (normal) or code (score)
-//!   (`course:label-kind`), `course-control/@points` other than 0 (`course-control:points`), and partly
-//!   flagged legs.
+//! - Notes for settings the overprint cannot honour: `labels/@label-kind` other than sequence (normal) or code
+//!   (score) (`course:label-kind`), `course-control/@points` other than 0 (`course-control:points`), and
+//!   flagging the model cannot hold (an unknown kind, a part without its point).
 //! - Limits: those of the IOF reader (ADR 0019), `MAX_CODE_LEN` and `MAX_NAME_LEN` per code and name, at most
 //!   `MAX_COURSES` distinct course ids per special. Legs, controls and a special's course list are shared,
 //!   so every copy into the result is paid from two budgets for the whole read: `MAX_TOTAL_POINTS` (bends,
@@ -268,6 +271,9 @@ struct PCourse {
     climb: Option<f64>,
     length: Option<f64>,
     secondary_title: Option<String>,
+    load: Option<u32>,
+    hide_from_reports: bool,
+    first_number: u32,
 }
 
 struct PCc {
@@ -297,6 +303,7 @@ struct PLeg {
     start: i64,
     end: i64,
     flagging: Option<String>,
+    flag_at: Option<RawPoint>,
     bends: Vec<RawPoint>,
     gaps: Vec<(f64, f64)>,
 }
@@ -519,6 +526,7 @@ impl PLeg {
     fn spec(&self) -> LegSpec {
         LegSpec {
             flagging: self.flagging.clone(),
+            flag_at: self.flag_at,
             bends: self.bends.clone(),
             gaps: self.gaps.clone(),
         }
@@ -682,6 +690,9 @@ fn build_variation_course(
             .map(|t| text.copy(t))
             .transpose()
             .map_err(too_large)?,
+        load: pc.load,
+        hide_from_reports: pc.hide_from_reports,
+        first_control_number: pc.first_number,
         course_obj_ratio: Some(ratio),
         nodes,
         splits,
@@ -857,17 +868,25 @@ impl State {
                     climb: None,
                     length: None,
                     secondary_title: None,
+                    load: None,
+                    hide_from_reports: false,
+                    first_number: 1,
                 });
             }
             ("course", "first") => {
                 let first = need_int(e, "course-control", "first")?;
-                // The model numbers every course from 1.
-                if int(e, "control-number", "first")?.is_some_and(|n| n != 1) {
-                    self.notes
-                        .add(CourseNote::UnknownElement("course:control-number".into()));
-                }
+                // Purple Pen refuses a first control number below 1 (`Course.Validate`).
+                let number = match int(e, "control-number", "first")? {
+                    None => 1,
+                    Some(n) => u32::try_from(n).ok().filter(|n| *n >= 1).ok_or_else(|| {
+                        CourseError::Xml(format!(
+                            "first/@control-number {n} is not a positive number"
+                        ))
+                    })?,
+                };
                 if let Some(c) = self.course.as_mut() {
                     c.first = Some(first);
+                    c.first_number = number;
                 }
             }
             ("course", "labels") => {
@@ -889,10 +908,15 @@ impl State {
                 let print_scale = float(e, "print-scale", "options")?;
                 let climb = float(e, "climb", "options")?.filter(|v| *v >= 0.0);
                 let length = float(e, "course-length", "options")?.filter(|v| *v > 0.0);
+                // A negative load means none set (`Course.load` is -1 then); a load past `u32` is no load.
+                let load = int(e, "load", "options")?.and_then(|n| u32::try_from(n).ok());
+                let hide = boolean(e, "hide-from-reports", "options")?;
                 if let Some(c) = self.course.as_mut() {
                     c.print_scale = print_scale;
                     c.climb = climb;
                     c.length = length;
+                    c.load = load;
+                    c.hide_from_reports = hide;
                 }
             }
             (ROOT, "course-control") => {
@@ -977,8 +1001,13 @@ impl State {
             }
             ("leg", "flagging") => {
                 let kind = attr(e, "kind")?.unwrap_or_default();
+                let at = match (float(e, "x", "flagging")?, float(e, "y", "flagging")?) {
+                    (Some(x_mm), Some(y_mm)) => Some(RawPoint { x_mm, y_mm }),
+                    _ => None,
+                };
                 if let Some(l) = self.leg.as_mut() {
                     l.flagging = Some(kind.trim().to_string());
+                    l.flag_at = at;
                 }
             }
             ("bends", "location") => {
@@ -1418,6 +1447,9 @@ impl State {
                     .as_deref()
                     .map(|t| text.copy(t))
                     .transpose()?,
+                load: pc.load,
+                hide_from_reports: pc.hide_from_reports,
+                first_control_number: pc.first_number,
             });
         }
 

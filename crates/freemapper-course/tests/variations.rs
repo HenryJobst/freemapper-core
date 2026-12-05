@@ -976,10 +976,14 @@ fn fork_and_its_plain_twin() -> String {
      <control id=\"7\" kind=\"map-exchange\"><location x=\"35\" y=\"0\"/></control>\
      <leg id=\"1\" start-control=\"3\" end-control=\"5\"><flagging kind=\"all\"/>\
        <bends><location x=\"25\" y=\"9\"/></bends></leg>\
+     <leg id=\"2\" start-control=\"2\" end-control=\"3\"><flagging kind=\"end-part\" x=\"15\" y=\"5\"/>\
+       <bends><location x=\"15\" y=\"5\"/></bends></leg>\
      <course id=\"1\" kind=\"normal\" order=\"1\"><name>Gabel</name><secondary-title>Zwei</secondary-title>\
-       <first course-control=\"1\"/><options print-scale=\"10000\"/></course>\
+       <first course-control=\"1\" control-number=\"4\"/>\
+       <options print-scale=\"10000\" load=\"90\" hide-from-reports=\"true\"/></course>\
      <course id=\"2\" kind=\"normal\" order=\"2\"><name>Gabel A</name><secondary-title>Zwei</secondary-title>\
-       <first course-control=\"101\"/><options print-scale=\"10000\"/></course>\
+       <first course-control=\"101\" control-number=\"4\"/>\
+       <options print-scale=\"10000\" load=\"90\" hide-from-reports=\"true\"/></course>\
      <course-control id=\"1\" control=\"1\"><next course-control=\"2\"/></course-control>\
      <course-control id=\"2\" control=\"2\" variation=\"fork\" variation-end=\"7\"><next course-control=\"4\"/>\
        <variation course-control=\"2\"/><variation course-control=\"3\"/></course-control>\
@@ -1017,6 +1021,15 @@ fn expanded_course_equals_plain_course_with_its_path() {
     assert_eq!(plain.legs[2].bends.len(), 1);
     assert!(!plain.stops[3].circle_gaps.is_empty());
     assert_eq!(plain.secondary_title.as_deref(), Some("Zwei"));
+    // The course data and the flag part are on the plain twin, so the equality below holds only if the
+    // expansion carries them over.
+    assert_eq!(plain.load, Some(90));
+    assert!(plain.hide_from_reports);
+    assert_eq!(plain.first_control_number, 4);
+    assert_eq!(
+        plain.legs[1].flag_part.map(|p| p.kind),
+        Some(freemapper_course::LegFlagKind::End)
+    );
     let got = v.courses[0].expand("A").unwrap();
     assert_eq!(got.family.as_deref(), Some("Gabel"));
     assert_eq!(got.id, Some(1));

@@ -112,6 +112,10 @@ impl<P> CourseEvent<P> {
                             bends: l.bends.into_iter().map(&f).collect(),
                             gaps: l.gaps,
                             marked_route: l.marked_route,
+                            flag_part: l.flag_part.map(|p| LegFlagPart {
+                                kind: p.kind,
+                                at: f(p.at),
+                            }),
                         })
                         .collect(),
                     stops: c
@@ -131,6 +135,9 @@ impl<P> CourseEvent<P> {
                     print_scale_hint: c.print_scale_hint,
                     course_obj_ratio: c.course_obj_ratio,
                     secondary_title: c.secondary_title,
+                    load: c.load,
+                    hide_from_reports: c.hide_from_reports,
+                    first_control_number: c.first_control_number,
                 })
                 .collect(),
             specials: self
@@ -244,6 +251,14 @@ pub struct Course<P> {
     pub course_obj_ratio: Option<f64>,
     /// A second title line for the description box (Purple Pen `secondary-title`); `|` separates lines.
     pub secondary_title: Option<String>,
+    /// The competitor load of the course (Purple Pen `options/@load`): how many starters are expected. `None`
+    /// when the file sets none.
+    pub load: Option<u32>,
+    /// Purple Pen's `options/@hide-from-reports`: a provisional course that its reports leave out.
+    pub hide_from_reports: bool,
+    /// The number the course's first control carries (`first/@control-number`); 1 for a normal course. The
+    /// numbers of the following controls count on from it.
+    pub first_control_number: u32,
 }
 
 /// One visit of a control in a course.
@@ -287,6 +302,29 @@ pub struct Leg<P> {
     /// its bends) from the centre of the leg's first control.
     pub gaps: Vec<(f64, f64)>,
     pub marked_route: bool,
+    /// Purple Pen flags only a part of the leg, or draws the map issue point in its middle (`leg/flagging` of
+    /// kind `beginning-part`, `end-part` or `map-issue-middle`). `None` for no flagging and for a leg that is
+    /// a marked route (`marked_route`, which wins when both are set).
+    pub flag_part: Option<LegFlagPart<P>>,
+}
+
+/// Which part of a leg Purple Pen flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegFlagKind {
+    /// The beginning of the leg is flagged, up to `at` (`beginning-part`).
+    Beginning,
+    /// The end of the leg is flagged, from `at` on (`end-part`).
+    End,
+    /// The map issue point is drawn at `at` (`map-issue-middle`).
+    IssuePointMiddle,
+}
+
+/// The partial flagging of a leg: its kind and the point where the flagging stops, starts or sits. Purple Pen
+/// requires the point to be one of the leg's bends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LegFlagPart<P> {
+    pub kind: LegFlagKind,
+    pub at: P,
 }
 
 /// Where a control number sits relative to its circle. Agreed with freemapper-courseplan.
@@ -751,7 +789,11 @@ mod tests {
                 legs: vec![Leg {
                     bends: vec![p(1.0, 2.0), p(3.0, 4.0)],
                     gaps: vec![(0.5, 1.5)],
-                    marked_route: true,
+                    marked_route: false,
+                    flag_part: Some(LegFlagPart {
+                        kind: LegFlagKind::End,
+                        at: p(3.0, 4.0),
+                    }),
                 }],
                 stops: vec![
                     Stop {
@@ -779,6 +821,9 @@ mod tests {
                 print_scale_hint: Some(10_000),
                 course_obj_ratio: Some(1.5),
                 secondary_title: Some("Second".into()),
+                load: Some(120),
+                hide_from_reports: true,
+                first_control_number: 5,
             }],
             specials: every_special(),
             source: CourseSource {
@@ -813,7 +858,15 @@ mod tests {
         let leg = &mapped.courses[0].legs[0];
         assert_eq!(leg.bends, [(2.0, 4.0), (6.0, 8.0)]);
         assert_eq!(leg.gaps, [(0.5, 1.5)]);
-        assert!(leg.marked_route);
+        assert!(!leg.marked_route);
+        // The flag part keeps its kind and its point goes through the point function.
+        assert_eq!(
+            leg.flag_part,
+            Some(LegFlagPart {
+                kind: LegFlagKind::End,
+                at: (6.0, 8.0)
+            })
+        );
         // Stops: the number offset goes through the offset function, circle gaps and the flip stay.
         let stop = &mapped.courses[0].stops[0];
         assert_eq!(
@@ -830,6 +883,10 @@ mod tests {
         // Course data.
         let c = &mapped.courses[0];
         let o = &ev.courses[0];
+        assert_eq!(
+            (c.load, c.hide_from_reports, c.first_control_number),
+            (Some(120), true, 5)
+        );
         assert_eq!(
             (&c.id, &c.name, &c.family, &c.kind, &c.climb_m, &c.length_m),
             (&o.id, &o.name, &o.family, &o.kind, &o.climb_m, &o.length_m)

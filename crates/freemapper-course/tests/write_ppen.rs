@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use freemapper_course::model::{
-    ControlKind, CourseFilter, Description, MAX_CONTROLS, MAX_POINTS_PER_PATH, NumberPlacement,
-    RawPoint, Special, Stop,
+    ControlKind, CourseFilter, Description, LegFlagKind, MAX_CONTROLS, MAX_POINTS_PER_PATH,
+    NumberPlacement, RawPoint, Special, Stop,
 };
 use freemapper_course::{
     Control, Course, CourseEvent, CourseKind, CourseSource, DescriptionStandard, Leg, LineEnding,
@@ -14,7 +14,12 @@ use freemapper_course::{
     read_ppen, write_ppen,
 };
 
-const FIXTURES: [&str; 3] = ["lincoln-park.ppen", "overlapper.ppen", "sampleevent8.ppen"];
+const FIXTURES: [&str; 4] = [
+    "lincoln-park.ppen",
+    "overlapper.ppen",
+    "sampleevent8.ppen",
+    "course-data.ppen",
+];
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = format!(
@@ -38,7 +43,7 @@ fn options_for(name: &str) -> ScratchOptions {
             },
             DescriptionStandard::Iof2004,
         ),
-        "overlapper.ppen" => (PpenMap::None, DescriptionStandard::Iof2004),
+        "overlapper.ppen" | "course-data.ppen" => (PpenMap::None, DescriptionStandard::Iof2004),
         "sampleevent8.ppen" => (PpenMap::None, DescriptionStandard::Iof2018),
         other => panic!("no options for {other}"),
     };
@@ -82,13 +87,19 @@ fn stop_key(s: &Stop) -> StopKey {
     )
 }
 
-type LegKey = (Vec<(f32, f32)>, Vec<(f32, f32)>, bool);
+type LegKey = (
+    Vec<(f32, f32)>,
+    Vec<(f32, f32)>,
+    bool,
+    Option<(LegFlagKind, (f32, f32))>,
+);
 
 fn leg_key(l: &Leg<RawPoint>) -> LegKey {
     (
         l.bends.iter().map(f32p).collect(),
         f32r(&l.gaps),
         l.marked_route,
+        l.flag_part.map(|p| (p.kind, f32p(&p.at))),
     )
 }
 
@@ -155,6 +166,9 @@ fn round_trip_of_the_fixtures() {
             assert_eq!(b.length_m.map(|v| v as f32), a.length_m.map(|v| v as f32));
             assert_eq!(b.print_scale_hint, a.print_scale_hint, "{what}");
             assert_eq!(b.secondary_title, a.secondary_title, "{what}");
+            assert_eq!(b.load, a.load, "{what}");
+            assert_eq!(b.hide_from_reports, a.hide_from_reports, "{what}");
+            assert_eq!(b.first_control_number, a.first_control_number, "{what}");
         }
         assert_eq!(
             back.specials.iter().map(special_key).collect::<Vec<_>>(),
@@ -656,9 +670,6 @@ fn shape_of_the_fixtures_written_from_scratch() {
         // `labels`, `print-area`: course labels and print area, written by Purple Pen with defaults.
         ("course", "", "labels"),
         ("course", "", "print-area"),
-        // `hide-from-reports`, `load`.
-        ("course", "options", "hide-from-reports"),
-        ("course", "options", "load"),
         // `gaps`: the bit-string copy of each `circle-gaps` that Purple Pen writes for 1.x; on load
         // `circle-gaps` wins over it.
         ("control", "", "gaps"),
@@ -905,6 +916,7 @@ fn limits_are_checked_first() {
         bends: vec![p; MAX_POINTS_PER_PATH],
         gaps: vec![],
         marked_route: false,
+        flag_part: None,
     };
     let stop = |code: &str| Stop {
         control: code.into(),
@@ -927,6 +939,9 @@ fn limits_are_checked_first() {
             print_scale_hint: None,
             course_obj_ratio: None,
             secondary_title: None,
+            load: None,
+            hide_from_reports: false,
+            first_control_number: 1,
         })
         .collect();
     let ev: RawEvent = CourseEvent {
@@ -1028,4 +1043,78 @@ fn invalid_content_is_refused() {
             other => panic!("{what}: {other:?}"),
         }
     }
+}
+
+#[test]
+fn course_data_is_written_in_purple_pens_order() {
+    let ev = read("course-data.ppen");
+    let text = write("course-data.ppen", &ev).unwrap();
+    assert!(
+        text.contains("<first course-control=\"1\" control-number=\"5\" />"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "<options print-scale=\"10000\" climb=\"85\" load=\"120\" course-length=\"3200\" \
+             hide-from-reports=\"true\" description-kind=\"symbols\" />"
+        ),
+        "{text}"
+    );
+    // The default course carries none of them.
+    assert!(
+        text.matches("control-number").count() == 1
+            && text.contains("<options print-scale=\"10000\" description-kind=\"symbols\" />")
+    );
+}
+
+#[test]
+fn flag_parts_are_written_with_their_point() {
+    let ev = read("course-data.ppen");
+    let text = write("course-data.ppen", &ev).unwrap();
+    for f in [
+        "<flagging kind=\"beginning-part\" x=\"25\" y=\"12\" />",
+        "<flagging kind=\"end-part\" x=\"60\" y=\"22\" />",
+        "<flagging kind=\"all\" />",
+        "<flagging kind=\"map-issue-middle\" x=\"135\" y=\"35\" />",
+    ] {
+        assert!(text.contains(f), "{f}");
+    }
+}
+
+#[test]
+fn a_flag_part_beside_the_bends_is_left_out_with_a_note() {
+    let mut ev = read("course-data.ppen");
+    ev.courses[0].legs[0].bends.clear();
+    ev.courses[1].legs[0] = ev.courses[0].legs[0].clone();
+    let w = write_ppen(&ev, &options_for("course-data.ppen")).unwrap();
+    assert!(!w.text.contains("beginning-part"));
+    assert_eq!(
+        w.notes,
+        [WriteNote::PartialFlaggingDropped {
+            course: "Long".into(),
+            from: "STA1".into(),
+            to: "31".into()
+        }]
+    );
+}
+
+#[test]
+fn a_marked_route_wins_over_a_flag_part() {
+    let mut ev = read("course-data.ppen");
+    let leg = &mut ev.courses[0].legs[0];
+    leg.marked_route = true;
+    ev.courses[1].legs[0] = ev.courses[0].legs[0].clone();
+    let text = write("course-data.ppen", &ev).unwrap();
+    assert!(!text.contains("beginning-part"));
+    assert!(read_ppen(text.as_bytes()).unwrap().courses[0].legs[0].marked_route);
+}
+
+#[test]
+fn a_first_control_number_of_zero_is_refused() {
+    let mut ev = read("course-data.ppen");
+    ev.courses[0].first_control_number = 0;
+    assert!(matches!(
+        write("course-data.ppen", &ev),
+        Err(PpenWriteError::Invalid(_))
+    ));
 }

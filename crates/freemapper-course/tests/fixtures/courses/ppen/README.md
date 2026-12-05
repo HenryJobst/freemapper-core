@@ -72,6 +72,12 @@ The licence is the BSD 3-clause text below, Purple Pen's as a whole. At this com
 licence file, and the fixture files carry no header of their own. No Microsoft Public License text was found in
 any of these files. The tests change the fixtures only in memory (for example to add unknown elements).
 
+## Course data and flag parts (2026-12-05)
+
+| File here | Source | What it covers |
+|---|---|---|
+| `course-data.ppen` | made by hand in Purple Pen's file format (shaped after `lincoln-park.ppen`, attribute names and values from `EventDB.cs` at commit `201417f97bb69302e3e0db123f428870e0914515`: `Course.ReadAttributesAndContent`, `Leg.ReadAttributesAndContent`), not saved by Purple Pen. Licence: AGPL-3.0-or-later, as the repository. | Course `Long` with `first/@control-number`, `options/@load`, `@hide-from-reports`, `@course-length` and a secondary title; course `Short` with none of them; four legs with `flagging` of the kinds `beginning-part`, `end-part`, `all` and `map-issue-middle` (each partial kind with its point, which is a bend). Nobody has opened it in Purple Pen; the strict check in `purple_pen_strict.rs` holds it to the attributes the reader of that commit knows. |
+
 ## Licence
 
 ```
