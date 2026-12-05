@@ -25,6 +25,7 @@
 pub mod description_symbols;
 #[cfg(feature = "fit")]
 pub mod fit;
+pub mod iof_teams;
 pub mod iof_xml;
 pub mod model;
 pub mod number_offset;
@@ -35,6 +36,7 @@ pub mod xml;
 
 #[cfg(feature = "fit")]
 pub use fit::{Fit, FitError, FitNote, MapGrid, SkipReason, fit};
+pub use iof_teams::{MAX_TEAM_LEGS, TeamAssignments, TeamLeg, read_team_assignments};
 pub use iof_xml::read_iof_xml;
 #[cfg(feature = "fit")]
 pub use model::FittedEvent;

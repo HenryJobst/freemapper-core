@@ -38,12 +38,19 @@ Source: https://github.com/petergolde/PurplePen, commit `bcd20c43c15a1f7746c68fa
 | `relay/twowayfixed.txt` | `src/TestFiles/relay/twowayfixed.txt` | `d90e4abb…ef2ed1` | `ThreeWayBranch` (`FixedBranches1`). |
 | `relay/fivewayfixed.txt` | `src/TestFiles/relay/fivewayfixed.txt` | `cb4a7412…859e36` | `FiveWay` (`FixedBranches6`). |
 | `relay/fixedinnnerbranch.txt` | `src/TestFiles/relay/fixedinnnerbranch.txt` | `6b5ee85c…1f66cd` | `Nested Fixed` of `gaffle.ppen` (`FixedBranches9`; the file name is Purple Pen's). |
+| `relay/doublebranch_baseline.xml` | `src/TestFiles/relay/doublebranch_baseline.xml` | `34facb86…02d3d7` | The team table Purple Pen's IOF XML 3.0 export wrote for `DoubleBranch` (`TeamCourseAssignment`, 143 teams of 6 legs, `CourseName` `DoubleBranch <code>`, `CourseFamily` `DoubleBranch`); the oracle of `tests/teams.rs`. The name is lower case in the repository. |
+| `relay/small-teams.xml` | made by hand, not from Purple Pen | n/a | Two teams, a family whose name has a space and a digit (`Wald 1`), a team with `TeamName` only, and an unknown element. Licence: AGPL-3.0-or-later, as the repository. |
 
 Each baseline uses every variation of its course at least once, so its distinct codes are all the codes of
 that course. The test of each file is named in `RelayVariationsTests.cs` at the same commit. The baselines
 keep their CRLF line ends (`.gitattributes`).
 
-Full hashes, in table order:
+The team table has no licence header (it is generated XML, with no comment); the licence below is Purple Pen's as a
+whole, as for the other files. Its SHA-256 in full is
+`34facb862c47d40520656634fa9158af5dc9b980e1fa1f1d25d34a602eb263d7`; it keeps its CRLF line ends. Its legs are the
+same six codes of `DoubleBranch` as `relay/doublebranch.txt`.
+
+Full hashes of the table's other files, in order:
 `89bf718128fae44d7649502f424eddc0d9973c706409d8e9873627afe3f73b10`,
 `3183a2b648e6a6c38d2323a5f672dc3ed406e5395bfdf0a2a5f33440c8174835`,
 `a5336e9a10e55f006aa29625d71d5251aebc833641ddc2ec8ad1b89bc6802189`,
