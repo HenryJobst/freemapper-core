@@ -7,9 +7,11 @@ use std::collections::BTreeSet;
 
 use freemapper_course::variation::{
     CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, VariationCourse,
-    VariationError, Variations,
+    VariationError, Variations, share_specials, variation_name,
 };
-use freemapper_course::{RawEvent, read_ppen, read_ppen_with_variations};
+use freemapper_course::{
+    CourseFilter, RawEvent, RawPoint, Special, read_ppen, read_ppen_with_variations,
+};
 
 fn file(path: &str) -> Vec<u8> {
     std::fs::read(format!(
@@ -950,4 +952,164 @@ fn codes_that_differ_only_in_case_keep_byte_order() {
     assert_eq!(codes.last().map(String::as_str), Some("Z"));
     assert_eq!(c.variation_path("a").unwrap(), [126]);
     assert_eq!(c.variation_path("A").unwrap(), [100]);
+}
+
+/// `Gabel` is a fork whose branch A passes controls 2, 3 (with a number position) and 5; `Gabel A` is the
+/// plain course with the same stops. The leg from control 3 to 5 bends and is flagged, control 5 has circle
+/// gaps, and course-control 7 is a map exchange that flips the map.
+fn fork_and_its_plain_twin() -> String {
+    "<course-scribe-event><event id=\"1\"><title>T</title><map kind=\"none\" scale=\"10000\"></map></event>\
+     <control id=\"1\" kind=\"start\"><location x=\"0\" y=\"0\"/></control>\
+     <control id=\"2\" kind=\"normal\"><code>31</code><location x=\"10\" y=\"0\"/></control>\
+     <control id=\"3\" kind=\"normal\"><code>32</code><location x=\"20\" y=\"10\"/></control>\
+     <control id=\"4\" kind=\"normal\"><code>33</code><location x=\"20\" y=\"-10\"/></control>\
+     <control id=\"5\" kind=\"normal\"><code>34</code><location x=\"30\" y=\"0\"/>\
+       <circle-gaps scale=\"10000\">10:20</circle-gaps></control>\
+     <control id=\"6\" kind=\"finish\"><location x=\"40\" y=\"0\"/></control>\
+     <leg id=\"1\" start-control=\"3\" end-control=\"5\"><flagging kind=\"all\"/>\
+       <bends><location x=\"25\" y=\"9\"/></bends></leg>\
+     <course id=\"1\" kind=\"normal\" order=\"1\"><name>Gabel</name><secondary-title>Zwei</secondary-title>\
+       <first course-control=\"1\"/><options print-scale=\"10000\"/></course>\
+     <course id=\"2\" kind=\"normal\" order=\"2\"><name>Gabel A</name><secondary-title>Zwei</secondary-title>\
+       <first course-control=\"101\"/><options print-scale=\"10000\"/></course>\
+     <course-control id=\"1\" control=\"1\"><next course-control=\"2\"/></course-control>\
+     <course-control id=\"2\" control=\"2\" variation=\"fork\" variation-end=\"7\"><next course-control=\"4\"/>\
+       <variation course-control=\"2\"/><variation course-control=\"3\"/></course-control>\
+     <course-control id=\"3\" control=\"2\" variation=\"fork\" variation-end=\"7\"><next course-control=\"5\"/>\
+       <variation course-control=\"2\"/><variation course-control=\"3\"/></course-control>\
+     <course-control id=\"4\" control=\"3\"><next course-control=\"7\"/><number-location x=\"1\" y=\"2\"/></course-control>\
+     <course-control id=\"5\" control=\"4\"><next course-control=\"7\"/></course-control>\
+     <course-control id=\"7\" control=\"5\"><next course-control=\"8\"/></course-control>\
+     <course-control id=\"8\" control=\"6\"/>\
+     <course-control id=\"101\" control=\"1\"><next course-control=\"102\"/></course-control>\
+     <course-control id=\"102\" control=\"2\"><next course-control=\"103\"/></course-control>\
+     <course-control id=\"103\" control=\"3\"><next course-control=\"104\"/><number-location x=\"1\" y=\"2\"/></course-control>\
+     <course-control id=\"104\" control=\"5\"><next course-control=\"105\"/></course-control>\
+     <course-control id=\"105\" control=\"6\"/>\
+     </course-scribe-event>"
+        .to_string()
+}
+
+#[test]
+fn expanded_course_equals_plain_course_with_its_path() {
+    let (ev, v) = read(&fork_and_its_plain_twin());
+    assert!(v.refused.is_empty(), "{:?}", v.refused);
+    let plain = ev.courses.iter().find(|c| c.name == "Gabel A").unwrap();
+    // Not a vacuous comparison: the twin has the details the expansion must carry over.
+    assert_eq!(plain.stops.len(), 5);
+    assert!(plain.stops[2].number_text_at.is_some());
+    assert!(plain.legs[2].marked_route);
+    assert_eq!(plain.legs[2].bends.len(), 1);
+    assert!(!plain.stops[3].circle_gaps.is_empty());
+    assert_eq!(plain.secondary_title.as_deref(), Some("Zwei"));
+    let got = v.courses[0].expand("A").unwrap();
+    assert_eq!(got.family.as_deref(), Some("Gabel"));
+    assert_eq!(got.id, Some(1));
+    let mut want = plain.clone();
+    want.id = got.id;
+    want.family = got.family.clone();
+    assert_eq!(got, want);
+    // The other branch differs.
+    let b = v.courses[0].expand("B").unwrap();
+    let codes: Vec<_> = b.stops.iter().map(|s| s.control.as_str()).collect();
+    assert_eq!(&codes[1..4], ["31", "33", "34"]);
+}
+
+#[test]
+fn loop_expansion_visits_the_centre_each_time() {
+    let c = course_of("loop.ppen", "Schleife");
+    let x = c.expand("BCA").unwrap();
+    let codes: Vec<_> = x.stops.iter().map(|s| s.control.as_str()).collect();
+    assert_eq!(
+        codes,
+        [
+            "STA1", "41", "42", "44", "42", "45", "42", "43", "42", "FIN1"
+        ]
+    );
+    assert_eq!(x.legs.len(), x.stops.len() - 1);
+    assert_eq!(x.name, "Schleife BCA");
+    assert_eq!(x.family.as_deref(), Some("Schleife"));
+    assert_eq!(x.length_m, None);
+    assert_eq!(x.print_scale_hint, c.print_scale_hint);
+}
+
+#[test]
+fn expand_rejects_unknown_codes() {
+    let c = course_of("fork.ppen", "Gabel");
+    assert!(matches!(
+        c.expand("C"),
+        Err(CodeError::Unknown { ref code, .. }) if code == "C"
+    ));
+}
+
+#[test]
+fn controls_lists_every_branch_control_once() {
+    let fork = course_of("fork.ppen", "Gabel").controls();
+    assert_eq!(fork, ["STA1", "31", "33", "32", "34", "FIN1"]);
+    let lp = course_of("loop.ppen", "Schleife").controls();
+    assert_eq!(lp, ["STA1", "41", "42", "43", "44", "45", "FIN1"]);
+}
+
+#[test]
+fn variation_names_join_course_and_code() {
+    assert_eq!(variation_name("Gabel", "AC"), "Gabel AC");
+}
+
+fn only(names: &[&str]) -> CourseFilter {
+    CourseFilter::Only(names.iter().map(|n| n.to_string()).collect())
+}
+
+#[test]
+fn share_specials_adds_the_variation_where_the_course_is_named() {
+    let text = |courses| Special::<RawPoint>::Text {
+        id: None,
+        pt: RawPoint {
+            x_mm: 0.0,
+            y_mm: 0.0,
+        },
+        text: "t".into(),
+        size_mm: 3.0,
+        courses,
+    };
+    let mut specials = vec![
+        text(only(&["Gabel"])),
+        text(only(&["Plain"])),
+        text(CourseFilter::All),
+        text(only(&["Plain", "Gabel"])),
+    ];
+    share_specials(&mut specials, "Gabel", "Gabel A");
+    share_specials(&mut specials, "Gabel", "Gabel A");
+    assert_eq!(specials[0].courses(), &only(&["Gabel", "Gabel A"]));
+    assert_eq!(specials[1].courses(), &only(&["Plain"]));
+    assert_eq!(specials[2].courses(), &CourseFilter::All);
+    assert_eq!(specials[3].courses(), &only(&["Plain", "Gabel", "Gabel A"]));
+}
+
+/// With `FREEMAPPER_COURSE_VARIATIONS_LOCAL` set to a real file, prints per course the name, the count and
+/// the first three codes or the refusal. Never prints content of the file.
+#[test]
+fn local_real_file() {
+    let Some(path) = std::env::var_os("FREEMAPPER_COURSE_VARIATIONS_LOCAL") else {
+        println!("FREEMAPPER_COURSE_VARIATIONS_LOCAL is not set; skipped");
+        return;
+    };
+    let bytes = std::fs::read(path).expect("the file named by FREEMAPPER_COURSE_VARIATIONS_LOCAL");
+    let (_, v) = read_ppen_with_variations(&bytes).expect("readable .ppen");
+    for (i, c) in v.courses.iter().enumerate() {
+        let first: Vec<String> = c
+            .codes()
+            .map(|l| l.into_iter().take(3).collect())
+            .unwrap_or_default();
+        println!(
+            "course {i}: {} variations, first codes {first:?}",
+            c.count()
+        );
+        for code in &first {
+            let x = c.expand(code).expect("a listed code expands");
+            assert_eq!(x.legs.len(), x.stops.len().saturating_sub(1));
+        }
+    }
+    for (i, r) in v.refused.iter().enumerate() {
+        println!("refused {i}: {:?}", r.error);
+    }
 }

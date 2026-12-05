@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A variation as an ordinary course: [`VariationCourse::expand`], the control list of all variations and
+//! the widening of special objects to the variation names.
+
+use std::collections::HashSet;
+
+use super::{CodeError, SplitKind, VariationCourse, make_leg};
+use crate::model::{Course, CourseFilter, RawPoint, Special};
+
+/// The name a variation sheet carries: `"<course> <code>"`.
+pub fn variation_name(course: &str, code: &str) -> String {
+    format!("{course} {code}")
+}
+
+/// Lets the special objects that name `course` also apply to its variation `variation`: the name is added
+/// to every [`CourseFilter::Only`] list that holds `course` (once), and [`CourseFilter::All`] stays as it is.
+pub fn share_specials<P>(specials: &mut [Special<P>], course: &str, variation: &str) {
+    for s in specials {
+        if let CourseFilter::Only(names) = s.courses_mut()
+            && names.iter().any(|n| n == course)
+            && !names.iter().any(|n| n == variation)
+        {
+            names.push(variation.to_string());
+        }
+    }
+}
+
+impl VariationCourse {
+    /// The variation `code` as an ordinary course, as the plain reader would give it for a course with
+    /// these stops: the name is `"<course> <code>"`, the family the course's name, and the stops, legs and
+    /// circle gaps are those of the path. The length is left out (a sheet measures it along the path).
+    /// A code the course does not have is [`CodeError::Unknown`].
+    pub fn expand(&self, code: &str) -> Result<Course<RawPoint>, CodeError> {
+        let path = self.variation_path(code)?;
+        let mut chosen = path.into_iter();
+        let mut visited: Vec<usize> = Vec::new();
+        let mut cur = Some(0);
+        while let Some(n) = cur {
+            // At a group the route takes the member the path names; elsewhere the node itself.
+            let at = if self.nodes[n].split.is_some() {
+                let cc = chosen.next();
+                // `variation_path` came from the same walk, so the path always names a node.
+                self.nodes
+                    .iter()
+                    .position(|m| Some(m.cc) == cc)
+                    .unwrap_or(n)
+            } else {
+                n
+            };
+            visited.push(at);
+            cur = self.nodes[at].next;
+        }
+        let stops = visited
+            .iter()
+            .map(|&i| self.nodes[i].stop.clone())
+            .collect();
+        let legs = visited
+            .windows(2)
+            .map(|w| {
+                let (a, b) = (&self.nodes[w[0]], &self.nodes[w[1]]);
+                let spec = self.legs.get(&(a.control_id, b.control_id));
+                make_leg(self.ends[&a.control_id], self.ends[&b.control_id], spec).0
+            })
+            .collect();
+        Ok(Course {
+            id: self.id,
+            name: variation_name(&self.name, code),
+            family: Some(self.name.clone()),
+            kind: self.kind,
+            legs,
+            stops,
+            climb_m: self.climb_m,
+            length_m: None,
+            print_scale_hint: self.print_scale_hint,
+            course_obj_ratio: self.course_obj_ratio,
+            secondary_title: self.secondary_title.clone(),
+        })
+    }
+
+    /// The code of every control any variation visits, each once, in the order of the combined walk that
+    /// letters the branches (the stops of a group's members, then the branches of the other members, then
+    /// the branch of the member the trunk arrives at, then the rest of the course).
+    pub fn controls(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        self.collect(Some(0), None, &mut |i| {
+            let code = &self.nodes[i].stop.control;
+            if seen.insert(code.clone()) {
+                out.push(code.clone());
+            }
+        });
+        out
+    }
+
+    /// The combined walk from `start` to `stop` (exclusive), handing every node to `visit`.
+    fn collect(&self, start: Option<usize>, stop: Option<usize>, visit: &mut dyn FnMut(usize)) {
+        let mut cur = start;
+        while let Some(n) = cur {
+            if Some(n) == stop {
+                return;
+            }
+            let Some(g) = self.nodes[n].split else {
+                visit(n);
+                cur = self.nodes[n].next;
+                continue;
+            };
+            let s = &self.splits[g];
+            for &m in &s.members {
+                visit(m);
+            }
+            match s.kind {
+                SplitKind::Fork => {
+                    for &m in s.members.iter().filter(|&&m| m != n) {
+                        self.collect(self.nodes[m].next, Some(s.end), visit);
+                    }
+                    self.collect(self.nodes[n].next, Some(s.end), visit);
+                    cur = Some(s.end);
+                }
+                SplitKind::Loop => {
+                    for &m in &s.members[1..] {
+                        self.collect(self.nodes[m].next, Some(n), visit);
+                    }
+                    cur = self.nodes[n].next;
+                }
+            }
+        }
+    }
+}

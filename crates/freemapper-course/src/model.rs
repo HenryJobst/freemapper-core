@@ -383,6 +383,22 @@ impl<P> Special<P> {
         }
     }
 
+    /// The courses the object belongs to, to change.
+    pub(crate) fn courses_mut(&mut self) -> &mut CourseFilter {
+        match self {
+            Special::OutOfBounds { courses, .. }
+            | Special::Dangerous { courses, .. }
+            | Special::ForbiddenRoute { courses, .. }
+            | Special::Boundary { courses, .. }
+            | Special::MarkedRoute { courses, .. }
+            | Special::FirstAid { courses, .. }
+            | Special::Water { courses, .. }
+            | Special::Text { courses, .. }
+            | Special::Line { courses, .. }
+            | Special::WhiteOut { courses, .. } => courses,
+        }
+    }
+
     pub fn map_points<Q>(self, f: impl Fn(P) -> Q) -> Special<Q> {
         let rings = |r: Vec<Vec<P>>| -> Vec<Vec<Q>> {
             r.into_iter()

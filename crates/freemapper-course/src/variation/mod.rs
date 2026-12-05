@@ -31,8 +31,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::model::{CourseKind, Leg, MAX_STOPS_PER_COURSE, RawPoint, Stop};
 
+mod expand;
 mod walk;
 
+pub use expand::{share_specials, variation_name};
 pub use walk::{CodeError, MAX_VARIATIONS_LISTED};
 
 /// Most branch starts in one course: one letter each, `A` to `Z` and `a` to `z`.
