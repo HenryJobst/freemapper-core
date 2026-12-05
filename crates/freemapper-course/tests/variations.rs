@@ -1189,3 +1189,74 @@ fn a_refused_course_keeps_its_place_and_print_scale() {
         (1, Some(7500))
     );
 }
+
+#[test]
+fn an_expansion_reports_the_points_it_would_cost() {
+    let (_, v) = read_ppen_with_variations(&file("ppen/relay.ppen")).unwrap();
+    let c = v.courses.iter().find(|c| c.name == "DoubleBranch").unwrap();
+    for code in c.codes().unwrap() {
+        let e = c.expand(&code).unwrap();
+        let by_hand: usize = e.stops.iter().map(|s| s.circle_gaps.len()).sum::<usize>()
+            + e.legs
+                .iter()
+                .map(|l| l.bends.len() + l.gaps.len())
+                .sum::<usize>();
+        assert_eq!(e.points(), by_hand, "{code}");
+    }
+}
+
+#[test]
+fn loop_expansion_equals_plain_course_with_its_path() {
+    // `Schleife BCA` as a plain course: the same stops, each loop body followed by the centre (control 3).
+    let order = [1, 2, 3, 5, 3, 6, 3, 4, 3, 7];
+    let mut twin = String::from(
+        "<course id=\"2\" kind=\"normal\" order=\"2\"><name>Schleife BCA</name><first course-control=\"101\"/>\
+         <options print-scale=\"10000\"/></course>",
+    );
+    for (i, control) in order.iter().enumerate() {
+        let next = if i + 1 < order.len() {
+            format!("<next course-control=\"{}\"/>", 102 + i)
+        } else {
+            String::new()
+        };
+        twin.push_str(&format!(
+            "<course-control id=\"{}\" control=\"{control}\">{next}</course-control>",
+            101 + i
+        ));
+    }
+    twin.push_str(
+        "<leg id=\"1\" start-control=\"5\" end-control=\"3\"><bends><location x=\"25\" y=\"5\"/></bends></leg>",
+    );
+    let src = text("loop.ppen").replace(
+        "</course-scribe-event>",
+        &format!("{twin}</course-scribe-event>"),
+    );
+    let (ev, v) = read(&src);
+    let plain = ev
+        .courses
+        .iter()
+        .find(|c| c.name == "Schleife BCA")
+        .unwrap();
+    assert_eq!(plain.stops.len(), 10);
+    assert_eq!(plain.legs[3].bends.len(), 1);
+    let got = v.courses[0].expand("BCA").unwrap();
+    let mut want = plain.clone();
+    want.id = got.id;
+    want.family = got.family.clone();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn first_codes_start_the_code_list_of_fork_courses() {
+    for (path, name) in [
+        ("ppen/relay.ppen", "DoubleBranch"),
+        ("ppen/relay.ppen", "FiveWay"),
+        ("ppen/relay.ppen", "ThreeWayBranch"),
+        ("fork.ppen", "Gabel"),
+    ] {
+        let c = course_of(path, name);
+        let codes = c.codes().unwrap();
+        let n = codes.len().min(10);
+        assert_eq!(c.first_codes(10), codes[..n], "{name}");
+    }
+}
