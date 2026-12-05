@@ -9,7 +9,7 @@ take one of several branches. A loop makes the runner run every branch in some o
 each time. One such course stands for many routes. `read_ppen` left these courses out and reported them with
 `CourseNote::Variations`, so freemapper-print could not draw any of them. print (issue 22) draws one sheet per
 chosen route, and the reader and the letters must therefore match Purple Pen exactly: a sheet named `ABC` that
-shows the route Purple Pen calls `ABD` is worse than no sheet.
+shows the route Purple Pen calls `ABE` is worse than no sheet.
 
 Purple Pen does not store the letters, the list of variations or the relay assignments in the `.ppen`. It
 computes the letters from the file (`QueryEvent.GetVariantCodeMapping`) and writes the relay assignments only
