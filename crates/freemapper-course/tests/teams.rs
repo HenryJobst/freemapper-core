@@ -200,7 +200,13 @@ fn reads_the_small_hand_made_table() {
     let rows: Vec<_> = t
         .legs
         .iter()
-        .map(|l| (l.team.as_deref().unwrap(), l.leg.unwrap(), l.course.as_str()))
+        .map(|l| {
+            (
+                l.team.as_deref().unwrap(),
+                l.leg.unwrap(),
+                l.course.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         rows,
