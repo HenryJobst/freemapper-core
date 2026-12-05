@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-course`: `read_ppen_with_variations` also reads the forks and loops of a Purple Pen course as a `VariationCourse`, with `RefusedCourse` and `VariationError` for courses it cannot read. `VariationCourse` counts the variations without listing them (`count`), gives variation codes by Purple Pen's rule (`codes`, `first_codes`, `variation_path`) and turns a code into an ordinary course `<course> <code>` with `expand`. `share_specials` and `variation_name` come with it (ADR 0049).
+- `freemapper-course`: `read_team_assignments` reads the team table (`TeamAssignments`) from Purple Pen's IOF XML 3.0 export; `codes_by_family` splits off the variation codes. Legs without a course family are dropped there and end as unmatched later (ADR 0049).
+
+### Changed
+
+- `freemapper-course`: `read_ppen` no longer gives an `UnknownElement` note for a `<variation-naming>` element at course level. This is the only change in behaviour; all other courses and notes stay the same (ADR 0049).
+
 ## [0.35.0]
 
 ### Added

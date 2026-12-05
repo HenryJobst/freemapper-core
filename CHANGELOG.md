@@ -7,6 +7,15 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-course`: `read_ppen_with_variations` liest zusätzlich die Gabeln und Schleifen einer Purple-Pen-Bahn als `VariationCourse`, mit `RefusedCourse` und `VariationError` für Bahnen, die er nicht lesen kann. `VariationCourse` zählt die Varianten ohne Aufzählung (`count`), gibt Variantencodes nach Purple Pens Regel (`codes`, `first_codes`, `variation_path`) und macht aus einem Code mit `expand` eine gewöhnliche Bahn `<Bahn> <Code>`. Dazu `share_specials` und `variation_name` (Entscheidung 0049).
+- `freemapper-course`: `read_team_assignments` liest die Staffelzuordnung (`TeamAssignments`) aus dem IOF-XML-3.0-Export von Purple Pen; `codes_by_family` trennt die Variantencodes ab. Strecken ohne Bahnfamilie fallen dabei weg und bleiben später ohne Gegenstück (Entscheidung 0049).
+
+### Geändert
+
+- `freemapper-course`: `read_ppen` meldet für ein `<variation-naming>`-Element auf Bahnebene keinen `UnknownElement`-Hinweis mehr. Das ist die einzige Verhaltensänderung; alle anderen Bahnen und Hinweise bleiben gleich (Entscheidung 0049).
+
 ## [0.35.0]
 
 ### Hinzugefügt

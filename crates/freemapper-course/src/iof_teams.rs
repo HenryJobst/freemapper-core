@@ -42,7 +42,8 @@ pub struct TeamLeg {
 
 impl TeamAssignments {
     /// Per course family, the distinct variation codes assigned: the course name after `<family> `. A leg
-    /// without a family, or whose name does not start with the family and a space, gives no code.
+    /// without a family, or whose name does not start with the family and a space, gives no code. Such a
+    /// leg is dropped here and ends as unmatched when the caller compares the codes with the course.
     pub fn codes_by_family(&self) -> BTreeMap<String, BTreeSet<String>> {
         let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for l in &self.legs {
