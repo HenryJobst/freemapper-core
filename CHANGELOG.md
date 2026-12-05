@@ -10,7 +10,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 ### Hinzugefügt
 
 - `freemapper-course`: `read_ppen_with_variations` liest zusätzlich die Gabeln und Schleifen einer Purple-Pen-Bahn als `VariationCourse`, mit `RefusedCourse` und `VariationError` für Bahnen, die er nicht lesen kann. `VariationCourse` zählt die Varianten ohne Aufzählung (`count`), gibt Variantencodes nach Purple Pens Regel (`codes`, `first_codes`, `variation_path`) und macht aus einem Code mit `expand` eine gewöhnliche Bahn `<Bahn> <Code>`. Dazu `share_specials` und `variation_name` (Entscheidung 0049).
-- `freemapper-course`: `read_team_assignments` liest die Staffelzuordnung (`TeamAssignments`) aus dem IOF-XML-3.0-Export von Purple Pen; `codes_by_family` trennt die Variantencodes ab. Strecken ohne Bahnfamilie fallen dabei weg und bleiben später ohne Gegenstück (Entscheidung 0049).
+- `freemapper-course`: `read_team_assignments` liest die Staffelzuordnung (`TeamAssignments`) aus dem IOF-XML-3.0-Export von Purple Pen; `codes_by_family` gibt je Bahnfamilie die Variantencodes in der Reihenfolge der Zeilen. Staffelstrecken ohne Bahnfamilie bleiben in `TeamAssignments::legs`; wer sie braucht, ordnet sie über `<Bahn> <Code>` selbst zu (Entscheidung 0049).
+- `freemapper-course`: `Course::points`, `Special::points` und `CourseEvent::points` zählen die Punkte, die das Ausgabebudget eines Lesevorgangs rechnet. `RefusedCourse` hat wie die lesbaren Bahnen `index` und `print_scale_hint`. `Shape` benennt die Gestalt in `VariationError::Unverified`; `VariationError` und `CodeError` sind `#[non_exhaustive]`. Eine Schleife am Bahnanfang lehnt der Leser ab, weil kein Purple-Pen-Beispiel sie zeigt (Entscheidung 0049).
 
 ### Geändert
 

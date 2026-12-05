@@ -672,7 +672,8 @@ fn count_follows_purple_pen() {
 #[test]
 fn letters_follow_purple_pen() {
     // `QueryEventTests.GetVariationString` (QueryEventTests.cs, lines 2045-2063): the path
-    // 2, 27, 30, 26, 25, 4, 28 is `AEFDCI`. The path of `ACDEFH` follows from the same letters (A 2, B 24;
+    // 2, 27, 30, 26, 25, 4, 28 is `AEFDCI` (the one path Purple Pen's own test pins, in `variations.ppen`; the
+    // `pp-examples.ppen` copy is the same course). The path of `ACDEFH` follows from the same letters (A 2, B 24;
     // loop C 25, D 26, E 27; F 30, G 21; H 9, I 28, J 29); Purple Pen's tests give it only as a code.
     for path in ["ppen/variations.ppen", "pp-examples.ppen"] {
         let c = course_of(path, "Course 1");
@@ -690,11 +691,15 @@ fn letters_follow_purple_pen() {
     }
     // A fork in each branch of a fork (relay.ppen `NestedBranch`): the other member's branch is walked
     // first, so its fork takes C and D before the arriving branch's fork takes E, F and G.
+    // What Purple Pen pins here is the set of codes (`relay/nestedbranches.txt`, checked in
+    // `relay_baselines_name_existing_codes`). The paths below are what the rule gives for those codes
+    // (course-control ids of `relay.ppen`); no Purple Pen test states them.
     let c = course_of("ppen/relay.ppen", "NestedBranch");
     assert_eq!(c.variation_path("AE").unwrap(), [101, 102]);
     assert_eq!(c.variation_path("BC").unwrap(), [98, 99]);
     assert_eq!(c.variation_path("BD").unwrap(), [98, 111]);
-    // Two forks in sequence inside a branch (gaffle.ppen `Nested Fixed`).
+    // Two forks in sequence inside a branch (gaffle.ppen `Nested Fixed`). Pinned by Purple Pen: the 15 codes
+    // of `relay/fixedinnnerbranch.txt`. The paths follow from the rule, as above.
     let c = course_of("ppen/gaffle.ppen", "Nested Fixed");
     assert_eq!(c.variation_path("CEGI").unwrap(), [121, 119, 117, 116]);
     assert_eq!(c.variation_path("AD").unwrap(), [96, 118]);

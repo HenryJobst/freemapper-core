@@ -41,25 +41,35 @@ into its IOF XML 3.0 export.
   `RelayVariationsTests.cs` have no header. The README next to the fixtures lists path, SHA-256, commit and
   licence per file. No file in the oracle carries the Microsoft Public License, which an earlier research note
   claimed.
+  What is pinned, and what is not: the one path Purple Pen's tests state is `AEFDCI` of sample Course 1. The
+  baselines (`relay/*.txt`) pin the set of codes of each course (the tests compare the distinct codes with
+  `codes()`), not paths. The paths the tests give for `NestedBranch`, `Nested Fixed` and `ACDEFH` are what the rule
+  gives for those codes; no Purple Pen file states them. `doublebranch_baseline.xml` holds only the team table
+  (143 teams of 6 legs of `DoubleBranch`), not the course; the course is in `relay.ppen`.
 - **Covered shapes.** A sample with expected codes shows each of these: a fork, a loop, forks in sequence, a
   fork inside each branch of a fork, a loop inside a fork branch, two forks in sequence inside one fork branch,
   forks in two bodies of one loop, one of them joining at the loop's exit, a fork at the start control, and a
-  fork inside a loop body inside a fork branch. Four more are accepted on Purple Pen's rule alone, because its
-  source states the letters and no sample shows them: a loop inside a branch other than the one the trunk
-  arrives at, loops in sequence, a fork followed by a loop on the trunk, and a loop at the start of the course.
+  fork inside a loop body inside a fork branch. Three more are accepted on Purple Pen's rule alone, because its
+  source states the letters and no sample shows them (rule-based, without a sample): a loop inside a branch
+  other than the one the trunk arrives at, loops in sequence, and a fork followed by a loop on the trunk.
 - **Refused shapes.** `VariationError::Unverified` names a shape no sample shows and the rule does not settle:
   a loop inside a loop body, two forks in one loop body, a fork or loop inside a fork inside a loop body,
-  nesting deeper than the samples (a fork in a fork in a fork), and a loop at the end of the course (an exit
-  without `next`; Purple Pen's `GetVariations` would drop the exit from the path). A refused shape is widened
+  nesting deeper than the samples (a fork in a fork in a fork), a loop at the start of the course (its exit is
+  the first course-control; no sample starts so, and the first stop of the combined walk is the one place where
+  the rule and a sample could differ) and a loop at the end of the course (an exit without `next`; Purple Pen's
+  `GetVariations` would drop the exit from the path). The shape is a public `Shape` value in the error;
+  `VariationError` and `CodeError` are `#[non_exhaustive]`, and their messages name no course-control id (the
+  ids stay in the fields). A refused shape is widened
   only with a real sample that shows its letters.
 - **Structure errors.** Also refused, each with its own `VariationError`: an unknown `variation` value, a
   missing `variation-end` or member list, members that disagree, an undefined course-control or control, a
   branch that never reaches its join or loops inside itself, a course-control used twice, a score course with a
   split, and a split control without a location. A revisit inside one chain is `Unreachable`; a course-control
   reached by a second chain is `UsedTwice`.
-- **Caps.** `MAX_BRANCH_LETTERS` 52, `MAX_SPLIT_DEPTH` 16, `MAX_VARIATIONS_LISTED` 5,000 (`codes()` returns
-  `CodeError::TooMany` before it enumerates; `first_codes(n)` caps `n` at this value), at most 52 branches per
-  course, and the existing course limits (`MAX_STOPS_PER_COURSE` and the point and text budgets). The graph has
+- **Caps.** `MAX_BRANCH_LETTERS` 52 (the most branch starts a course has, one letter each; a loop of 52 bodies
+  lists 53 entries and the reader keeps at most that many, so a 54th entry is `TooManyBranches`),
+  `MAX_SPLIT_DEPTH` 16, `MAX_VARIATIONS_LISTED` 5,000 (`codes()` returns `CodeError::TooMany` before it
+  enumerates; `first_codes(n)` caps `n` at this value), and the existing course limits (`MAX_STOPS_PER_COURSE` and the point and text budgets). The graph has
   its own point and text budget, so a limit refuses that one course (`VariationError::TooLarge`) and never the
   file. A loop of eight bodies counts 40,320 variations without listing them.
 - **Expansion.** `VariationCourse::expand(code)` returns an ordinary `Course<RawPoint>` named `<course> <code>`
@@ -68,10 +78,16 @@ into its IOF XML 3.0 export.
   `variation_path`, `controls()` and `variation_name` support the callers.
 - **Team table.** `read_team_assignments` reads the `TeamCourseAssignment` rows of an IOF XML 3.0 export from
   Purple Pen into `TeamAssignments`: team (`BibNumber`, else `TeamName`), leg, whole `CourseName` and
-  `CourseFamily`. It lives in core with the other course readers and shares their limits (ADR 0019).
-  `CourseName` is `<family> <code>`. `codes_by_family` splits it by the `CourseFamily` prefix and a space, so a
+  `CourseFamily`, in file order. It lives in core with the other course readers and shares their limits
+  (ADR 0019). `CourseName` is `<family> <code>`. `codes_by_family` gives per family, in order of first
+  appearance, the distinct codes in row order (not sorted), found by the `CourseFamily` prefix and a space, so a
   family with spaces in its name works. A leg without a family, or whose name does not start with the family,
-  gives no code and ends as unmatched when print compares it with the course.
+  adds no code there, and it is not lost: `TeamAssignments::legs` is public, and print matches those rows
+  against `<course> <code>` itself.
+- **Print's budget.** `Course::points`, `Special::points` and `CourseEvent::points` give the points the output
+  budget of a read counts, so that print can pay each expansion from it (`expand` copies bends and gaps). Every
+  expansion keeps the base course's `id`; callers key variations by name. `RefusedCourse` has the `index` and
+  `print_scale_hint` of the readable courses.
 - **Additive.** No public type changes shape. `read_ppen` calls `read_ppen_with_variations` and gives the same
   courses and notes for every input except one: a `<variation-naming>` element at course level, which Purple
   Pen writes and the reader now knows and ignores, no longer gives an `UnknownElement` note. The patch writer

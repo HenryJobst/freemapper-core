@@ -64,16 +64,13 @@ Full hashes of the table's other files, in order:
 `cb4a7412a50c9537e31f74531d09e33d6b2d88e6bf228dbfeb9852631f859e36`,
 `6b5ee85c226e14c9f33bb8d8e045d715283f405b40a73f632c7ad99a211f66cd`.
 
-At this commit the headers of `src/PurplePenCore/EventDB.cs`, `src/PurplePenCore/QueryEvent.cs` and
-`src/PurplePen_Tests/PurplePen/QueryEventTests.cs` carry, word for word, the BSD licence text below;
-`RelayVariationsTests.cs` carries no header. No Microsoft Public License text was found in these files.
-
-The files carry no licence header of their own. Purple Pen as a whole is published under the BSD licence below:
-most of its source files carry it (for example `src/PurplePenCore/EventDB.cs`, "Copyright (c) 2006-2008, Peter
-Golde"; some, such as `src/PurplePenCore/RelayVariations.cs` and `RelayVariationsTests.cs`, carry no header at
-all), and the user documentation states it as the Purple Pen licence
+The licence is the BSD 3-clause text below, Purple Pen's as a whole. At this commit the headers of
+`src/PurplePenCore/EventDB.cs` ("Copyright (c) 2006-2008, Peter Golde"), `src/PurplePenCore/QueryEvent.cs` and
+`src/PurplePen_Tests/PurplePen/QueryEventTests.cs` carry it word for word; `src/PurplePenCore/RelayVariations.cs` and
+`RelayVariationsTests.cs` carry no header, and the user documentation states it as the Purple Pen licence
 (`doc/userdocs/WebSite/license.htm`, "Copyright © 2006-2007, Peter Golde"). The repository has no top-level
-licence file. The tests change the files only in memory (for example to add unknown elements).
+licence file, and the fixture files carry no header of their own. No Microsoft Public License text was found in
+any of these files. The tests change the fixtures only in memory (for example to add unknown elements).
 
 ## Licence
 

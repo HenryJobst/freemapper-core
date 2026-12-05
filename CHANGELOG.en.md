@@ -10,7 +10,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `freemapper-course`: `read_ppen_with_variations` also reads the forks and loops of a Purple Pen course as a `VariationCourse`, with `RefusedCourse` and `VariationError` for courses it cannot read. `VariationCourse` counts the variations without listing them (`count`), gives variation codes by Purple Pen's rule (`codes`, `first_codes`, `variation_path`) and turns a code into an ordinary course `<course> <code>` with `expand`. `share_specials` and `variation_name` come with it (ADR 0049).
-- `freemapper-course`: `read_team_assignments` reads the team table (`TeamAssignments`) from Purple Pen's IOF XML 3.0 export; `codes_by_family` splits off the variation codes. Legs without a course family are dropped there and end as unmatched later (ADR 0049).
+- `freemapper-course`: `read_team_assignments` reads the team table (`TeamAssignments`) from Purple Pen's IOF XML 3.0 export; `codes_by_family` gives the variation codes per course family in row order. Team legs without a course family stay in `TeamAssignments::legs`; a caller that needs them matches `<course> <code>` itself (ADR 0049).
+- `freemapper-course`: `Course::points`, `Special::points` and `CourseEvent::points` count the points the output budget of a read counts. `RefusedCourse` has `index` and `print_scale_hint` like the readable courses. `Shape` names the shape in `VariationError::Unverified`; `VariationError` and `CodeError` are `#[non_exhaustive]`. The reader refuses a loop at the start of a course, because no Purple Pen sample shows one (ADR 0049).
 
 ### Changed
 
