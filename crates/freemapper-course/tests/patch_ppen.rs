@@ -1595,3 +1595,14 @@ fn a_flag_point_that_is_no_bend_is_left_out_with_a_note() {
     );
     assert!(read(&w.text).courses[0].legs[0].flag_part.is_none());
 }
+
+#[test]
+fn a_patch_refuses_a_first_control_number_of_zero() {
+    let base = fixture("course-data.ppen");
+    let mut ev = read(&base);
+    ev.courses[0].first_control_number = 0;
+    assert!(matches!(
+        write_ppen_patch(base.as_bytes(), &ev, &PatchOptions::default()),
+        Err(PpenWriteError::Invalid(_))
+    ));
+}

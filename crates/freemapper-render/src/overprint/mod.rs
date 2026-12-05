@@ -162,8 +162,8 @@ fn numbered(kind: ControlKind, control: &Control<MapCoord>) -> bool {
         || (kind == ControlKind::MapExchange && control.kind == ControlKind::Control)
 }
 
-/// The numbered stops of `course` with their control and text: a normal course counts its controls from 1,
-/// a score course shows the control codes.
+/// The numbered stops of `course` with their control and text: a normal course counts its controls from
+/// `Course::first_control_number` (1 unless the file says otherwise), a score course shows the control codes.
 pub fn labels<'a>(
     course: &'a Course<MapCoord>,
     event: &'a FittedEvent,
@@ -182,7 +182,7 @@ pub fn labels<'a>(
             continue;
         }
         let text = match course.kind {
-            CourseKind::Normal => (out.len() + 1).to_string(),
+            CourseKind::Normal => (out.len() + course.first_control_number as usize).to_string(),
             CourseKind::Score => control.code.clone(),
         };
         out.push((i, *control, text));
@@ -961,6 +961,24 @@ mod tests {
         let again = course(CourseKind::Normal, &["31", "32", "31"]);
         let texts: Vec<String> = labels(&again, &event).into_iter().map(|l| l.2).collect();
         assert_eq!(texts, ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_normal_course_counts_from_its_first_control_number() {
+        let event = square();
+        let mut c = course(CourseKind::Normal, &["31", "99", "32", "31"]);
+        let texts = |c: &Course<MapCoord>| -> Vec<String> {
+            labels(c, &event).into_iter().map(|l| l.2).collect()
+        };
+        assert_eq!(texts(&c), ["1", "2", "3"], "the default is unchanged");
+        c.first_control_number = 5;
+        assert_eq!(texts(&c), ["5", "6", "7"]);
+        // The count of controls does not depend on the number they start at.
+        assert_eq!(control_count(&c, &event), 3);
+        // A score course shows codes whatever the first number is.
+        let mut score = course(CourseKind::Score, &["31", "32"]);
+        score.first_control_number = 5;
+        assert_eq!(texts(&score), ["31", "32"]);
     }
 
     #[test]

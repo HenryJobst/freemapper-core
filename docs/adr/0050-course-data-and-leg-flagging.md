@@ -40,6 +40,10 @@ writer left a partial flagging in the base file alone only by accident of the pa
   bend (a file Purple Pen would refuse) stays while nothing about the leg changes; once its bends change, it goes
   with a note, as before. A model that has no flag part for a leg whose base has one removes it: the model is
   the authority now, where before the patch left a partial flagging alone.
+- **Numbers on the sheet.** `freemapper-render`'s `overprint::labels` is the one place that numbers the controls
+  of a normal course; it counts from `first_control_number` now, so a course with `control-number="5"` prints 5, 6,
+  7 and so on. `control_count` still counts controls. A score course shows codes. Nothing else in the workspace
+  numbers controls from the running index.
 - **IOF XML.** The standard has no place for the load, the hide flag, the first control number or a flag part.
   Nothing is written or read there; the IOF reader gives the defaults.
 - **Not covered.** What Purple Pen keeps in a course and the model still lacks: `name/@hide-variations-on-map`,
@@ -51,6 +55,7 @@ writer left a partial flagging in the base file alone only by accident of the pa
 ## Consequences
 - The structs `Course` and `Leg` have new fields. Code that builds them as struct literals (the apps, their tests)
   has to name them; this is a minor step in 0.x with a changelog entry under "Changed".
+- The overprint numbers a course from its first control number; before, it always started at 1.
 - A caller that read a partial flagging as a plain leg gets a `flag_part` now and has to draw or ignore it; the
   overprint of `freemapper-render` ignores it.
 - courseplan can edit a flag part, the load and the rest in the model and write them back without touching other
