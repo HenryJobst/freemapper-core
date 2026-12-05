@@ -69,6 +69,15 @@ pub struct CourseEvent<P> {
 }
 
 impl<P> CourseEvent<P> {
+    /// The points the output budget of a read (`MAX_TOTAL_POINTS`) counts in the whole event: the circle gaps,
+    /// bends and leg gaps of every course ([`Course::points`]) and the points of every special object
+    /// ([`Special::points`]).
+    pub fn points(&self) -> usize {
+        let courses: usize = self.courses.iter().map(Course::points).sum();
+        let specials: usize = self.specials.iter().map(Special::points).sum();
+        courses.saturating_add(specials)
+    }
+
     /// Converts every point with `f` and every number offset with `fo`, keeping the rest unchanged.
     pub fn map_points<Q>(
         self,
@@ -238,6 +247,17 @@ pub struct Course<P> {
 }
 
 /// One visit of a control in a course.
+impl<P> Course<P> {
+    /// The points the output budget of a read (`MAX_TOTAL_POINTS`) counts for this course: the circle gaps
+    /// of every stop, and the bends and gaps of every leg. A caller that copies courses, for example by
+    /// expanding variations with `VariationCourse::expand`, pays each copy this many points.
+    pub fn points(&self) -> usize {
+        let stops: usize = self.stops.iter().map(|s| s.circle_gaps.len()).sum();
+        let legs: usize = self.legs.iter().map(|l| l.bends.len() + l.gaps.len()).sum();
+        stops.saturating_add(legs)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stop {
     /// The control code.
@@ -350,6 +370,22 @@ pub enum Special<P> {
 }
 
 impl<P> Special<P> {
+    /// The points of the object that the output budget counts: every point of its rings or path, and one
+    /// for an object at a single place. A text box counts its corner once, although the reader spent two
+    /// points on it, so a caller that pays from the budget should treat this as a lower bound for text.
+    pub fn points(&self) -> usize {
+        match self {
+            Special::OutOfBounds { rings, .. }
+            | Special::Dangerous { rings, .. }
+            | Special::WhiteOut { rings, .. } => rings.iter().map(Vec::len).sum(),
+            Special::ForbiddenRoute { path, .. }
+            | Special::Boundary { path, .. }
+            | Special::MarkedRoute { path, .. }
+            | Special::Line { path, .. } => path.len(),
+            Special::FirstAid { .. } | Special::Water { .. } | Special::Text { .. } => 1,
+        }
+    }
+
     /// Purple Pen's id of the special object (`special-object/@id` in the `.ppen`), so that a writer can
     /// refer to the same object again. `None` for an id outside `u32`.
     pub fn id(&self) -> Option<u32> {

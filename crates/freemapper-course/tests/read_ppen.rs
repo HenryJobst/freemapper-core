@@ -146,6 +146,13 @@ fn reads_legs_bends_gaps_and_circle_gaps() {
     );
     assert!(gaps_near(&c.legs[2].gaps, &[(70.4939, 70.4939 + 15.66552)]));
     assert!(c.stops[0].circle_gaps.is_empty());
+    // One bend and one leg gap, three circle gaps: what the output budget of the read counted.
+    assert_eq!(c.points(), 5);
+    assert_eq!(
+        ev.points(),
+        ev.courses.iter().map(|c| c.points()).sum::<usize>()
+            + ev.specials.iter().map(|s| s.points()).sum::<usize>()
+    );
     // The angle form wins over the bit string of the same scale.
     assert!(gaps_near(&c.stops[1].circle_gaps, &[(224.4232, 330.1188)]));
     assert!(gaps_near(
@@ -1310,5 +1317,40 @@ fn variation_naming_at_course_level_is_no_unknown_element() {
         !ev.notes
             .iter()
             .any(|n| matches!(n, CourseNote::UnknownElement(_)))
+    );
+}
+
+#[test]
+fn special_points_count_rings_paths_and_places() {
+    use freemapper_course::{CourseFilter, Special};
+    let p = |x: f64| RawPoint { x_mm: x, y_mm: 0.0 };
+    let all = || CourseFilter::All;
+    let ring = |n: usize| vec![(0..n).map(|i| p(i as f64)).collect::<Vec<_>>()];
+    assert_eq!(
+        Special::OutOfBounds {
+            id: None,
+            rings: vec![ring(3).remove(0), ring(4).remove(0)],
+            courses: all()
+        }
+        .points(),
+        7
+    );
+    assert_eq!(
+        Special::Boundary {
+            id: None,
+            path: vec![p(0.0), p(1.0)],
+            courses: all()
+        }
+        .points(),
+        2
+    );
+    assert_eq!(
+        Special::Water {
+            id: None,
+            pt: p(0.0),
+            courses: all()
+        }
+        .points(),
+        1
     );
 }

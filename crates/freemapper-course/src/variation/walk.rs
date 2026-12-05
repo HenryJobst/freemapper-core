@@ -120,7 +120,8 @@ impl VariationCourse {
     /// The variation path of `code`: the course-control ids of the members chosen at each fork and
     /// loop, in route order, each loop's exit included (Purple Pen's `VariationInfo.VariationPath`).
     /// The code is read in one walk; a letter the route cannot take there, a missing letter or a
-    /// letter left over is [`CodeError::Unknown`].
+    /// letter left over is [`CodeError::Unknown`]; that error echoes `code` as given, so a caller that shows
+    /// it caps its length first.
     pub fn variation_path(&self, code: &str) -> Result<Vec<i64>, CodeError> {
         let unknown = || CodeError::Unknown {
             course: self.name.clone(),

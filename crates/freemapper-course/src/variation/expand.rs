@@ -30,7 +30,9 @@ impl VariationCourse {
     /// The variation `code` as an ordinary course, as the plain reader would give it for a course with
     /// these stops: the name is `"<course> <code>"`, the family the course's name, and the stops, legs and
     /// circle gaps are those of the path. The length is left out (a sheet measures it along the path).
-    /// A code the course does not have is [`CodeError::Unknown`], a route past
+    /// Every expansion carries the base course's `id` (Purple Pen's id of the whole course), so two variations
+    /// of one course have the same id: a caller must not key them by it, but by `name`. A code the course does
+    /// not have is [`CodeError::Unknown`] (which echoes the code as typed: cap its length before showing it), a route past
     /// [`MAX_STOPS_PER_COURSE`] stops [`CodeError::TooLong`].
     ///
     /// Purple Pen's note about a partly flagged leg (the reader's `CourseNote::UnknownElement`) is not
