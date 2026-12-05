@@ -30,6 +30,7 @@ pub mod model;
 pub mod number_offset;
 pub mod placement;
 pub mod ppen;
+pub mod variation;
 pub mod xml;
 
 #[cfg(feature = "fit")]
@@ -47,7 +48,10 @@ pub use ppen::write::{
     AssignedIds, Deletions, DescriptionStandard, KeptObject, LineEnding, MapStandard, PatchOptions,
     PpenMap, PpenWriteError, ScratchOptions, WriteNote, Written, write_ppen, write_ppen_patch,
 };
-pub use ppen::{course_obj_ratio, read_ppen};
+pub use ppen::{course_obj_ratio, read_ppen, read_ppen_with_variations};
+pub use variation::{
+    MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, RefusedCourse, VariationCourse, VariationError, Variations,
+};
 
 /// Why a course file could not be read.
 #[derive(Debug, thiserror::Error)]

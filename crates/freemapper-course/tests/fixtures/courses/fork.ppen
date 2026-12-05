@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<course-scribe-event>
+  <event id="1"><title>Fork</title><map kind="none" scale="10000"></map></event>
+  <control id="1" kind="start"><location x="0" y="0"/></control>
+  <control id="2" kind="normal"><code>31</code><location x="10" y="0"/></control>
+  <control id="3" kind="normal"><code>32</code><location x="20" y="10"/></control>
+  <control id="4" kind="normal"><code>33</code><location x="20" y="-10"/></control>
+  <control id="5" kind="normal"><code>34</code><location x="30" y="0"/></control>
+  <control id="6" kind="finish"><location x="40" y="0"/></control>
+  <course id="1" kind="normal" order="1"><name>Plain</name><first course-control="20"/><options print-scale="10000"/></course>
+  <course id="2" kind="normal" order="2"><name>Gabel</name><first course-control="1"/><options print-scale="10000"/></course>
+  <course-control id="20" control="1"><next course-control="21"/></course-control>
+  <course-control id="21" control="2"><next course-control="22"/></course-control>
+  <course-control id="22" control="6"/>
+  <course-control id="1" control="1"><next course-control="2"/></course-control>
+  <course-control id="2" control="2" variation="fork" variation-end="7"><next course-control="4"/><variation course-control="2"/><variation course-control="3"/></course-control>
+  <course-control id="3" control="2" variation="fork" variation-end="7"><next course-control="5"/><variation course-control="2"/><variation course-control="3"/></course-control>
+  <course-control id="4" control="3"><next course-control="7"/><number-location x="1" y="2"/></course-control>
+  <course-control id="5" control="4"><next course-control="7"/></course-control>
+  <course-control id="7" control="5"><next course-control="8"/></course-control>
+  <course-control id="8" control="6"/>
+</course-scribe-event>

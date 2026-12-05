@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<course-scribe-event>
+  <event id="1"><title>Loop</title><map kind="none" scale="10000"></map></event>
+  <control id="1" kind="start"><location x="0" y="0"/></control>
+  <control id="2" kind="normal"><code>41</code><location x="10" y="0"/></control>
+  <control id="3" kind="normal"><code>42</code><location x="20" y="0"/></control>
+  <control id="4" kind="normal"><code>43</code><location x="20" y="10"/></control>
+  <control id="5" kind="normal"><code>44</code><location x="30" y="10"/></control>
+  <control id="6" kind="normal"><code>45</code><location x="30" y="-10"/></control>
+  <control id="7" kind="finish"><location x="40" y="0"/></control>
+  <course id="1" kind="normal" order="1"><name>Schleife</name><first course-control="1"/><options print-scale="10000"/></course>
+  <course-control id="1" control="1"><next course-control="2"/></course-control>
+  <course-control id="2" control="2"><next course-control="3"/></course-control>
+  <course-control id="3" control="3" variation="loop" variation-end="3"><next course-control="7"/><variation course-control="3"/><variation course-control="4"/><variation course-control="5"/><variation course-control="6"/></course-control>
+  <course-control id="4" control="3" variation="loop" variation-end="3"><next course-control="8"/><variation course-control="3"/><variation course-control="4"/><variation course-control="5"/><variation course-control="6"/></course-control>
+  <course-control id="5" control="3" variation="loop" variation-end="3"><next course-control="9"/><variation course-control="3"/><variation course-control="4"/><variation course-control="5"/><variation course-control="6"/></course-control>
+  <course-control id="6" control="3" variation="loop" variation-end="3"><next course-control="10"/><variation course-control="3"/><variation course-control="4"/><variation course-control="5"/><variation course-control="6"/></course-control>
+  <course-control id="8" control="4"><next course-control="3"/></course-control>
+  <course-control id="9" control="5"><next course-control="3"/></course-control>
+  <course-control id="10" control="6"><next course-control="3"/></course-control>
+  <course-control id="7" control="7"/>
+</course-scribe-event>
