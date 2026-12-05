@@ -7,6 +7,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-course`: `Course::load` (`options/@load`), `Course::hide_from_reports` (`options/@hide-from-reports`) and `Course::first_control_number` (`first/@control-number`), and `Leg::flag_part` (`LegFlagPart`, `LegFlagKind`) for a leg that Purple Pen flags only in part (`beginning-part`, `end-part`, `map-issue-middle`, with its point). `read_ppen` reads them, `write_ppen` writes them in Purple Pen's attribute order, and `write_ppen_patch` changes only what differs from the base file and keeps every other byte. Purple Pen refuses a flag point that is no bend of the leg, so the writer leaves such a part out and gives `WriteNote::PartialFlaggingDropped`. IOF XML has no place for these values. `freemapper-render`: the overprint numbers the controls of a normal course from `first_control_number` (ADR 0050).
+
+### Changed
+
+- `freemapper-course`: `Course` and `Leg` have new public fields, so code that builds them with struct literals names `load: None`, `hide_from_reports: false`, `first_control_number: 1` and `flag_part: None`. `read_ppen` refuses a first control number below 1 and no longer notes `course:control-number`; it notes `leg flagging <kind>` only for an unknown kind or a part without its point. A patch removes the flagging of a leg whose model has no `flag_part`; before, it left a partial flagging alone (ADR 0050).
+
 ## [0.36.0] - 2026-12-05
 
 ### Added

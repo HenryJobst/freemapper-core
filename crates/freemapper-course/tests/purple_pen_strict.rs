@@ -1269,7 +1269,12 @@ fn assert_refused(what: &str, text: &str, needle: &str) {
 // Inputs.
 // ---------------------------------------------------------------------------------------------------------
 
-const FIXTURES: [&str; 3] = ["lincoln-park.ppen", "overlapper.ppen", "sampleevent8.ppen"];
+const FIXTURES: [&str; 4] = [
+    "lincoln-park.ppen",
+    "overlapper.ppen",
+    "sampleevent8.ppen",
+    "course-data.ppen",
+];
 
 fn fixture(name: &str) -> String {
     let path = format!(
@@ -1302,7 +1307,9 @@ fn options_for(name: &str) -> ScratchOptions {
             },
             DescriptionStandard::Iof2004,
         ),
-        "overlapper.ppen" => options(PpenMap::None, DescriptionStandard::Iof2004),
+        "overlapper.ppen" | "course-data.ppen" => {
+            options(PpenMap::None, DescriptionStandard::Iof2004)
+        }
         "sampleevent8.ppen" => options(PpenMap::None, DescriptionStandard::Iof2018),
         other => panic!("no options for {other}"),
     }
@@ -1351,6 +1358,9 @@ fn course(name: &str, kind: CourseKind, stops: &[&str]) -> Course<RawPoint> {
         print_scale_hint: None,
         course_obj_ratio: None,
         secondary_title: None,
+        load: None,
+        hide_from_reports: false,
+        first_control_number: 1,
     }
 }
 
@@ -1441,11 +1451,13 @@ fn full_event() -> RawEvent {
             bends: vec![pt(5.0, 3.0)],
             gaps: vec![(1.0, 2.5)],
             marked_route: false,
+            flag_part: None,
         },
         Leg {
             bends: Vec::new(),
             gaps: Vec::new(),
             marked_route: true,
+            flag_part: None,
         },
     ];
     // No course but Long uses S1 to 31 or 31 to 32: Purple Pen keeps one leg per pair of controls.
@@ -1788,11 +1800,13 @@ fn patch_output_loads() {
                 bends: vec![pt(15.0, 15.0)],
                 gaps: vec![(2.0, 3.0)],
                 marked_route: true,
+                flag_part: None,
             },
             Leg {
                 bends: Vec::new(),
                 gaps: Vec::new(),
                 marked_route: false,
+                flag_part: None,
             },
         ];
         added.courses.push(new);

@@ -237,6 +237,9 @@ impl State {
                         print_scale_hint: None,
                         course_obj_ratio: None,
                         secondary_title: None,
+                        load: None,
+                        hide_from_reports: false,
+                        first_control_number: 1,
                     },
                     alternatives: false,
                 });
@@ -382,6 +385,7 @@ impl State {
                             bends: Vec::new(),
                             gaps: Vec::new(),
                             marked_route: false,
+                            flag_part: None,
                         });
                     }
                     c.course.stops.push(Stop {

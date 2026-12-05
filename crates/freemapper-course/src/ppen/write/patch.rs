@@ -14,10 +14,10 @@ use quick_xml::events::Event;
 use super::base::{Base, Object, Span, Store, base_text, parse_base};
 use super::out::{Body, Child, Element, Style, escape_attr, escape_text, write_element};
 use super::{
-    AssignedIds, Frame, KeptObject, MAX_ID, Plan, PpenWriteError, WriteNote, Written, check_limits,
+    AssignedIds, Frame, KeptObject, MAX_ID, Plan, PpenWriteError, Written, check_limits,
     circle_gaps_element, control_element, course_control_element, course_element, courses_element,
-    directive_element, directive_symbols, exchange, leg_element, same_points, same_ranges,
-    special_element,
+    directive_element, directive_symbols, exchange, leg_element, same_part, same_points,
+    same_ranges, special_element,
 };
 use crate::CourseError;
 use crate::model::*;
@@ -1591,7 +1591,12 @@ impl<'a> Patch<'a> {
             let same_kind = pc.kind == ec.kind;
             let same_name = pc.name == ec.name;
             let same_title = pc.secondary_title == ec.secondary_title;
-            let same_first = pc.first == first.map(i64::from);
+            let same_first_id = pc.first == first.map(i64::from);
+            // The number counts only where the course has a first control.
+            let same_number = first.is_none() || pc.first_number == ec.first_control_number;
+            let same_first = same_first_id && same_number;
+            let same_load = pc.load == ec.load;
+            let same_hide = pc.hide_from_reports == ec.hide_from_reports;
             // Without `options/@print-scale` (or a hint) the scale is Purple Pen's default.
             let default_scale = DEFAULT_PRINT_SCALE as u32;
             let same_scale = pc.print_scale.map_or(Some(default_scale), scale)
@@ -1602,7 +1607,8 @@ impl<'a> Patch<'a> {
             // A base `<options>` without `description-kind` (as the 0.4.0 writer wrote it) does not load in
             // Purple Pen, so it is repaired even when nothing else changed.
             let repair = options_lack_description_kind(v.text, v.object(obj))?;
-            let same_options = same_scale && same_climb && same_length && !repair;
+            let same_options =
+                same_scale && same_climb && same_length && same_load && same_hide && !repair;
             if !(same_kind && same_name && same_title && same_first && same_order && same_options) {
                 let full = course_element(ec, id, order, first)?;
                 let mut m = Merge::object(v.text, v.object(obj));
@@ -1631,7 +1637,12 @@ impl<'a> Patch<'a> {
                     (true, _, _) => m.kids(&["first"], true, Vec::new()),
                     (false, Some(i), Some(f)) => {
                         let mut s = Merge::sub(v.text, &m.base_kids[i].0)?;
-                        s.attr("course-control", false, Some(f.to_string()));
+                        s.attr("course-control", same_first_id, Some(f.to_string()));
+                        s.attr(
+                            "control-number",
+                            same_number,
+                            attr_of(&new_first[0], "control-number"),
+                        );
                         if let Some(t) = s.finish("first", 2, self.style) {
                             m.replace_kid(i, t);
                         }
@@ -1651,7 +1662,9 @@ impl<'a> Patch<'a> {
                         let print_scale = ec.print_scale_hint.unwrap_or(default_scale).to_string();
                         s.attr("print-scale", same_scale && has_scale, Some(print_scale));
                         s.attr("climb", same_climb, get("climb"));
+                        s.attr("load", same_load, get("load"));
                         s.attr("course-length", same_length, get("course-length"));
+                        s.attr("hide-from-reports", same_hide, get("hide-from-reports"));
                         // `description-kind` is required as well: the base's value stays, and one is
                         // added where the base lacks it (Purple Pen reads an empty value as missing).
                         let has_kind = s
@@ -1761,61 +1774,44 @@ impl<'a> Patch<'a> {
                 if u.written() {
                     shared(self)?;
                     let id = self.next_leg.take()?;
-                    let e = leg_element(id, a, b, u.leg, u.flagging)?;
+                    let e = leg_element(id, a, b, u.leg, u.flagging, u.part)?;
                     self.insert(Store::Leg, &e)?;
                 }
                 continue;
             };
             let base_marked = u.implied || pleg.flagging.as_deref() == Some("all");
-            let same_flagging = base_marked == u.leg.marked_route;
+            // The base's partial flagging, as the reader reads it: only on a leg that is no marked route.
+            let base_kind = match pleg.flagging.as_deref() {
+                Some("beginning-part") => Some(LegFlagKind::Beginning),
+                Some("end-part") => Some(LegFlagKind::End),
+                Some("map-issue-middle") => Some(LegFlagKind::IssuePointMiddle),
+                _ => None,
+            };
+            let base_part = match (base_kind, pleg.flag_at) {
+                (Some(kind), Some(at)) if !base_marked => Some(LegFlagPart { kind, at }),
+                _ => None,
+            };
+            let same_flagging =
+                base_marked == u.leg.marked_route && same_part(base_part, u.want_part);
             let same_bends = same_points(&pleg.bends, &u.leg.bends);
             let same_gaps = same_ranges(&pleg.gaps, &u.leg.gaps);
             if same_flagging && same_bends && same_gaps {
                 continue;
             }
             shared(self)?;
+            if u.want_part.is_some() && u.part.is_none() {
+                let note = u.dropped_note(self.ev);
+                self.plan.notes.push(note);
+            }
             let id = u32::try_from(v.object(obj).id).unwrap_or(0);
-            let full = leg_element(id, a, b, u.leg, u.flagging)?;
+            let full = leg_element(id, a, b, u.leg, u.flagging, u.part)?;
             let mut m = Merge::object(v.text, v.object(obj));
             for name in ["id", "start-control", "end-control"] {
                 m.attr(name, true, None);
             }
-            // Partial flagging (which the model reads as no marked route) starts or stops at one of the
-            // bends (`Leg.Validate`). With other bends it stays only if its point is still one of them;
-            // otherwise Purple Pen would refuse the leg, so it is dropped with a note.
-            if same_flagging
-                && !same_bends
-                && matches!(
-                    pleg.flagging.as_deref(),
-                    Some("beginning-part" | "end-part" | "map-issue-middle")
-                )
-                && let Some(i) = m.find_kid("flagging")
-            {
-                let f = sub(v.text, m.base_kids[i].0.clone())?;
-                let coord = |name: &str| {
-                    f.attrs
-                        .iter()
-                        .find(|(k, _)| *k == name)
-                        .and_then(|(_, v)| v.trim().parse::<f32>().ok())
-                };
-                let at = coord("x").zip(coord("y"));
-                let still = at.is_some_and(|(x, y)| {
-                    u.leg
-                        .bends
-                        .iter()
-                        .any(|b| b.x_mm as f32 == x && b.y_mm as f32 == y)
-                });
-                if !still {
-                    m.drop_kid(i);
-                    self.plan.notes.push(WriteNote::PartialFlaggingDropped {
-                        course: u.course.to_string(),
-                        from: self.ev.controls[u.from].code.clone(),
-                        to: self.ev.controls[u.to].code.clone(),
-                    });
-                }
-            }
             let mut kids = Kids::of(full);
-            m.kids(&["flagging"], same_flagging, kids.take("flagging"));
+            let keep_flagging = same_flagging && u.want_part == u.part;
+            m.kids(&["flagging"], keep_flagging, kids.take("flagging"));
             m.kids(&["bends"], same_bends, kids.take("bends"));
             m.kids(&["gaps"], same_gaps, kids.take("gaps"));
             let merged = m.finish(Store::Leg.element(), 1, self.style);

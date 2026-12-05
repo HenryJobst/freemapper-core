@@ -3,7 +3,7 @@
 //! Purple Pen `.ppen` reader (M3 Task 4).
 
 use freemapper_course::model::{
-    ControlKind, CourseFilter, CourseKind, CourseNote, MAX_CODE_LEN, MAX_CONTROLS,
+    ControlKind, CourseFilter, CourseKind, CourseNote, LegFlagKind, MAX_CODE_LEN, MAX_CONTROLS,
     MAX_COURSE_FILE_BYTES, MAX_COURSES, MAX_NAME_LEN, MAX_NOTES, MAX_POINTS_PER_PATH, MAX_SPECIALS,
     MAX_STANDARD_LEN, MAX_STOPS_PER_COURSE, MAX_TOTAL_POINTS, MAX_TOTAL_TEXT_BYTES, MAX_XML_DEPTH,
     Offset, RawPoint, SourceFormat, Special,
@@ -524,10 +524,13 @@ fn map_issue_reads_as_start_and_flagging() {
     assert_eq!(codes(&ev, 0), ["ISSUE1", "STA1", "31", "32", "FIN1"]);
     let marked: Vec<_> = ev.courses[0].legs.iter().map(|l| l.marked_route).collect();
     // From the map issue point and into a 14.1 finish Purple Pen flags the whole leg; a partly flagged leg
-    // is drawn as a normal leg and noted.
+    // is no marked route and keeps its part.
     assert_eq!(marked, [true, false, false, true]);
+    let part = ev.courses[0].legs[2].flag_part.expect("end part");
+    assert_eq!(part.kind, LegFlagKind::End);
+    assert_eq!((part.at.x_mm, part.at.y_mm), (25.0, 10.0));
     assert!(
-        ev.notes
+        !ev.notes
             .contains(&CourseNote::UnknownElement("leg flagging end-part".into()))
     );
 }
@@ -897,11 +900,8 @@ fn numbering_labels_and_points_noted() {
             "<course-control id=\"2\" control=\"2\" points=\"30\"/>",
         );
     let ev = read_ppen(&ppen(&body)).unwrap();
-    for n in [
-        "course:control-number",
-        "course:label-kind",
-        "course-control:points",
-    ] {
+    assert_eq!(ev.courses[0].first_control_number, 5);
+    for n in ["course:label-kind", "course-control:points"] {
         assert!(
             ev.notes.contains(&CourseNote::UnknownElement(n.into())),
             "{n}"
@@ -1261,7 +1261,7 @@ fn a_forked_course_changes_nothing_in_read_ppen() {
             CourseNote::NoDescriptions
         ]
     );
-    // The same leg on a plain course is noted, as before.
+    // The same leg on a plain course is read as a flag part, without a note.
     let ev = read_ppen(&forked_fixture(
         "<leg id=\"1\" start-control=\"1\" end-control=\"2\"><flagging kind=\"end-part\" x=\"1\" y=\"1\"/></leg>",
     ))
@@ -1269,11 +1269,11 @@ fn a_forked_course_changes_nothing_in_read_ppen() {
     assert_eq!(
         ev.notes,
         [
-            CourseNote::UnknownElement("leg flagging end-part".into()),
             CourseNote::Variations("Gabel".into()),
             CourseNote::NoDescriptions
         ]
     );
+    assert!(ev.courses[0].legs[0].flag_part.is_some());
 }
 
 #[test]
@@ -1352,5 +1352,112 @@ fn special_points_count_rings_paths_and_places() {
         }
         .points(),
         1
+    );
+}
+
+/// Two controls and one course whose `<first>` and `<options>` are `first` and `options`.
+fn course_body(first: &str, options: &str) -> String {
+    format!(
+        "<control id=\"1\" kind=\"start\"><location x=\"0\" y=\"0\"/></control>\
+         <control id=\"2\" kind=\"normal\"><code>31</code><location x=\"10\" y=\"5\"/></control>\
+         <course id=\"1\" kind=\"normal\" order=\"1\"><name>A</name>{first}{options}</course>\
+         <course-control id=\"1\" control=\"1\"><next course-control=\"2\"/></course-control>\
+         <course-control id=\"2\" control=\"2\"/>"
+    )
+}
+
+#[test]
+fn load_hide_from_reports_and_first_number_read() {
+    let body = course_body(
+        "<first course-control=\"1\" control-number=\"7\"/>",
+        "<options print-scale=\"10000\" load=\"250\" hide-from-reports=\"true\" course-length=\"3200\" description-kind=\"symbols\"/>",
+    );
+    let ev = read_ppen(&ppen(&body)).unwrap();
+    let c = &ev.courses[0];
+    assert_eq!(c.load, Some(250));
+    assert!(c.hide_from_reports);
+    assert_eq!(c.first_control_number, 7);
+    assert_eq!(c.length_m, Some(3200.0));
+    assert!(ev.notes.iter().all(|n| !matches!(
+        n,
+        CourseNote::UnknownElement(s) if s == "course:control-number"
+    )));
+}
+
+#[test]
+fn load_hide_and_first_number_default() {
+    let body = course_body(
+        "<first course-control=\"1\"/>",
+        "<options print-scale=\"10000\" description-kind=\"symbols\"/>",
+    );
+    let c = &read_ppen(&ppen(&body)).unwrap().courses[0];
+    assert_eq!(c.load, None);
+    assert!(!c.hide_from_reports);
+    assert_eq!(c.first_control_number, 1);
+    // A negative load is Purple Pen's "no load".
+    let body = course_body(
+        "<first course-control=\"1\"/>",
+        "<options print-scale=\"10000\" load=\"-1\" description-kind=\"symbols\"/>",
+    );
+    assert_eq!(read_ppen(&ppen(&body)).unwrap().courses[0].load, None);
+}
+
+#[test]
+fn a_first_number_below_one_is_refused() {
+    for n in ["0", "-3"] {
+        let body = course_body(
+            &format!("<first course-control=\"1\" control-number=\"{n}\"/>"),
+            "",
+        );
+        assert!(read_ppen(&ppen(&body)).is_err(), "{n}");
+    }
+}
+
+#[test]
+fn every_flag_part_kind_is_read_with_its_point() {
+    for (kind, want) in [
+        ("beginning-part", LegFlagKind::Beginning),
+        ("end-part", LegFlagKind::End),
+        ("map-issue-middle", LegFlagKind::IssuePointMiddle),
+    ] {
+        let body = format!(
+            "{}<leg id=\"1\" start-control=\"1\" end-control=\"2\"><flagging kind=\"{kind}\" x=\"4.5\" y=\"2\"/>\
+             <bends><location x=\"4.5\" y=\"2\"/></bends></leg>",
+            course_body("<first course-control=\"1\"/>", "")
+        );
+        let ev = read_ppen(&ppen(&body)).unwrap();
+        let leg = &ev.courses[0].legs[0];
+        let part = leg.flag_part.expect(kind);
+        assert_eq!(part.kind, want);
+        assert_eq!((part.at.x_mm, part.at.y_mm), (4.5, 2.0));
+        assert!(!leg.marked_route);
+    }
+}
+
+#[test]
+fn flagging_all_and_none_have_no_part() {
+    for kind in ["all", "none"] {
+        let body = format!(
+            "{}<leg id=\"1\" start-control=\"1\" end-control=\"2\"><flagging kind=\"{kind}\"/></leg>",
+            course_body("<first course-control=\"1\"/>", "")
+        );
+        let ev = read_ppen(&ppen(&body)).unwrap();
+        let leg = &ev.courses[0].legs[0];
+        assert!(leg.flag_part.is_none(), "{kind}");
+        assert_eq!(leg.marked_route, kind == "all");
+    }
+}
+
+#[test]
+fn a_flag_part_without_its_point_is_noted() {
+    let body = format!(
+        "{}<leg id=\"1\" start-control=\"1\" end-control=\"2\"><flagging kind=\"end-part\"/></leg>",
+        course_body("<first course-control=\"1\"/>", "")
+    );
+    let ev = read_ppen(&ppen(&body)).unwrap();
+    assert!(ev.courses[0].legs[0].flag_part.is_none());
+    assert!(
+        ev.notes
+            .contains(&CourseNote::UnknownElement("leg flagging end-part".into()))
     );
 }

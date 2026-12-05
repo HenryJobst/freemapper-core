@@ -190,9 +190,9 @@ pub enum WriteNote {
         from: String,
         to: String,
     },
-    /// A patch moved the bends of a leg that the base file flags only in part, and the point where the flagging
-    /// starts or stops is no longer a bend. Purple Pen refuses such a leg, so the partial flagging was dropped;
-    /// the leg is not a marked route in the model either way. `course` is the first event course on the leg.
+    /// The partial flagging of a leg (`Leg::flag_part`) was left out, because its point is not one of the leg's
+    /// bends and Purple Pen refuses such a leg (for example after a patch moved the bends). `course` is the
+    /// first event course on the leg.
     PartialFlaggingDropped {
         course: String,
         from: String,
@@ -298,7 +298,11 @@ pub fn write_ppen(event: &RawEvent, options: &ScratchOptions) -> Result<Written,
         }
     }
     let mut next_leg = 0;
+    let mut dropped = Vec::new();
     for leg in &plan.legs {
+        if leg.part.is_none() && leg.want_part.is_some() {
+            dropped.push(leg.dropped_note(event));
+        }
         if !leg.written() {
             continue;
         }
@@ -309,6 +313,7 @@ pub fn write_ppen(event: &RawEvent, options: &ScratchOptions) -> Result<Written,
             plan.ids.controls[leg.to],
             leg.leg,
             leg.flagging,
+            leg.part,
         )?));
     }
     for (i, s) in event.specials.iter().enumerate() {
@@ -344,7 +349,7 @@ pub fn write_ppen(event: &RawEvent, options: &ScratchOptions) -> Result<Written,
         text,
         ids: plan.ids,
         kept: Vec::new(),
-        notes: plan.notes,
+        notes: plan.notes.into_iter().chain(dropped).collect(),
     })
 }
 
@@ -471,20 +476,54 @@ struct LegUse<'a> {
     implied: bool,
     /// `flagging kind="all"` is written: a marked route that Purple Pen does not flag on its own.
     flagging: bool,
+    /// The partial flagging of a leg that is no marked route, as the model has it.
+    want_part: Option<LegFlagPart<RawPoint>>,
+    /// `want_part`, when its point is a bend of the leg; Purple Pen refuses a leg whose flagging point is not
+    /// one (`Leg.Validate`), so the flagging is left out otherwise.
+    part: Option<LegFlagPart<RawPoint>>,
     course: &'a str,
 }
 
 impl LegUse<'_> {
+    /// The note for a flag part that is left out because its point is not a bend.
+    fn dropped_note(&self, ev: &RawEvent) -> WriteNote {
+        WriteNote::PartialFlaggingDropped {
+            course: self.course.to_string(),
+            from: ev.controls[self.from].code.clone(),
+            to: ev.controls[self.to].code.clone(),
+        }
+    }
+
     /// A leg is written when there is something to write.
     fn written(&self) -> bool {
-        !self.leg.bends.is_empty() || !self.leg.gaps.is_empty() || self.flagging
+        !self.leg.bends.is_empty()
+            || !self.leg.gaps.is_empty()
+            || self.flagging
+            || self.part.is_some()
     }
 
     /// Both uses give the same leg element.
     fn same(&self, other: &LegUse<'_>) -> bool {
         self.flagging == other.flagging
+            && same_part(self.part, other.part)
             && same_points(&self.leg.bends, &other.leg.bends)
             && same_ranges(&self.leg.gaps, &other.leg.gaps)
+    }
+}
+
+/// Both flag parts are the same, by the `f32` values that the file holds.
+pub(crate) fn same_part(
+    a: Option<LegFlagPart<RawPoint>>,
+    b: Option<LegFlagPart<RawPoint>>,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            a.kind == b.kind
+                && a.at.x_mm as f32 == b.at.x_mm as f32
+                && a.at.y_mm as f32 == b.at.y_mm as f32
+        }
+        _ => false,
     }
 }
 
@@ -492,6 +531,7 @@ static NO_LEG: Leg<RawPoint> = Leg {
     bends: Vec::new(),
     gaps: Vec::new(),
     marked_route: false,
+    flag_part: None,
 };
 
 fn same_points(a: &[RawPoint], b: &[RawPoint]) -> bool {
@@ -644,12 +684,26 @@ impl<'a> Plan<'a> {
                         to: target.code.clone(),
                     });
                 }
+                // A partial flagging goes with a leg that is no marked route, and Purple Pen refuses one whose
+                // point is not a bend of the leg (`Leg.Validate`).
+                let part = if leg.marked_route || implied {
+                    None
+                } else {
+                    leg.flag_part
+                };
+                let kept = part.filter(|p| {
+                    leg.bends.iter().any(|b| {
+                        b.x_mm as f32 == p.at.x_mm as f32 && b.y_mm as f32 == p.at.y_mm as f32
+                    })
+                });
                 let use_ = LegUse {
                     from,
                     to,
                     leg,
                     implied,
                     flagging: leg.marked_route && !implied,
+                    want_part: part,
+                    part: kept,
                     course: &course.name,
                 };
                 match leg_index.get(&(from, to)) {
@@ -1080,12 +1134,17 @@ fn course_element(
     if let Some(t) = &c.secondary_title {
         kids.push(text_el("secondary-title", t, &what)?);
     }
+    if c.first_control_number == 0 {
+        return Err(PpenWriteError::Invalid(format!(
+            "{what} has a first control number below 1"
+        )));
+    }
     if let Some(f) = first {
-        kids.push(el(
-            "first",
-            vec![("course-control", f.to_string())],
-            Body::Empty,
-        ));
+        let mut attrs = vec![("course-control", f.to_string())];
+        if c.first_control_number != 1 {
+            attrs.push(("control-number", c.first_control_number.to_string()));
+        }
+        kids.push(el("first", attrs, Body::Empty));
     }
     // `options/@print-scale` is required by `Course.ReadAttributesAndContent`: without a hint it is Purple
     // Pen's default. The element itself is written only when the course has something for it.
@@ -1109,6 +1168,9 @@ fn course_element(
         }
         options.push(("climb", num(v, &format!("{what} climb"))?));
     }
+    if let Some(v) = c.load {
+        options.push(("load", v.to_string()));
+    }
     if let Some(v) = c.length_m {
         if v <= 0.0 {
             return Err(PpenWriteError::Invalid(format!(
@@ -1116,6 +1178,9 @@ fn course_element(
             )));
         }
         options.push(("course-length", num(v, &format!("{what} length"))?));
+    }
+    if c.hide_from_reports {
+        options.push(("hide-from-reports", "true".into()));
     }
     if c.print_scale_hint.is_some() || options.len() > 1 {
         // Required too (`EventDBUtil.ReadDescriptionKindAttribute` has no default); the model keeps no
@@ -1179,11 +1244,27 @@ fn leg_element(
     to: u32,
     leg: &Leg<RawPoint>,
     flagging: bool,
+    part: Option<LegFlagPart<RawPoint>>,
 ) -> Result<Element, PpenWriteError> {
     let what = format!("leg from control id {from} to {to}");
     let mut kids = Vec::new();
     if flagging {
         kids.push(el("flagging", vec![("kind", "all".into())], Body::Empty));
+    } else if let Some(p) = part {
+        let kind = match p.kind {
+            LegFlagKind::Beginning => "beginning-part",
+            LegFlagKind::End => "end-part",
+            LegFlagKind::IssuePointMiddle => "map-issue-middle",
+        };
+        kids.push(el(
+            "flagging",
+            vec![
+                ("kind", kind.into()),
+                ("x", num(p.at.x_mm, &format!("{what} flagging x"))?),
+                ("y", num(p.at.y_mm, &format!("{what} flagging y"))?),
+            ],
+            Body::Empty,
+        ));
     }
     if !leg.bends.is_empty() {
         let bends = leg

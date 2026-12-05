@@ -58,3 +58,4 @@ status to `Superseded by NNNN`.
 | [0047](0047-more-paper-sizes.md) | More paper sizes | Accepted | 2026-11-28 |
 | [0048](0048-etrs89-utm-zones-for-great-britain.md) | ETRS89 / UTM zones for Great Britain | Accepted | 2026-12-03 |
 | [0049](0049-course-variations.md) | Course variations from the Purple Pen file | Accepted | 2026-12-05 |
+| [0050](0050-course-data-and-leg-flagging.md) | Course data and leg flagging from the Purple Pen file | Accepted | 2026-12-05 |

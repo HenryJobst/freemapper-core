@@ -93,6 +93,7 @@ fn event(controls: Vec<Control<RawPoint>>) -> RawEvent {
                 }],
                 gaps: Vec::new(),
                 marked_route: false,
+                flag_part: None,
             }],
             stops: vec![
                 stop(&codes[0], None),
@@ -109,6 +110,9 @@ fn event(controls: Vec<Control<RawPoint>>) -> RawEvent {
             print_scale_hint: None,
             course_obj_ratio: None,
             secondary_title: None,
+            load: None,
+            hide_from_reports: false,
+            first_control_number: 1,
         }],
         controls,
         specials: Vec::new(),

@@ -29,7 +29,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::model::{CourseKind, Leg, MAX_STOPS_PER_COURSE, RawPoint, Stop};
+use crate::model::{
+    CourseKind, Leg, LegFlagKind, LegFlagPart, MAX_STOPS_PER_COURSE, RawPoint, Stop,
+};
 
 mod expand;
 mod walk;
@@ -166,6 +168,9 @@ pub struct VariationCourse {
     pub(crate) kind: CourseKind,
     pub(crate) climb_m: Option<f64>,
     pub(crate) secondary_title: Option<String>,
+    pub(crate) load: Option<u32>,
+    pub(crate) hide_from_reports: bool,
+    pub(crate) first_control_number: u32,
     pub(crate) course_obj_ratio: Option<f64>,
     /// Node 0 is the first course-control of the course.
     pub(crate) nodes: Vec<Node>,
@@ -221,6 +226,8 @@ pub(crate) struct RawSplit {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LegSpec {
     pub flagging: Option<String>,
+    /// `flagging/@x` and `@y`: where a partial flagging stops, starts or sits.
+    pub flag_at: Option<RawPoint>,
     pub bends: Vec<RawPoint>,
     pub gaps: Vec<(f64, f64)>,
 }
@@ -234,8 +241,9 @@ pub(crate) struct LegEnd {
     pub finish_14_1: bool,
 }
 
-/// The leg from a control `a` to a control `b`, and the flagging value to note when the leg is flagged only
-/// partly (the overprint draws it as a normal leg). `spec` is the leg element of the file, if any.
+/// The leg from a control `a` to a control `b`, and the flagging value to note when the file's flagging is one
+/// the model cannot hold (an unknown kind, or a partial flagging without its point). `spec` is the leg element
+/// of the file, if any.
 pub(crate) fn make_leg(
     a: LegEnd,
     b: LegEnd,
@@ -244,13 +252,26 @@ pub(crate) fn make_leg(
     let flagging = spec.and_then(|l| l.flagging.as_deref()).unwrap_or("none");
     let implied = a.map_issue || b.map_exchange || b.finish_14_1;
     let marked = implied || flagging == "all";
-    let partly = (!marked && flagging != "none").then(|| flagging.to_string());
+    let kind = match flagging {
+        "beginning-part" => Some(LegFlagKind::Beginning),
+        "end-part" => Some(LegFlagKind::End),
+        "map-issue-middle" => Some(LegFlagKind::IssuePointMiddle),
+        _ => None,
+    };
+    let at = spec.and_then(|l| l.flag_at);
+    let flag_part = match (kind, at) {
+        (Some(kind), Some(at)) if !marked => Some(LegFlagPart { kind, at }),
+        _ => None,
+    };
+    let unknown =
+        !matches!(flagging, "none" | "all") && (kind.is_none() || at.is_none()) && !marked;
     let leg = Leg {
         bends: spec.map(|l| l.bends.clone()).unwrap_or_default(),
         gaps: spec.map(|l| l.gaps.clone()).unwrap_or_default(),
         marked_route: marked,
+        flag_part,
     };
-    (leg, partly)
+    (leg, unknown.then(|| flagging.to_string()))
 }
 
 /// Checks the graph of `raw` (node 0 is the first course-control) and resolves ids to indices.

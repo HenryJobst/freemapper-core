@@ -84,6 +84,9 @@ impl VariationCourse {
             print_scale_hint: self.print_scale_hint,
             course_obj_ratio: self.course_obj_ratio,
             secondary_title: self.secondary_title.clone(),
+            load: self.load,
+            hide_from_reports: self.hide_from_reports,
+            first_control_number: self.first_control_number,
         })
     }
 
