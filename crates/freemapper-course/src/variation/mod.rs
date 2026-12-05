@@ -14,6 +14,8 @@
 //! a `next` and an ordered list of member course-controls (`<variation course-control="..."/>`). Every member
 //! carries the same kind, end and list and has its own control and `next`.
 //!
+//! `variation-naming`, which Purple Pen writes at course level, is known and ignored.
+//!
 //! - Fork of n: n members, one of them the course-control the trunk arrives at. A branch is a member followed
 //!   along `next` up to `variation-end` (exclusive), the join.
 //! - Loop of m: m+1 members. Member 0 is the exit: it equals `variation-end` and the course-control the
@@ -28,61 +30,86 @@ pub const MAX_BRANCH_LETTERS: usize = 52;
 /// Deepest nesting of forks and loops.
 pub const MAX_SPLIT_DEPTH: usize = 16;
 
-/// Why a variation course cannot be walked.
+/// Why a variation course cannot be walked. Each case refuses one course; the other courses of the file
+/// read as before. `id` is a course-control id, or a control id for [`VariationError::Control`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VariationError {
+    /// The `variation` attribute of course-control `id` is neither `fork` nor `loop`.
     #[error("the variation of course-control {id} is {value:?}, not fork or loop")]
     UnknownKind { id: i64, value: String },
+    /// A split without `variation-end`.
     #[error("course-control {id} has a variation but no variation-end")]
     MissingEnd { id: i64 },
-    #[error("course-control {id} has a variation but no list of branches")]
+    /// A split without a list of members, with an entry that is no number, or a loop with no body.
+    #[error("course-control {id} has a variation but no usable list of branches")]
     MissingBranches { id: i64 },
+    /// `<variation>` entries on a course-control that has no `variation` attribute.
     #[error("course-control {id} lists branches but has no variation")]
     BranchesWithoutVariation { id: i64 },
+    /// A course-control that a link or list names but the file does not define (id 0: the course has none).
     #[error("course-control {id} is used but not defined")]
     Undefined { id: i64 },
+    /// The members of a group disagree on kind, end or list, or the trunk arrives at the wrong member.
     #[error("the members of the group at course-control {id} disagree on kind, end or list")]
     Mismatch { id: i64 },
+    /// A branch that never reaches the end of its group, or that runs in a circle.
     #[error("a branch at course-control {id} never reaches the end of its group")]
     Unreachable { id: i64 },
+    /// A course-control that two branches, or a branch and the trunk, both pass.
     #[error("course-control {id} is used twice")]
     UsedTwice { id: i64 },
+    /// More branch starts than letters ([`MAX_BRANCH_LETTERS`]).
     #[error("the course has more than {MAX_BRANCH_LETTERS} branches")]
     TooManyBranches,
+    /// Splits nested deeper than [`MAX_SPLIT_DEPTH`].
     #[error("forks and loops are nested deeper than {MAX_SPLIT_DEPTH} levels")]
     TooDeep,
+    /// A structure whose letters no Purple Pen sample confirms; refused rather than guessed.
     #[error("the structure {shape} is not verified against Purple Pen's letters")]
     Unverified { shape: &'static str },
+    /// A score course with a split.
     #[error("a score course cannot have forks or loops")]
     Score,
+    /// A control that is not defined or has no location; `id` is the control id.
     #[error("control {id} is not defined or has no location")]
     Control { id: i64 },
+    /// More course-controls than [`MAX_STOPS_PER_COURSE`].
     #[error("the course has more than {MAX_STOPS_PER_COURSE} stops")]
     TooManyStops,
+    /// The course would exceed the point or text budget the variation courses of one file share.
+    #[error("the course is too large to read together with the others")]
+    TooLarge,
 }
 
 /// The variation courses of one file, in course order.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Variations {
+    /// The courses the reader can walk.
     pub courses: Vec<VariationCourse>,
+    /// The courses with forks or loops it cannot, with the reason.
     pub refused: Vec<RefusedCourse>,
 }
 
 /// A course with forks or loops that the reader cannot walk.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RefusedCourse {
+    /// The course's name.
     pub name: String,
+    /// Why it cannot be walked.
     pub error: VariationError,
 }
 
-/// A course with forks or loops, as the graph Purple Pen stores.
+/// A variation course: a course with forks or loops, as the graph Purple Pen stores (a course variation is
+/// one path through it).
 #[derive(Debug, Clone, PartialEq)]
 pub struct VariationCourse {
     /// Purple Pen's id of the course; `None` for an id outside `u32`.
     pub id: Option<u32>,
+    /// The course's name.
     pub name: String,
     /// The position in `RawEvent::courses` the course would have had.
     pub index: usize,
+    /// The course's print scale, as for [`crate::Course::print_scale_hint`].
     pub print_scale_hint: Option<u32>,
     pub(crate) kind: CourseKind,
     pub(crate) climb_m: Option<f64>,
@@ -176,6 +203,10 @@ pub(crate) fn make_leg(
 
 /// Checks the graph of `raw` (node 0 is the first course-control) and resolves ids to indices.
 pub(crate) fn link(raw: Vec<RawNode>) -> Result<(Vec<Node>, Vec<Split>), VariationError> {
+    // Node 0 is where the walk starts.
+    if raw.is_empty() {
+        return Err(VariationError::Undefined { id: 0 });
+    }
     let index: HashMap<i64, usize> = raw.iter().enumerate().map(|(i, n)| (n.cc, i)).collect();
     let find = |id: i64| {
         index
@@ -334,5 +365,92 @@ impl Walker {
             SplitKind::Fork => Some(end),
             SplitKind::Loop => self.nodes[n].next,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::read_ppen_with_variations;
+
+    fn course(file: &str) -> VariationCourse {
+        let path = format!(
+            "{}/tests/fixtures/courses/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let (_, mut v) = read_ppen_with_variations(&std::fs::read(path).unwrap()).unwrap();
+        assert!(v.refused.is_empty());
+        v.courses.remove(0)
+    }
+
+    /// The course-control ids of `ids`, as indices into the nodes.
+    fn ccs(c: &VariationCourse, ids: &[usize]) -> Vec<i64> {
+        ids.iter().map(|&i| c.nodes[i].cc).collect()
+    }
+
+    #[test]
+    fn the_fork_fixture_becomes_one_group_in_file_order() {
+        let c = course("fork.ppen");
+        assert_eq!(c.nodes[0].cc, 1);
+        assert_eq!(c.nodes.len(), 7);
+        assert_eq!(c.splits.len(), 1);
+        let s = &c.splits[0];
+        assert_eq!(s.kind, SplitKind::Fork);
+        assert_eq!(c.nodes[s.end].cc, 7);
+        assert_eq!(ccs(&c, &s.members), [2, 3]);
+        // Both members use control 2 and still are two nodes.
+        let members: Vec<_> = s.members.iter().map(|&m| &c.nodes[m]).collect();
+        assert!(
+            members
+                .iter()
+                .all(|n| n.control_id == 2 && n.split == Some(0))
+        );
+        assert_eq!(c.nodes.iter().filter(|n| n.split.is_some()).count(), 2);
+        // The nodes keep their own `next`.
+        let next: Vec<_> = members
+            .iter()
+            .map(|n| c.nodes[n.next.unwrap()].cc)
+            .collect();
+        assert_eq!(next, [4, 5]);
+        assert_eq!(
+            c.nodes[ccs_index(&c, 4)]
+                .stop
+                .number_text_at
+                .map(|o| o.dx_mm),
+            Some(1.0)
+        );
+    }
+
+    fn ccs_index(c: &VariationCourse, cc: i64) -> usize {
+        c.nodes.iter().position(|n| n.cc == cc).unwrap()
+    }
+
+    #[test]
+    fn the_loop_fixture_becomes_one_group_with_the_exit_first() {
+        let c = course("loop.ppen");
+        assert_eq!(c.nodes.len(), 10);
+        assert_eq!(c.splits.len(), 1);
+        let s = &c.splits[0];
+        assert_eq!(s.kind, SplitKind::Loop);
+        assert_eq!(ccs(&c, &s.members), [3, 4, 5, 6]);
+        assert_eq!(c.nodes[s.end].cc, 3);
+        assert_eq!(s.members[0], s.end);
+        // Each body leads back to the exit.
+        for &m in &s.members[1..] {
+            let body = c.nodes[m].next.unwrap();
+            assert_eq!(c.nodes[body].next, Some(s.end));
+        }
+    }
+
+    #[test]
+    fn the_leg_table_holds_the_legs_between_controls_of_the_course() {
+        let c = course("fork.ppen");
+        assert!(c.legs.is_empty());
+        assert_eq!(c.ends.len(), 6);
+    }
+
+    #[test]
+    fn an_empty_node_list_is_an_error_not_a_panic() {
+        assert_eq!(link(Vec::new()), Err(VariationError::Undefined { id: 0 }));
     }
 }

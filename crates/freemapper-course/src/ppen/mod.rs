@@ -72,13 +72,18 @@ use super::xml::{Handler, Notes, TextBudget, attr, bounded, drive, local, number
 
 /// Parses the bytes of a Purple Pen `.ppen` file.
 pub fn read_ppen(bytes: &[u8]) -> Result<RawEvent, CourseError> {
-    read_ppen_with_variations(bytes).map(|(event, _)| event)
+    let mut state = State::default();
+    drive(bytes, &mut state)?;
+    state.finish().map(|(event, _)| event)
 }
 
 /// Parses the bytes of a Purple Pen `.ppen` file, and keeps the courses with forks and loops that
 /// [`read_ppen`] leaves out as [`Variations`]. The event is the one `read_ppen` returns.
 pub fn read_ppen_with_variations(bytes: &[u8]) -> Result<(RawEvent, Variations), CourseError> {
-    let mut state = State::default();
+    let mut state = State {
+        keep_variations: true,
+        ..State::default()
+    };
     drive(bytes, &mut state)?;
     state.finish()
 }
@@ -205,13 +210,13 @@ fn known_children(parent: &str, grand: &str) -> Option<&'static [&'static str]> 
             "part-options",
             "relay",
             "relay-branch",
+            "variation-naming",
         ],
         (ROOT, "course-control") => &[
             "next",
             "variation",
             "number-location",
             "description-text-line",
-            "variation-naming",
         ],
         (ROOT, "leg") => &["flagging", "bends", "gaps"],
         ("leg", "bends") => &["location"],
@@ -346,6 +351,9 @@ fn gap_key(scaling: ItemScaling, map_scale: Option<f64>, print_scale: Option<f64
 #[derive(Default)]
 struct State {
     stack: Vec<String>,
+    /// The caller wants the graphs of the variation courses; `read_ppen` does not, and its result must not
+    /// depend on them in any way.
+    keep_variations: bool,
     /// Per open element: the reader knows it and reads it.
     known: Vec<bool>,
     seen_root: bool,
@@ -554,24 +562,6 @@ struct Env<'a> {
     rules: &'a GapRules,
 }
 
-/// A failure while building a variation course: the whole file, or only this course.
-enum Fail {
-    File(CourseError),
-    Course(VariationError),
-}
-
-impl From<CourseError> for Fail {
-    fn from(e: CourseError) -> Self {
-        Fail::File(e)
-    }
-}
-
-impl From<VariationError> for Fail {
-    fn from(e: VariationError) -> Self {
-        Fail::Course(e)
-    }
-}
-
 /// The fork or loop of course-control `id`, checked on its own.
 fn raw_split(id: i64, cc: &PCc) -> Result<Option<RawSplit>, VariationError> {
     let Some(s) = &cc.split else {
@@ -589,7 +579,9 @@ fn raw_split(id: i64, cc: &PCc) -> Result<Option<RawSplit>, VariationError> {
         }
     };
     let end = s.end.ok_or(VariationError::MissingEnd { id })?;
-    if s.members.is_empty() || s.bad_entry {
+    // A loop lists its exit and at least one body.
+    let least = if kind == SplitKind::Loop { 2 } else { 1 };
+    if s.members.len() < least || s.bad_entry {
         return Err(VariationError::MissingBranches { id });
     }
     if s.overflow {
@@ -603,33 +595,18 @@ fn raw_split(id: i64, cc: &PCc) -> Result<Option<RawSplit>, VariationError> {
 }
 
 /// The graph of the variation course `pc`, starting at its first course-control. `place` is the position the
-/// course would have in the event's courses, its circle-gap scale and its course object ratio. An error of
-/// the file (a limit) is the outer one, one of the course the inner one.
-fn variation_course(
-    env: &Env<'_>,
-    pc: &PCourse,
-    place: (usize, i64, f64),
-    text: &mut TextBudget,
-    budget: &mut usize,
-    notes: &mut Notes,
-) -> Result<Result<VariationCourse, VariationError>, CourseError> {
-    match build_variation_course(env, pc, place, text, budget, notes) {
-        Ok(v) => Ok(Ok(v)),
-        Err(Fail::Course(e)) => Ok(Err(e)),
-        Err(Fail::File(e)) => Err(e),
-    }
-}
-
+/// course would have in the event's courses, its circle-gap scale and its course object ratio. A limit of
+/// the course's own budgets refuses the course ([`VariationError::TooLarge`]), never the file.
 fn build_variation_course(
     env: &Env<'_>,
     pc: &PCourse,
     (at, gap_key, ratio): (usize, i64, f64),
     text: &mut TextBudget,
     budget: &mut usize,
-    notes: &mut Notes,
-) -> Result<VariationCourse, Fail> {
+) -> Result<VariationCourse, VariationError> {
+    let too_large = |_: CourseError| VariationError::TooLarge;
     if pc.kind == CourseKind::Score {
-        return Err(VariationError::Score.into());
+        return Err(VariationError::Score);
     }
     // Every course-control the splits can lead to, the first one first.
     let mut raw: Vec<RawNode> = Vec::new();
@@ -641,7 +618,7 @@ fn build_variation_course(
             continue;
         }
         if raw.len() >= MAX_STOPS_PER_COURSE {
-            return Err(VariationError::TooManyStops.into());
+            return Err(VariationError::TooManyStops);
         }
         let cc = env.ccs.get(&id).ok_or(VariationError::Undefined { id })?;
         let split = raw_split(id, cc)?;
@@ -651,11 +628,11 @@ fn build_variation_course(
             .ok_or(VariationError::Control { id: cc.control })?;
         let c = &env.controls[i];
         if c.position.is_none() {
-            return Err(VariationError::Control { id: c.id }.into());
+            return Err(VariationError::Control { id: c.id });
         }
         let gaps = env.rules.gaps_at(c, gap_key);
-        spend(budget, gaps.len())?;
-        let stop = make_stop(cc, c, &env.codes[i], gaps, text)?;
+        spend(budget, gaps.len()).map_err(too_large)?;
+        let stop = make_stop(cc, c, &env.codes[i], gaps, text).map_err(too_large)?;
         if let Some(s) = &split {
             todo.extend(s.members.iter().rev());
             todo.push(s.end);
@@ -687,18 +664,12 @@ fn build_variation_course(
     let mut legs = HashMap::new();
     for key in keys {
         let spec = env.legs[&key].spec();
-        spend(budget, spec.bends.len() + spec.gaps.len())?;
-        // The note about a partly flagged leg, as the plain path gives it.
-        if let (_, Some(flagging)) = make_leg(ends[&key.0], ends[&key.1], Some(&spec)) {
-            notes.add(CourseNote::UnknownElement(format!(
-                "leg flagging {flagging}"
-            )));
-        }
+        spend(budget, spec.bends.len() + spec.gaps.len()).map_err(too_large)?;
         legs.insert(key, spec);
     }
     Ok(VariationCourse {
         id: u32::try_from(pc.id).ok(),
-        name: text.copy(&pc.name)?,
+        name: pc.name.clone(),
         index: at,
         print_scale_hint: pc.print_scale.and_then(scale),
         kind: pc.kind,
@@ -707,7 +678,8 @@ fn build_variation_course(
             .secondary_title
             .as_deref()
             .map(|t| text.copy(t))
-            .transpose()?,
+            .transpose()
+            .map_err(too_large)?,
         course_obj_ratio: Some(ratio),
         nodes,
         splits,
@@ -1321,7 +1293,11 @@ impl State {
             .collect();
         let mut text = TextBudget::default();
         let mut courses = Vec::new();
+        // The variation courses have a budget and a text budget of their own: they never change what
+        // `read_ppen` reads, whatever they hold.
         let mut variation_courses = Variations::default();
+        let mut variation_text = TextBudget::default();
+        let mut variation_budget = MAX_TOTAL_POINTS;
         for &ci in &order {
             let pc = &self.courses[ci];
             // First the chain alone, so that a variation course is skipped before anything is copied.
@@ -1372,29 +1348,29 @@ impl State {
                 // A course left out must always be named, also after the list was cut short.
                 self.notes
                     .add_final(CourseNote::Variations(text.copy(&pc.name)?));
-                let env = Env {
-                    controls: &self.controls,
-                    codes: &codes,
-                    position: &index,
-                    ccs: &self.ccs,
-                    legs: &self.legs,
-                    rules: &rules,
-                };
-                let at = courses.len();
-                let (gap_key, ratio) = (self.gap_key(pc), self.course_obj_ratio(pc));
-                match variation_course(
-                    &env,
-                    pc,
-                    (at, gap_key, ratio),
-                    &mut text,
-                    &mut budget,
-                    &mut self.notes,
-                )? {
-                    Ok(v) => variation_courses.courses.push(v),
-                    Err(error) => variation_courses.refused.push(RefusedCourse {
-                        name: text.copy(&pc.name)?,
-                        error,
-                    }),
+                if self.keep_variations {
+                    let env = Env {
+                        controls: &self.controls,
+                        codes: &codes,
+                        position: &index,
+                        ccs: &self.ccs,
+                        legs: &self.legs,
+                        rules: &rules,
+                    };
+                    let place = (courses.len(), self.gap_key(pc), self.course_obj_ratio(pc));
+                    match build_variation_course(
+                        &env,
+                        pc,
+                        place,
+                        &mut variation_text,
+                        &mut variation_budget,
+                    ) {
+                        Ok(v) => variation_courses.courses.push(v),
+                        Err(error) => variation_courses.refused.push(RefusedCourse {
+                            name: pc.name.clone(),
+                            error,
+                        }),
+                    }
                 }
                 continue;
             }

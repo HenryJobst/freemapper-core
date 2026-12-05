@@ -1222,3 +1222,78 @@ fn a_close_that_does_not_match_its_open_is_refused() {
         assert!(read_ppen(&ppen(body)).is_err(), "{body}");
     }
 }
+
+/// The `fork.ppen` fixture (a plain course and a forked one) with `extra` before the closing tag.
+fn forked_fixture(extra: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/tests/fixtures/courses/fork.ppen",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(path)
+        .unwrap()
+        .replace(
+            "</course-scribe-event>",
+            &format!("{extra}</course-scribe-event>"),
+        )
+        .into_bytes()
+}
+
+#[test]
+fn a_forked_course_changes_nothing_in_read_ppen() {
+    // A partly flagged leg inside the forked course: the old reader never looked at it, so it adds no note.
+    let ev = read_ppen(&forked_fixture(
+        "<leg id=\"1\" start-control=\"2\" end-control=\"3\"><flagging kind=\"end-part\" x=\"1\" y=\"1\"/></leg>",
+    ))
+    .unwrap();
+    let names: Vec<_> = ev.courses.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Plain"]);
+    assert_eq!(
+        ev.notes,
+        [
+            CourseNote::Variations("Gabel".into()),
+            CourseNote::NoDescriptions
+        ]
+    );
+    // The same leg on a plain course is noted, as before.
+    let ev = read_ppen(&forked_fixture(
+        "<leg id=\"1\" start-control=\"1\" end-control=\"2\"><flagging kind=\"end-part\" x=\"1\" y=\"1\"/></leg>",
+    ))
+    .unwrap();
+    assert_eq!(
+        ev.notes,
+        [
+            CourseNote::UnknownElement("leg flagging end-part".into()),
+            CourseNote::Variations("Gabel".into()),
+            CourseNote::NoDescriptions
+        ]
+    );
+}
+
+#[test]
+fn a_forked_course_spends_none_of_the_budgets_of_read_ppen() {
+    let n = MAX_TOTAL_POINTS / MAX_POINTS_PER_PATH;
+    let bends = "<location x=\"1\" y=\"1\"/>".repeat(MAX_POINTS_PER_PATH);
+    let leg =
+        format!("<leg id=\"1\" start-control=\"1\" end-control=\"2\"><bends>{bends}</bends></leg>");
+    let forked = "<course id=\"900\" kind=\"normal\" order=\"900\"><name>Forked</name><first course-control=\"1001\"/></course>\
+         <course-control id=\"1001\" control=\"1\" variation=\"fork\" variation-end=\"1004\"><next course-control=\"1003\"/>\
+           <variation course-control=\"1001\"/><variation course-control=\"1002\"/></course-control>\
+         <course-control id=\"1002\" control=\"1\" variation=\"fork\" variation-end=\"1004\"><next course-control=\"1005\"/>\
+           <variation course-control=\"1001\"/><variation course-control=\"1002\"/></course-control>\
+         <course-control id=\"1003\" control=\"2\"><next course-control=\"1004\"/></course-control>\
+         <course-control id=\"1005\" control=\"2\"><next course-control=\"1004\"/></course-control>\
+         <course-control id=\"1004\" control=\"2\"/>";
+    // The plain courses use the whole point budget; the forked course must not make the read fail.
+    let bytes = String::from_utf8(shared(n, "", &leg))
+        .unwrap()
+        .replace(
+            "</course-scribe-event>",
+            &format!("{forked}</course-scribe-event>"),
+        )
+        .into_bytes();
+    let ev = read_ppen(&bytes).unwrap();
+    assert_eq!(ev.courses.len(), n);
+    let total: usize = ev.courses.iter().map(|c| c.legs[0].bends.len()).sum();
+    assert_eq!(total, MAX_TOTAL_POINTS);
+    assert!(ev.notes.contains(&CourseNote::Variations("Forked".into())));
+}
