@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-05
+
 ### Added
 
 - `freemapper-course`: `Course::load` (`options/@load`), `Course::hide_from_reports` (`options/@hide-from-reports`) and `Course::first_control_number` (`first/@control-number`), and `Leg::flag_part` (`LegFlagPart`, `LegFlagKind`) for a leg that Purple Pen flags only in part (`beginning-part`, `end-part`, `map-issue-middle`, with its point). `read_ppen` reads them, `write_ppen` writes them in Purple Pen's attribute order, and `write_ppen_patch` changes only what differs from the base file and keeps every other byte. Purple Pen refuses a flag point that is no bend of the leg, so the writer leaves such a part out and gives `WriteNote::PartialFlaggingDropped`. IOF XML has no place for these values. `freemapper-render`: the overprint numbers the controls of a normal course from `first_control_number` (ADR 0050).

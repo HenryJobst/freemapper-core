@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.37.0] - 2026-12-05
+
 ### Hinzugefügt
 
 - `freemapper-course`: `Course::load` (`options/@load`), `Course::hide_from_reports` (`options/@hide-from-reports`) und `Course::first_control_number` (`first/@control-number`) sowie `Leg::flag_part` (`LegFlagPart`, `LegFlagKind`) für eine Strecke, die Purple Pen nur teilweise abflaggt (`beginning-part`, `end-part`, `map-issue-middle`, mit ihrem Punkt). `read_ppen` liest sie, `write_ppen` schreibt sie in der Attributreihenfolge von Purple Pen, und `write_ppen_patch` ändert nur, was von der Basisdatei abweicht, und lässt alle anderen Bytes stehen. Purple Pen lehnt einen Flaggenpunkt ab, der kein Knickpunkt der Strecke ist; der Schreiber lässt so eine Teilflagge weg und meldet `WriteNote::PartialFlaggingDropped`. IOF-XML hat für diese Werte keinen Platz. `freemapper-render`: Der Overprint nummeriert die Posten einer normalen Bahn ab `first_control_number` (Entscheidung 0050).
