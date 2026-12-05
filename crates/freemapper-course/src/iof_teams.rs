@@ -9,8 +9,6 @@
 //! the size limit, no DOCTYPE or foreign entities (ADR 0019), a depth limit and bounded names. Everything else
 //! in the file is ignored, so a file without a team table gives an empty result.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use quick_xml::events::BytesStart;
 
 use super::CourseError;
@@ -23,7 +21,8 @@ pub const MAX_TEAM_LEGS: usize = 100_000;
 /// The legs of a team table, in file order.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TeamAssignments {
-    /// One row per `TeamMemberCourseAssignment` that names a course.
+    /// One row per `TeamMemberCourseAssignment` that names a course, in file order. The rows are public: a
+    /// leg without a `CourseFamily` is matched by its whole `course` name.
     pub legs: Vec<TeamLeg>,
 }
 
@@ -41,11 +40,12 @@ pub struct TeamLeg {
 }
 
 impl TeamAssignments {
-    /// Per course family, the distinct variation codes assigned: the course name after `<family> `. A leg
-    /// without a family, or whose name does not start with the family and a space, gives no code. Such a
-    /// leg is dropped here and ends as unmatched when the caller compares the codes with the course.
-    pub fn codes_by_family(&self) -> BTreeMap<String, BTreeSet<String>> {
-        let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    /// Per course family, the distinct variation codes assigned, families and codes in the order of their
+    /// first row: the course name after `<family> `. A leg without a family, or whose name does not start
+    /// with the family and a space, adds no code here; it stays in [`Self::legs`], and a caller that wants
+    /// those rows matches `course` against `<course> <code>` itself.
+    pub fn codes_by_family(&self) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
         for l in &self.legs {
             let Some(family) = l.family.as_deref() else {
                 continue;
@@ -56,10 +56,17 @@ impl TeamAssignments {
                 .and_then(|r| r.strip_prefix(' '))
                 .map(str::trim)
                 .filter(|c| !c.is_empty());
-            if let Some(code) = code {
-                out.entry(family.to_string())
-                    .or_default()
-                    .insert(code.to_string());
+            let Some(code) = code else { continue };
+            let at = match out.iter().position(|(f, _)| f == family) {
+                Some(at) => at,
+                None => {
+                    out.push((family.to_string(), Vec::new()));
+                    out.len() - 1
+                }
+            };
+            let codes = &mut out[at].1;
+            if !codes.iter().any(|c| c == code) {
+                codes.push(code.to_string());
             }
         }
         out

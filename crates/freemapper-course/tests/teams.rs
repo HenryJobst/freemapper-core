@@ -54,10 +54,16 @@ fn reads_purple_pen_team_table() {
         assert!(l.course.starts_with(&format!("{family} ")), "{l:?}");
     }
     let codes = t.codes_by_family();
-    assert_eq!(codes.len(), 1);
-    let want: Vec<&str> = vec!["AC", "AD", "AE", "BC", "BD", "BE"];
-    let got: Vec<&str> = codes["DoubleBranch"].iter().map(String::as_str).collect();
-    assert_eq!(got, want);
+    // Row order of the first team (legs 1 to 6), not sorted.
+    assert_eq!(
+        codes,
+        [(
+            "DoubleBranch".to_string(),
+            ["AE", "BD", "AC", "BE", "AD", "BC"]
+                .map(String::from)
+                .to_vec()
+        )]
+    );
 }
 
 #[test]
@@ -87,8 +93,10 @@ fn rows_without_course_name_are_skipped() {
     assert_eq!(t.legs[0].family, None);
     assert_eq!(t.legs[0].team.as_deref(), Some("7"));
     assert_eq!(t.legs[0].leg, Some(2));
-    // Without a family the course name gives no code.
+    // Without a family the course name gives no code, and the row stays in `legs` for the caller to match by
+    // its whole name.
     assert!(t.codes_by_family().is_empty());
+    assert_eq!(t.legs[0].course, "F A");
 }
 
 #[test]
@@ -167,8 +175,10 @@ fn team_falls_back_to_name_and_odd_characters_survive() {
     assert_eq!(t.legs[0].course, "Wald <1> AB");
     assert_eq!(t.legs[1].team, None);
     assert_eq!(t.legs[1].course, "Ü ¶ 日本 C");
-    assert_eq!(t.codes_by_family()["Wald <1>"].len(), 1);
-    assert!(t.codes_by_family()["Wald <1>"].contains("AB"));
+    assert_eq!(
+        t.codes_by_family(),
+        [("Wald <1>".to_string(), vec!["AB".to_string()])]
+    );
 }
 
 #[test]
@@ -218,6 +228,15 @@ fn reads_the_small_hand_made_table() {
         ]
     );
     let codes = t.codes_by_family();
-    assert_eq!(codes["Wald 1"].iter().collect::<Vec<_>>(), ["AC", "AD"]);
-    assert_eq!(codes["Sprint"].iter().collect::<Vec<_>>(), ["BD"]);
+    // Families and codes in the order of their first row, each code once.
+    assert_eq!(
+        codes,
+        [
+            (
+                "Wald 1".to_string(),
+                vec!["AC".to_string(), "AD".to_string()]
+            ),
+            ("Sprint".to_string(), vec!["BD".to_string()]),
+        ]
+    );
 }
