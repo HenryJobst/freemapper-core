@@ -206,9 +206,15 @@ mod tests {
                 let Some(number) = plain_number(code) else {
                     continue;
                 };
-                if EXCEPTIONS.iter().any(|(c, n)| *c == code || *n == number) {
+                // The logo 999 is left out on purpose (see `WRITER_FALLBACK`).
+                if EXCEPTIONS.iter().any(|(c, _)| *c == code) || number / 1000 == WRITER_FALLBACK {
                     continue;
                 }
+                // A plain number that is another code's exception number would hide that code.
+                assert!(
+                    EXCEPTIONS.iter().all(|(_, n)| *n != number),
+                    "{code}: its plain number {number} is an exception number"
+                );
                 assert_eq!(
                     code_for_number(number, school_set).as_deref(),
                     Some(code),
