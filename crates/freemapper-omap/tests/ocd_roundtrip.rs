@@ -53,7 +53,8 @@ struct Shape {
     class: &'static str,
     coords: Vec<(f64, f64, u8)>,
     text: Option<String>,
-    /// Point rotation in degrees [0, 360), or text alignment as `h_align * 10 + v_align`.
+    /// Point rotation in tenths of a degree [0, 3600), or text alignment as
+    /// `h_align * 10 + v_align`.
     extra: Option<i32>,
 }
 
@@ -234,10 +235,14 @@ fn ocd_fixture_equals_omap_fixture() {
 
 /// `shapes.omap` is a hand-made map (written with freemapper's `.omap` writer, README next to it)
 /// for what the two project maps lack: an area with a hole, a curve, a corner (dash) point, a
-/// rotated point and texts of three alignments. The round trip above compares all of them; this
-/// test says the fixture really holds them, so a regenerated file cannot lose them unseen.
+/// rotated point and texts of three alignments. The round trip above compares the hole, the close
+/// and curve flags, the point rotation and the alignment of the left-aligned text. It does not
+/// compare the dash point (the writer writes no corner bit) and not the centre and right texts
+/// (they drop with `ocd_symbol_unmapped`, ADR 0051); the decode of those alignments is tested with
+/// hand-built records in `ocd/objects.rs`. This test says the fixture really holds all of the
+/// shapes, so a regenerated file cannot lose them unseen.
 #[test]
-fn the_shapes_fixture_holds_hole_curve_corner_rotation_and_alignments() {
+fn the_shapes_fixture_holds_hole_curve_dash_point_rotation_and_three_alignments() {
     let omap = read_map_file(&fixture("shapes.omap")).unwrap();
     let all = shapes(&omap);
     let flags = |f: u8| {

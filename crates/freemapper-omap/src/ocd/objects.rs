@@ -1155,6 +1155,40 @@ mod tests {
     }
 
     #[test]
+    fn every_alignment_value_decodes_to_the_models_terms() {
+        // Bits 0-1 horizontal (left, centre, right, justified), bits 2-3 vertical (bottom, middle,
+        // top). Centre and right are what the round trip cannot show, because the writer's
+        // follow-on numbers for them do not map back.
+        let cases = [
+            (0, (0, 0)),
+            (1, (1, 0)),
+            (2, (2, 0)),
+            (3, (0, 0)),
+            (4, (0, 2)),
+            (5, (1, 2)),
+            (6, (2, 2)),
+            (8, (0, 1)),
+            (9, (1, 1)),
+            (10, (2, 1)),
+            (12, (0, 0)),
+        ];
+        for (bits, expected) in cases {
+            assert_eq!(alignment(bits), expected, "{bits}");
+            let b = Ocd::new()
+                .symbol(text_symbol(704_000, bits, 0))
+                .object(object(704_000, 4, 0, &[c(0, 0)], Some("t")))
+                .build();
+            let MapObjectKind::Text {
+                h_align, v_align, ..
+            } = objects(&read(&b))[0].kind
+            else {
+                panic!("no text");
+            };
+            assert_eq!((h_align, v_align), expected, "{bits}");
+        }
+    }
+
+    #[test]
     fn coordinate_count_overrun_is_error() {
         let mut rec = line(506_000, &[c(0, 0), c(100, 0)]);
         put_u32(&mut rec, 44, 3);
