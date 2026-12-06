@@ -54,6 +54,7 @@ fn plain_map(min: (i32, i32), max: (i32, i32)) -> MapDocument {
         }],
         templates: Vec::new(),
         unknown_objects: 0,
+        import_notes: Vec::new(),
     }
 }
 

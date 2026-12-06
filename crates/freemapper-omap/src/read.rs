@@ -35,6 +35,7 @@ pub fn read_map(xml: &str) -> Result<MapDocument, OmapError> {
         parts: state.parts,
         templates: Vec::new(),
         unknown_objects: state.unknown_objects,
+        import_notes: Vec::new(),
     })
 }
 

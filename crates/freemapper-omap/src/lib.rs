@@ -16,8 +16,8 @@ pub mod view;
 
 pub use coord::MapCoord;
 pub use model::{
-    MapDocument, MapGeoref, MapObject, MapObjectKind, MapPart, PatternOrigin, TemplateKind,
-    TemplateRef, closed_ring,
+    ImportNote, ImportSeverity, MapDocument, MapGeoref, MapObject, MapObjectKind, MapPart,
+    PatternOrigin, TemplateKind, TemplateRef, closed_ring,
 };
 pub use symbol_set::{SymbolCode, SymbolSet};
 pub use view::{Preset, SymbolColours, View, ViewError};

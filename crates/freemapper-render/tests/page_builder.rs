@@ -29,6 +29,7 @@ fn map(set: SymbolSet, objects: Vec<MapObject>) -> MapDocument {
         }],
         templates: Vec::new(),
         unknown_objects: 0,
+        import_notes: Vec::new(),
     }
 }
 
