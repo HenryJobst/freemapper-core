@@ -7,4 +7,8 @@
 #[allow(dead_code)]
 mod container;
 
+// Taken up by the reader that joins container and strings in a later step.
+#[allow(dead_code)]
+mod strings;
+
 pub use container::is_ocd;
