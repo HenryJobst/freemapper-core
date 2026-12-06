@@ -29,6 +29,9 @@ pub(crate) const MAX_BLOCKS: usize = 16_384;
 pub(crate) const MAX_SYMBOLS: usize = 65_536;
 /// Most object records one file may list.
 pub(crate) const MAX_OBJECTS: usize = 2_000_000;
+/// Longest parameter string, in bytes. The strings of real maps (colours, georeference, templates)
+/// are a few hundred bytes; 1 MiB leaves room for long notes.
+pub(crate) const MAX_STRING_LEN: usize = 1 << 20;
 /// Most parameter strings one file may list.
 pub(crate) const MAX_STRINGS: usize = 262_144;
 
@@ -65,7 +68,32 @@ fn slice_at(bytes: &[u8], pos: usize, len: usize) -> Option<&[u8]> {
     bytes.get(pos..pos.checked_add(len)?)
 }
 
+/// Refuses records that share bytes. Index blocks may overlap in a hostile file, and without this a
+/// few kilobytes could list millions of aliases of one record. It also bounds the work of later
+/// steps by the file size. Empty strings occupy no bytes and are not compared.
+fn no_overlap(bytes: &[u8], records: &[&[u8]]) -> Result<(), OmapError> {
+    let base = bytes.as_ptr() as usize;
+    let mut spans: Vec<(usize, usize)> = records
+        .iter()
+        .filter(|r| !r.is_empty())
+        .map(|r| {
+            let start = r.as_ptr() as usize - base;
+            (start, start + r.len())
+        })
+        .collect();
+    spans.sort_unstable();
+    if spans.windows(2).any(|w| w[1].0 < w[0].1) {
+        return Err(bad("two records overlap"));
+    }
+    Ok(())
+}
+
 impl<'a> Container<'a> {
+    /// Parses the header. Callers gate on [`is_ocd`] first and keep their own message for a file
+    /// that is no OCAD file (the `.omap` reader's `BINARY_FORMAT_MESSAGE`); the text returned here
+    /// for such bytes is only a fallback. Versions above 12 (OCAD 2018 writes 18) are accepted on
+    /// the assumption that the layouts of section 1 stay; only version 12 is checked against a
+    /// reference, so a later version may fail in a later step with a damaged-file message.
     pub(crate) fn parse(bytes: &'a [u8]) -> Result<Container<'a>, OmapError> {
         if !is_ocd(bytes) {
             return Err(OmapError::Unsupported("This is not an OCAD file.".into()));
@@ -84,7 +112,7 @@ impl<'a> Container<'a> {
         }
         let at = |off: usize, what: &str| -> Result<usize, OmapError> {
             let pos = u32_at(bytes, off).ok_or_else(|| bad(what))? as usize;
-            if pos == 0 || pos >= bytes.len() {
+            if pos < HEADER_LEN || pos >= bytes.len() {
                 return Err(bad(&format!("the {what} lies outside the file")));
             }
             Ok(pos)
@@ -130,7 +158,7 @@ impl<'a> Container<'a> {
                 return Ok(blocks);
             }
             let next = next as usize;
-            if next >= self.bytes.len() {
+            if next < HEADER_LEN || slice_at(self.bytes, next, block_len).is_none() {
                 if lenient_end {
                     return Ok(blocks);
                 }
@@ -176,6 +204,9 @@ impl<'a> Container<'a> {
                 if out.len() >= MAX_SYMBOLS {
                     return Err(bad("the file lists too many symbols"));
                 }
+                if pos < HEADER_LEN {
+                    return Err(bad("a symbol lies outside the file"));
+                }
                 let size = self
                     .bytes
                     .get(pos..)
@@ -192,6 +223,7 @@ impl<'a> Container<'a> {
                 Ok(())
             },
         )?;
+        no_overlap(self.bytes, &out)?;
         Ok(out)
     }
 
@@ -213,8 +245,10 @@ impl<'a> Container<'a> {
                 if out.len() >= MAX_OBJECTS {
                     return Err(bad("the file lists too many objects"));
                 }
-                let pos =
-                    usize::try_from(pos).map_err(|_| bad("an object lies outside the file"))?;
+                let pos = usize::try_from(pos)
+                    .ok()
+                    .filter(|&p| p >= HEADER_LEN)
+                    .ok_or_else(|| bad("an object lies outside the file"))?;
                 let len = usize::try_from(len).map_err(|_| bad("an object has a negative size"))?;
                 if len < OBJECT_HEADER_LEN {
                     return Err(bad("an object record is too small"));
@@ -225,6 +259,7 @@ impl<'a> Container<'a> {
                 Ok(())
             },
         )?;
+        no_overlap(self.bytes, &out)?;
         Ok(out)
     }
 
@@ -248,6 +283,12 @@ impl<'a> Container<'a> {
                     return Err(bad("the file lists too many strings"));
                 }
                 let len = usize::try_from(len).map_err(|_| bad("a string has a negative size"))?;
+                if len > MAX_STRING_LEN {
+                    return Err(bad("a string is too long"));
+                }
+                if pos < HEADER_LEN {
+                    return Err(bad("a string lies outside the file"));
+                }
                 let raw = slice_at(self.bytes, pos, len)
                     .ok_or_else(|| bad("a string reaches past the end of the file"))?;
                 let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
@@ -255,6 +296,8 @@ impl<'a> Container<'a> {
                 Ok(())
             },
         )?;
+        let spans: Vec<&[u8]> = out.iter().map(|(_, r)| *r).collect();
+        no_overlap(self.bytes, &spans)?;
         Ok(out)
     }
 }
@@ -313,35 +356,189 @@ mod tests {
         }
     }
 
+    fn msg(e: OmapError) -> String {
+        let OmapError::Unsupported(m) = e else {
+            panic!("wrong error kind: {e:?}");
+        };
+        m
+    }
+
+    fn damaged(what: &str) -> String {
+        format!("The OCAD file is damaged: {what}.")
+    }
+
     #[test]
     fn index_offset_past_end_is_error() {
         for off in [8, 12, 32] {
             let mut b = empty_file();
             let n = b.len();
             put_u32(&mut b, off, n as u32);
-            assert!(Container::parse(&b).is_err(), "header field {off}");
+            assert!(msg(Container::parse(&b).unwrap_err()).contains("outside the file"));
             put_u32(&mut b, off, u32::MAX);
-            assert!(Container::parse(&b).is_err());
+            assert!(msg(Container::parse(&b).unwrap_err()).contains("outside the file"));
+            // Inside the header is as wrong as past the end.
+            put_u32(&mut b, off, 59);
+            assert!(msg(Container::parse(&b).unwrap_err()).contains("outside the file"));
         }
         // A block that starts inside the file but does not fit.
         let mut b = empty_file();
         let n = b.len();
         put_u32(&mut b, 8, (n - 10) as u32);
         let c = Container::parse(&b).unwrap();
-        assert!(c.symbol_records().is_err());
+        assert_eq!(
+            msg(c.symbol_records().unwrap_err()),
+            damaged("an index block reaches past the end of the file")
+        );
     }
 
     #[test]
     fn cyclic_block_chain_is_error() {
+        let circle = damaged("an index chain runs in a circle");
+        // Self-loop, and A -> B -> A, in each chain.
+        for (first, block_len) in [
+            (SYM0, SYMBOL_BLOCK_LEN),
+            (OBJ0, OBJECT_BLOCK_LEN),
+            (STR0, STRING_BLOCK_LEN),
+        ] {
+            let second = DATA + 4096;
+            let mut b = empty_file();
+            b.resize(second + block_len, 0);
+            let run = |b: &[u8]| {
+                let c = Container::parse(b).unwrap();
+                match first {
+                    SYM0 => c.symbol_records().map(|_| ()),
+                    OBJ0 => c.object_records().map(|_| ()),
+                    _ => c.strings().map(|_| ()),
+                }
+            };
+            put_u32(&mut b, first, first as u32);
+            assert_eq!(msg(run(&b).unwrap_err()), circle, "self-loop {first}");
+            put_u32(&mut b, first, second as u32);
+            put_u32(&mut b, second, first as u32);
+            assert_eq!(msg(run(&b).unwrap_err()), circle, "A-B-A {first}");
+        }
+    }
+
+    #[test]
+    fn symbol_and_string_chain_next_past_end_is_error() {
+        let past = damaged("an index chain points past the end of the file");
         let mut b = empty_file();
-        put_u32(&mut b, SYM0, SYM0 as u32);
-        assert!(Container::parse(&b).unwrap().symbol_records().is_err());
+        let n = b.len() as u32;
+        put_u32(&mut b, SYM0, n);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().symbol_records().unwrap_err()),
+            past
+        );
         let mut b = empty_file();
-        put_u32(&mut b, OBJ0, OBJ0 as u32);
-        assert!(Container::parse(&b).unwrap().object_records().is_err());
+        put_u32(&mut b, STR0, 0x7FFF_FFFF);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().strings().unwrap_err()),
+            past
+        );
+    }
+
+    #[test]
+    fn object_chain_garbage_next_ends_the_chain() {
+        // Past the end, and inside the file but with no room for a block: both are OCAD garbage.
+        for next in [121_223_152u32, empty_file().len() as u32 - 10, 3] {
+            let mut b = empty_file();
+            put_u32(&mut b, OBJ0, next);
+            assert!(
+                Container::parse(&b)
+                    .unwrap()
+                    .object_records()
+                    .unwrap()
+                    .is_empty(),
+                "{next}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_block_object_chain_is_read() {
         let mut b = empty_file();
-        put_u32(&mut b, STR0, STR0 as u32);
-        assert!(Container::parse(&b).unwrap().strings().is_err());
+        let second = b.len();
+        b.resize(second + OBJECT_BLOCK_LEN + 256, 0);
+        put_u32(&mut b, OBJ0, second as u32);
+        let (o1, o2) = (DATA, DATA + 64);
+        put_u32(&mut b, OBJ0 + 4 + 16, o1 as u32);
+        put_u32(&mut b, OBJ0 + 4 + 20, 60);
+        put_u32(
+            &mut b,
+            second + 4 + 255 * 40 + 16,
+            (second + OBJECT_BLOCK_LEN) as u32,
+        );
+        put_u32(&mut b, second + 4 + 255 * 40 + 20, 100);
+        let _ = o2;
+        let objs = Container::parse(&b).unwrap().object_records().unwrap();
+        assert_eq!(
+            objs.iter().map(|o| o.len()).collect::<Vec<_>>(),
+            vec![60, 100]
+        );
+    }
+
+    #[test]
+    fn positions_inside_the_header_are_errors() {
+        let mut b = empty_file();
+        put_u32(&mut b, OBJ0 + 4 + 16, 0);
+        put_u32(&mut b, OBJ0 + 4 + 20, 64);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().object_records().unwrap_err()),
+            damaged("an object lies outside the file")
+        );
+        let mut b = empty_file();
+        put_u32(&mut b, SYM0 + 4, 20);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().symbol_records().unwrap_err()),
+            damaged("a symbol lies outside the file")
+        );
+        let mut b = empty_file();
+        put_u32(&mut b, STR0 + 4, 20);
+        put_u32(&mut b, STR0 + 8, 8);
+        put_u32(&mut b, STR0 + 12, 1039);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().strings().unwrap_err()),
+            damaged("a string lies outside the file")
+        );
+    }
+
+    #[test]
+    fn overlapping_records_are_errors() {
+        // Two index entries for one object: a hostile file can list millions of aliases.
+        let mut b = empty_file();
+        for i in 0..2 {
+            put_u32(&mut b, OBJ0 + 4 + i * 40 + 16, DATA as u32);
+            put_u32(&mut b, OBJ0 + 4 + i * 40 + 20, 60);
+        }
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().object_records().unwrap_err()),
+            damaged("two records overlap")
+        );
+        let mut b = empty_file();
+        for i in 0..2 {
+            put_u32(&mut b, SYM0 + 4 + i * 4, (DATA + i * 8) as u32);
+        }
+        put_u32(&mut b, DATA, 16);
+        put_u32(&mut b, DATA + 8, 16);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().symbol_records().unwrap_err()),
+            damaged("two records overlap")
+        );
+    }
+
+    #[test]
+    fn overlong_string_is_error() {
+        let mut b = empty_file();
+        b.resize(DATA + MAX_STRING_LEN + 64, 0);
+        put_u32(&mut b, STR0 + 4, DATA as u32);
+        put_u32(&mut b, STR0 + 8, (MAX_STRING_LEN + 1) as u32);
+        put_u32(&mut b, STR0 + 12, 1039);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().strings().unwrap_err()),
+            damaged("a string is too long")
+        );
+        put_u32(&mut b, STR0 + 8, MAX_STRING_LEN as u32);
+        assert_eq!(Container::parse(&b).unwrap().strings().unwrap().len(), 1);
     }
 
     #[test]
@@ -365,28 +562,43 @@ mod tests {
     #[test]
     fn huge_count_is_error_without_allocating() {
         let started = std::time::Instant::now();
-        // An object whose length is i32::MAX, and one whose position is past the end.
-        for (pos, len) in [
-            (DATA as i32, i32::MAX),
-            (i32::MAX, 56),
-            (-5, 56),
-            (DATA as i32, -1),
-        ] {
+        // (position, length, message): lengths of 2 GiB, negative lengths and positions past the end.
+        let cases = [
+            (
+                DATA as i32,
+                i32::MAX,
+                "an object reaches past the end of the file",
+            ),
+            (i32::MAX, 56, "an object reaches past the end of the file"),
+            (-5, 56, "an object lies outside the file"),
+            (DATA as i32, -1, "an object has a negative size"),
+        ];
+        for (pos, len, what) in cases {
             let mut b = empty_file();
             put_u32(&mut b, OBJ0 + 4 + 16, pos as u32);
             put_u32(&mut b, OBJ0 + 4 + 20, len as u32);
-            assert!(Container::parse(&b).unwrap().object_records().is_err());
+            assert_eq!(
+                msg(Container::parse(&b).unwrap().object_records().unwrap_err()),
+                damaged(what)
+            );
         }
         // A symbol of size i32::MAX and a string of length i32::MAX.
         let mut b = empty_file();
         put_u32(&mut b, SYM0 + 4, DATA as u32);
         put_u32(&mut b, DATA, i32::MAX as u32);
-        assert!(Container::parse(&b).unwrap().symbol_records().is_err());
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().symbol_records().unwrap_err()),
+            damaged("a symbol reaches past the end of the file")
+        );
         let mut b = empty_file();
         put_u32(&mut b, STR0 + 4, DATA as u32);
         put_u32(&mut b, STR0 + 8, i32::MAX as u32);
         put_u32(&mut b, STR0 + 12, 1039);
-        assert!(Container::parse(&b).unwrap().strings().is_err());
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().strings().unwrap_err()),
+            damaged("a string is too long")
+        );
+        // The checks run before any buffer is sized from the field, so this stays instant.
         assert!(started.elapsed().as_secs() < 1);
     }
 
