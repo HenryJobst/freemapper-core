@@ -7,6 +7,7 @@
 //! writer's forest kind uses the plain decimal rule instead of the exceptions (505.1 becomes
 //! 505100), so such a file maps partly wrong; that is for the stage that adds an ISOM set.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use crate::SymbolSet;
@@ -28,6 +29,9 @@ const EXCEPTIONS: [(&str, i32); 11] = [
     ("301.1", 301_001),
     ("301.6", 301_002),
 ];
+
+/// The thousands of the numbers the writer hands out to codes it cannot number (`999_000` and up).
+const WRITER_FALLBACK: i32 = 999;
 
 /// OCAD number of the hedge in the school set (first 2019 edition). The school set also takes the
 /// ISSprOM 2019-2 number 411002 (it has no 411.002 of its own), see [`code_for_number`].
@@ -59,6 +63,11 @@ pub(crate) fn code_for_number(number: i32, school_set: bool) -> Option<String> {
     if number == SCHOOL_HEDGE && !school_set {
         return None;
     }
+    // 999000 and up is the writer's fallback for a code it cannot number; 999 is the OpenOrienteering
+    // logo in ISSprOM, which such a symbol must not turn into.
+    if number / 1000 == WRITER_FALLBACK {
+        return None;
+    }
     let code = if number == SCHOOL_HEDGE {
         "410.1".to_string()
     } else if let Some((code, _)) = EXCEPTIONS.iter().find(|(_, n)| *n == number) {
@@ -88,19 +97,28 @@ pub(crate) enum SetChoice {
     School,
 }
 
-/// The school set when 410002 occurs or more of the numbers map in it than in ISSprOM 2019;
-/// ISSprOM on a tie.
+/// The school set when 410002 occurs or when more of the objects' numbers map in it than in
+/// ISSprOM 2019; ISSprOM on a tie. The school set knows every ISSprOM code as well, so one object
+/// with a school-only number (321, 541 to 545) is enough to choose it. Each distinct number is
+/// looked up once and weighted by its objects.
 pub(crate) fn choose_set(numbers: &[i32]) -> SetChoice {
     if numbers.contains(&SCHOOL_HEDGE) {
         return SetChoice::School;
     }
-    let matches = |school_set| {
-        numbers
-            .iter()
-            .filter(|n| code_for_number(**n, school_set).is_some())
-            .count()
-    };
-    if matches(true) > matches(false) {
+    let mut counts: HashMap<i32, usize> = HashMap::new();
+    for &n in numbers {
+        *counts.entry(n).or_default() += 1;
+    }
+    let (mut school_matches, mut issprom_matches) = (0usize, 0usize);
+    for (&n, &objects) in &counts {
+        if code_for_number(n, true).is_some() {
+            school_matches += objects;
+        }
+        if code_for_number(n, false).is_some() {
+            issprom_matches += objects;
+        }
+    }
+    if school_matches > issprom_matches {
         SetChoice::School
     } else {
         SetChoice::Issprom
@@ -213,6 +231,28 @@ mod tests {
             format!("{sub:0<3}").parse().ok()?
         };
         Some(main * 1000 + sub)
+    }
+
+    /// The writer's fallback for a code it cannot number is 999000 and up; 999 is also the
+    /// OpenOrienteering logo of ISSprOM, which must not appear for such a symbol.
+    #[test]
+    fn the_writers_fallback_numbers_never_map() {
+        for n in [999_000, 999_001, 999_999] {
+            assert_eq!(code_for_number(n, false), None, "{n}");
+            assert_eq!(code_for_number(n, true), None, "{n}");
+        }
+    }
+
+    #[test]
+    fn one_school_only_number_switches_to_the_school_set() {
+        // The school set knows every ISSprOM code too, so one school-only number is enough; the
+        // count is by objects, a repeated number counts each time.
+        assert_eq!(choose_set(&[542_000, 101_000]), SetChoice::School);
+        assert_eq!(
+            choose_set(&[101_000, 102_000, 542_000, 542_000]),
+            SetChoice::School
+        );
+        assert_eq!(choose_set(&[101_000, 102_000, 999_000]), SetChoice::Issprom);
     }
 
     #[test]
