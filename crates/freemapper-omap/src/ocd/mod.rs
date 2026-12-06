@@ -11,4 +11,12 @@ mod container;
 #[allow(dead_code)]
 mod strings;
 
+// Taken up by the reader that maps objects to symbols in a later step.
+#[allow(dead_code)]
+mod numbers;
+
+// Taken up by the reader that maps objects to symbols in a later step.
+#[allow(dead_code)]
+mod symbols;
+
 pub use container::is_ocd;
