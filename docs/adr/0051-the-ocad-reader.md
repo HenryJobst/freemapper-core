@@ -104,11 +104,10 @@ example), the note structure grows; both types are `#[non_exhaustive]` for that.
 
 ## Rulings
 
-The decisions below were taken while building the reader and are kept in the words of the task reports. They
-are in the order of the tasks. Where a later Ruling replaces an earlier one, the later one holds: the decimal
-rule replaces "a number with a fraction that is no exception gives None" (Task 3), the sheet-object rules
-replace the counting of freemapper's numbers as unmapped (Task 5), and `read_colour_count` and `Container::version`
-were deleted in the final fix wave. Task 5 lists its own first-version rulings; the fix wave at the end revises them.
+The decisions below were taken while building the reader and are kept in the words of the task reports, in the
+order of the tasks. A line marked `[Superseded: ...]` was replaced by a later decision, and the mark says by
+which; the later one holds. The final fix wave at the end revises the first versions of Task 5 and some earlier
+ones, and the Consequences above state what holds today.
 
 ### Task 1: the container
 
@@ -118,11 +117,11 @@ were deleted in the final fix wave. Task 5 lists its own first-version rulings; 
 - Ruling: Header index positions of 0 or >= file length are errors — a file without the three chains is not a map (reference 1.5) — none.
 - Ruling: FileType (byte 2) is not checked — the brief does not ask; a course-setting project would read as a map — later tasks may refuse it.
 - Ruling: Symbol record length is the record's own `Size` field (>= 8); object length is the index entry `Len` (>= 56, reference 1.3 says bytes) — only sources there are — a file whose Len means pair count (old spec) would error.
-- Ruling: Objects are not filtered by index `Status` here; the slice list is raw — Task 2 decides on deleted/hidden — none.
+- Ruling: Objects are not filtered by index `Status` here; the slice list is raw — Task 2 decides on deleted/hidden — none. [Superseded: Task 4 filters deleted entries in the container, hidden ones by status; see the Task 4 rulings.]
 - Ruling: Empty entries: symbol/string `pos == 0`; object `pos == 0 && len == 0`; strings with negative type are skipped (deleted) — reference 1.2 — none.
 - Ruling: String bytes are cut at the first NUL — Len is reserved bytes, not the text length (2.2) — a string with an embedded NUL loses its tail.
 - Ruling: All errors are `OmapError::Unsupported` with "The OCAD file is damaged: …" — brief — message is English only, texts for de/en belong to print.
-- Ruling: `#[allow(dead_code)]` on `mod container` until later tasks use it — pub(crate) items are unused now — remove with Task 2.
+- Ruling: `#[allow(dead_code)]` on `mod container` until later tasks use it — pub(crate) items are unused now — remove with Task 2. [Superseded: the allow went with Task 4; the final fix wave deleted the unused helpers.]
 - Ruling: Object-chain `next` that is below the header or whose block does not fit in the file ends the chain (replaces "at or past EOF") — OCAD garbage inside a small file would otherwise refuse a valid map, and a block that does not fit could never be read anyway — garbage that happens to fit is still followed and then errors or hits the overlap check; damage that looks like the end goes unnoticed.
 - Ruling: Overlap rejection is the work cap for aliasing blocks, in place of a new total-records constant — with disjoint records the count is bounded by file size / smallest record (8, 56, 1 byte for strings), and MAX_SYMBOLS/MAX_OBJECTS/MAX_STRINGS still bound each list — a legal file with deliberately shared records (none known) is refused.
 - Ruling: MAX_STRING_LEN = 1 MiB — the reference gives no maximum; real strings are hundreds of bytes — a legitimate larger string (e.g. a huge notes text) is refused.
@@ -139,7 +138,7 @@ were deleted in the final fix wave. Task 5 lists its own first-version rulings; 
 - Ruling: `b` and `c` (GPS offsets) are ignored — zero in files freemapper writes and not needed for print — an OCAD-made map with non-zero offsets is shifted in its real-world position; the round-trip task should look at it.
 - Ruling: 411002 maps to 410.1 in the school set as well — the school set has no 411.002, so no symbol is shadowed — a school map that really carried another 411.002 symbol would get hedges; it is not in either set.
 - Ruling: 410002 stays school-only — in ISSprOM 2019-2 410.002 is another symbol — a school map without any other school marker but with 410002 is read as school (choose_set already does so).
-- Ruling: Forest/ISOM files are not read and the doc says so — no ISOM set is embedded — such a file maps partly wrong or is refused as unmapped.
+- Ruling: Forest/ISOM files are not read and the doc says so — no ISOM set is embedded — such a file maps partly wrong or is refused as unmapped. [Superseded: the ISOM files are matched against ISSprOM without a note; see the Consequences and the changelog.]
 
 ### Task 2: georeferencing and scale
 
@@ -150,21 +149,21 @@ were deleted in the final fix wave. Task 5 lists its own first-version rulings; 
 - Ruling: CRS from the grid code `i` through the inverse of the writer's table only (8007/8008/8009 to EPSG 25832/25833/25834, 63002/63003/63004 to 25829/25830/25831), stored as `+init=epsg:N` like the `.omap` reader's tests — nothing else in the format names the CRS, and a guessed CRS is worse than none — cost if wrong: maps from OCAD with other grids have `crs_spec = None`, so no EPSG is shown.
 - Ruling: scale is rounded to an integer (`m4000.00` and `m4000` both read) and also returned as f64 — brief signature — cost if wrong: a fractional scale such as 1:7500.5 rounds.
 - Ruling: numbers must be finite, so `nan`, `inf`, `1e99` are dropped; fields are found by linear scan, no allocation from the string, length already capped by the container (`MAX_STRING_LEN`) — hostile input rule — cost if wrong: none seen.
-- Ruling: `read_colour_count` counts type-9 strings only — brief says cross-check only — cost if wrong: none.
-- Ruling: `mod strings` carries `#[allow(dead_code)]` with a comment, and the allow on `mod container` stays — nothing outside tests calls these yet because the joining reader comes in a later task; Task 2 consumes no `Container` API — cost if wrong: the allows must go with Task 3 or later.
+- Ruling: `read_colour_count` counts type-9 strings only — brief says cross-check only — cost if wrong: none. [Superseded: `read_colour_count` was deleted in the final fix wave (M8).]
+- Ruling: `mod strings` carries `#[allow(dead_code)]` with a comment, and the allow on `mod container` stays — nothing outside tests calls these yet because the joining reader comes in a later task; Task 2 consumes no `Container` API — cost if wrong: the allows must go with Task 3 or later. [Superseded: the module allows are gone; the final fix wave deleted the helpers (M8).]
 
 ### Task 3: symbol numbers
 
 - Ruling: EXCEPTIONS is a verbatim copy of freemapper's NUMBERS (diffed, identical) — one table to keep in step with the writer — drift if the writer changes
 - Ruling: all 11 codes are asserted to exist in both ISSprOM 2019 and the school set (test) — the plan said never guess — a set update that drops one fails the test
 - Ruling: 410.1 maps only from 410002 in the school set and only from 411002 otherwise; the other number in each set gives None — 410.002 is a different symbol (hedge-fight) in ISSprOM 2019-2 — a school map saved with 411002 loses its hedges with an unmapped note
-- Ruling: a number with a fraction that is no exception gives None (no 501.002 -> "501.2") — the writer never emits it and the sets lack those codes — OCAD-only variants drop with ocd_symbol_unmapped
+- Ruling: a number with a fraction that is no exception gives None (no 501.002 -> "501.2") — the writer never emits it and the sets lack those codes — OCAD-only variants drop with ocd_symbol_unmapped [Superseded: 501800 now reads as 501.8 by the decimal rule; only codes without a plain decimal form give None.]
 - Ruling: the code must exist in the chosen set (looked up via id_for_code in OnceLock-cached sets) — 321/541-545 map only in the school set — cached sets live for the process (small)
 - Ruling: choose_set: school when 410002 occurs or strictly more distinct-by-occurrence numbers map in school than in ISSprOM; tie gives ISSprOM — sprint is the default kind — a school map with only shared symbols and no 410002 or 321/54x prints with ISSprOM sizes
 - Ruling: number <= 0 is None — 0 is invalid (reference 3.2) — none
 - Ruling: SymbolTable::read needs 9 bytes (SymNum and Otp), not the full 796 — the container only guarantees 8, and the task needs only these fields; shorter is Err "symbol record is cut off" — a base-header-short but otherwise readable file is accepted here, later tasks must not read past what they check
 - Ruling: SymbolTable keeps types as raw u8 (unknown values kept) — mapping type to model is Task 4's job — none
-- Ruling: modules keep #[allow(dead_code)] — nothing outside tests calls them yet — remove when the reader uses them
+- Ruling: modules keep #[allow(dead_code)] — nothing outside tests calls them yet — remove when the reader uses them [Superseded: the allows are gone; the final fix wave deleted what stayed unused (M8).]
 
 ### Task 4: objects and import notes
 
@@ -172,7 +171,7 @@ were deleted in the final fix wave. Task 5 lists its own first-version rulings; 
 - Ruling: the cut object index is surfaced as a fifth note code `ocd_objects_cut` (Warning, `count` = live objects read), emitted by `read_ocd` now — `read_ocd` returns only a `MapDocument`, so a note is the only channel, and Task 5 then has nothing left to wire — Task 6 must word a fifth code that the Global Constraints do not list; if the plan wants exactly four, the code must be dropped or renamed
 - Ruling: note codes are `pub const`s in `ocd` (`OCD_SYMBOL_UNMAPPED` …) with their meaning and what `count` counts in the doc comment — print matches on them and should not repeat string literals — none
 - Ruling: one aggregated note per code: `symbols` = distinct numbers ascending (raw `SymNum`, e.g. 999123, negative for graphic −2/image −3), `count` = objects — matches the struct of the brief (`Vec<i32>` + one `usize`) and keeps a club-numbered file from producing hundreds of notes — print gets no per-number counts
-- Ruling: `ocd_mostly_unmapped` carries `count` = objects with a supported kind and a positive number (mapped + unmapped); the percentage Task 6 needs is `(count − unmapped.count) / count`, threshold `mapped * 2 < considered` (exactly half gives no note) — one `count` field cannot carry two numbers — Task 6 must read two notes for the percentage
+- Ruling: `ocd_mostly_unmapped` carries `count` = objects with a supported kind and a positive number (mapped + unmapped); the percentage Task 6 needs is `(count − unmapped.count) / count`, threshold `mapped * 2 < considered` (exactly half gives no note) — one `count` field cannot carry two numbers — Task 6 must read two notes for the percentage [Superseded: objects that map but cannot print leave `count` since the final fix wave (M6), and sheet objects are in neither count (I1).]
 - Ruling: unsupported objects (Sym ≤ 0, Otp not 1–5, course-setting symbols) are not in the mostly-unmapped denominator — they are dropped by kind, not by mapping — a map that is mostly OCAD course setting shows no mostly-unmapped warning, only `ocd_object_unsupported`
 - Ruling: refusal when no object ends up in the document; the message names the distinct positive numbers seen, three decimals as OCAD shows them (`888.000, 999.123`), first 20 then "and N more"; when something mapped but nothing is printable (no coordinates), or there are no objects, "The OCAD file has no map objects to print." — the spec says refuse only when nothing maps, and naming numbers that did map would mislead — message wording not yet through the print texts (core has no i18n; the apps word notes, but this error text reaches the user as is)
 - Ruling: course-setting objects are recognised by the symbol record's `CsMode` (offset 13) or `CsObjType` (14) being non-zero — the reference names the fields but documents only 0; non-zero as "course setting" is my reading — if OCAD sets these bytes on ordinary symbols, their objects drop with `ocd_object_unsupported`; if it leaves them 0 on course symbols, purple 7xx objects map to the set's course symbols
@@ -192,7 +191,7 @@ were deleted in the final fix wave. Task 5 lists its own first-version rulings; 
 - Ruling: hostile input: the record's own length bounds coordinates (`56 + 8·nItem ≤ len`, checked arithmetic, before any allocation) and text (`+ 8·nText ≤ len`) → `Err`; caps `MAX_COORDS_PER_OBJECT` = 2^20 and work budget `MAX_COORDS_PER_FILE` = 2^24 (decoded coordinates) → `Err`; every live header is checked in a first pass, so a damaged object refuses the file even when its symbol would drop — Review Focus asks for `Err` on overruns — one bad object in a large map refuses the whole map
 - Ruling: `symbol_set` = clone of the chosen embedded set with `scale_denominator` set to the file's scale — in a `.omap` the set's scale is the file's — a caller that read the set's 4000/1000 as "native set scale" now sees the map scale
 - Ruling: part name "default part"; `notes` empty (the 1061 map-notes string is not read); `templates` empty; `unknown_objects` 0 (unsupported objects go to the notes so print does not report them twice); `tags` and `pattern` empty (area structure angle `Ang` is not read; the writer writes 0) — brief and scope — OCAD map notes and rotated area patterns are lost
-- Ruling: `Container::version` and `strings::read_colour_count`/`STRING_COLOUR` keep `#[cfg_attr(not(test), allow(dead_code))]` at item level with a comment; the module-level allows are gone — nothing in stage 1 needs them and their tests stay — none
+- Ruling: `Container::version` and `strings::read_colour_count`/`STRING_COLOUR` keep `#[cfg_attr(not(test), allow(dead_code))]` at item level with a comment; the module-level allows are gone — nothing in stage 1 needs them and their tests stay — none [Superseded: deleted in the final fix wave (M8).]
 - Ruling: symbol records are read only through `.get()` at offsets 13, 14, 840–841, 990; nothing assumes more than the 9 bytes `SymbolTable::read` guarantees — carry-over — none
 - Ruling: glossary rows for OCAD file, OCAD symbol number and import note — core rule "glossary first" — none
 
@@ -202,13 +201,13 @@ were deleted in the final fix wave. Task 5 lists its own first-version rulings; 
 - Ruling: fixtures come from freemapper's own offline test project (sprint 1:4000, schoolyard 1:1000), generated by a throwaway ignored test in a scratch copy (rsync of the checkout without examples/target, CARGO_TARGET_DIR in the scratchpad) that writes `.omap` and `.ocd` from the same `starter_documents`; freemapper main 1f03531b (2026-12-04) untouched; the command is the test source in the fixtures README — freemapper has no CLI that writes .ocd from an .omap, and only a project yields both from one document — a drift in freemapper changes the next regeneration only
 - Ruling: the committed .omap are the fresh pair, not the older contract fixtures — "the matching .omap each came from" — 270 KB each in the repo
 - Ruling: the comparison is made in grid metres, not paper units: the writer rounds the OCAD origin to whole metres, rotates by the grivation, and OCAD has no combined scale factor (0.999675 here), so paper coordinates differ by up to ~0.08 mm; the test converts both documents with ref_projected, map_ref_mm, grivation and combined factor and allows 12 units (0.012 mm) — a plain paper comparison fails on the offset; the transform sign was checked by a mutation (flipped sign fails) and tolerance 0.5 fails — a wrong convention would be hidden only if both docs shared it, the mutation shows they do not
-- Ruling: excluded objects are the parts "base" and "peripheral information" (sprint 14, school 13): the writer does write them (report: skipped 0, dropped_parts 0) under private numbers 990000 to 994000 that neither set knows, so the READER drops them with ocd_symbol_unmapped; the test asserts the note count equals the excluded count and the numbers lie in 990000..995000 — my first assumption (the writer never gets them) was wrong; the brief's "objects the writer dropped" is in fact "objects the reader leaves out" — none
-- Ruling: `ocd_mostly_unmapped` fires on freemapper's own sprint export (14 of 20 objects are sheet objects) — left as is, noted for print Task 6 — a user printing a freemapper-written .ocd sees a warning about mostly unmapped objects although the map is complete
+- Ruling: excluded objects are the parts "base" and "peripheral information" (sprint 14, school 13): the writer does write them (report: skipped 0, dropped_parts 0) under private numbers 990000 to 994000 that neither set knows, so the READER drops them with ocd_symbol_unmapped; the test asserts the note count equals the excluded count and the numbers lie in 990000..995000 — my first assumption (the writer never gets them) was wrong; the brief's "objects the writer dropped" is in fact "objects the reader leaves out" — none [Superseded: the reader recognises the sheet objects and notes them as `ocd_sheet_objects_ignored` instead of `ocd_symbol_unmapped` (I1).]
+- Ruling: `ocd_mostly_unmapped` fires on freemapper's own sprint export (14 of 20 objects are sheet objects) — left as is, noted for print Task 6 — a user printing a freemapper-written .ocd sees a warning about mostly unmapped objects although the map is complete [Superseded: fixed by I1 of the final fix wave: no unmapped warning for sheet objects.]
 - Ruling: fixed a Task 3 gap found by the school fixture: `code_for_number` only knew multiples of 1000 and the 11 exceptions, but the writer's plain rule is `main*1000 + sub padded right to 3 digits` (501.8 = 501800), so every decimal code outside the exceptions (501.2, 501.3, 501.6 to 501.9, ...) dropped as unmapped. Now 501800 gives "501.8"; a code that has an exception (301.1 etc.) is not reachable by its plain number (301100 stays unmapped, as the existing test demands). Test `decimal_codes_map_back_by_the_plain_rule` checks every code of both sets against a copy of the writer's rule, failed first (None vs 501.8) — a decimal code whose plain number collides with another code's would map by the first hit only through the existence check; none found in the sets
 - Ruling: `local_real_file` prints parts, mapped objects, scale and notes by code only; asserts mapped > 0; returns with a printed line when the env var is unset — brief — the test cannot show object totals including unmapped ones beyond the note counts
 - Ruling: `a_file_that_is_neither_keeps_the_old_message` added (OMAP bytes keep BINARY_FORMAT_MESSAGE; junk bytes do not mention OCAD) — brief demanded it
 - Ruling: changelog: one Added entry for the reader and one for `import_notes` (all six codes), one Changed entry for the new public field `MapDocument::import_notes` (struct-literal breakage), de and en, after the unslop and humanizer rules (plain, no dashes, no triads) — Tasks 1 to 4 left no entries — none
-- Ruling: no core ADR written — the plan puts the OCAD decisions in print's ADR (spec); the Rulings of Tasks 1 to 5 need an ADR before the ledger is deleted (CLAUDE.md of print) — if core wants its own, it is missing
+- Ruling: no core ADR written — the plan puts the OCAD decisions in print's ADR (spec); the Rulings of Tasks 1 to 5 need an ADR before the ledger is deleted (CLAUDE.md of print) — if core wants its own, it is missing [Superseded: ADR 0051 is that ADR (I4).]
 - Ruling: `scripts/check.sh tests --fix` once at the end; also `bash scripts/badges.sh` (not executable) since the test count is in the README badges (1015 to 1090) — check.sh failed otherwise
 
 ### Final fix wave of the core branch
