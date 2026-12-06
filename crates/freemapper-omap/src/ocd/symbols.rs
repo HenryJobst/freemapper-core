@@ -8,8 +8,6 @@ use crate::OmapError;
 const NUMBER_AT: usize = 4;
 /// Offset of `Otp`, the symbol type.
 const TYPE_AT: usize = 8;
-/// A record needs its bytes up to and including `Otp`.
-const MIN_RECORD: usize = TYPE_AT + 1;
 
 /// Numbers and types of the symbols of a file, in record order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,10 +23,7 @@ impl SymbolTable {
         let mut numbers = Vec::with_capacity(records.len());
         let mut types = Vec::with_capacity(records.len());
         for rec in records {
-            let (Some(n), Some(t)) = (
-                rec.get(NUMBER_AT..NUMBER_AT + 4),
-                rec.get(TYPE_AT).filter(|_| rec.len() >= MIN_RECORD),
-            ) else {
+            let (Some(n), Some(t)) = (rec.get(NUMBER_AT..NUMBER_AT + 4), rec.get(TYPE_AT)) else {
                 return Err(OmapError::Unsupported(
                     "The OCAD file is damaged: a symbol record is cut off.".into(),
                 ));
@@ -53,7 +48,7 @@ mod tests {
 
     #[test]
     fn reads_number_and_type() {
-        let (a, b) = (record(796, 301_000, 3), record(MIN_RECORD, -5, 1));
+        let (a, b) = (record(796, 301_000, 3), record(TYPE_AT + 1, -5, 1));
         let t = SymbolTable::read(&[&a, &b]).unwrap();
         assert_eq!(t.numbers, [301_000, -5]);
         assert_eq!(t.types, [3, 1]);
@@ -61,7 +56,7 @@ mod tests {
 
     #[test]
     fn symbol_record_too_short_is_error() {
-        for len in 0..MIN_RECORD {
+        for len in 0..=TYPE_AT {
             let r = vec![0u8; len];
             assert!(SymbolTable::read(&[&r]).is_err(), "{len}");
         }

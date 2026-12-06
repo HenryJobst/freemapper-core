@@ -48,43 +48,65 @@ fn number(s: &[u8], code: u8, limit: f64) -> Option<f64> {
     (v.is_finite() && v.abs() <= limit).then_some(v)
 }
 
-/// The scale and the georeferencing of the first valid scale parameter string. A string without a
-/// usable scale (`m`) is skipped as broken; real-world fields are used only when the string says
-/// they are on (`r1`) and `x` and `y` are both usable. Without them the result has the scale only.
-/// OCAD stores no declination and no combined scale factor, so those stay at their defaults.
-/// Errors when no string gives a scale.
-pub(crate) fn read_georef(strings: &[(i32, &[u8])]) -> Result<(MapGeoref, f64), OmapError> {
-    for &(kind, s) in strings {
-        if kind != STRING_SCALE_PAR {
-            continue;
-        }
-        let Some(scale) = number(s, b'm', MAX_SCALE_DENOMINATOR).map(f64::round) else {
-            continue;
+/// Largest grid and zone code (`i`) the reader looks up; the table knows five-digit codes only.
+const MAX_GRID_CODE: f64 = u32::MAX as f64;
+
+/// The scale and georeferencing of one scale parameter string, `None` when it has no usable scale.
+/// Real-world fields count only when the string says they are on (`r1`), `x` and `y` are both
+/// usable and `a`, if present, is usable too: a position without its angle would put the map in the
+/// wrong place, so a string with a bad `a` gives the scale only. The offsets `b` and `c` (GPS only,
+/// reference 6) are ignored; they are zero in files freemapper writes. OCAD stores no declination
+/// and no combined scale factor, so those stay at their defaults.
+fn read_one(s: &[u8]) -> Option<(MapGeoref, f64)> {
+    let scale = number(s, b'm', MAX_SCALE_DENOMINATOR).map(f64::round)?;
+    if scale < 1.0 {
+        return None;
+    }
+    let mut georef = MapGeoref {
+        // Cast is exact: 1 <= scale <= 10^7.
+        scale_denominator: scale as u32,
+        ..MapGeoref::default()
+    };
+    if number(s, b'r', 1.0) == Some(1.0)
+        && let (Some(x), Some(y)) = (number(s, b'x', MAX_COORD_M), number(s, b'y', MAX_COORD_M))
+    {
+        let grivation = match field(s, b'a') {
+            None => Some(0.0),
+            Some(_) => number(s, b'a', MAX_ANGLE_DEG),
         };
-        if scale < 1.0 {
-            continue;
-        }
-        let mut georef = MapGeoref {
-            // Cast is exact: 1 <= scale <= 10^7.
-            scale_denominator: scale as u32,
-            ..MapGeoref::default()
-        };
-        let real_world = number(s, b'r', 1.0) == Some(1.0);
-        if real_world
-            && let (Some(x), Some(y)) = (number(s, b'x', MAX_COORD_M), number(s, b'y', MAX_COORD_M))
-        {
+        if let Some(grivation) = grivation {
             georef.ref_projected = Some((x, y));
-            georef.grivation_deg = number(s, b'a', MAX_ANGLE_DEG).unwrap_or(0.0);
-            georef.crs_spec = number(s, b'i', f64::from(u32::MAX))
+            georef.grivation_deg = grivation;
+            // An unknown or missing grid code leaves the CRS open: position known, CRS unknown.
+            georef.crs_spec = number(s, b'i', MAX_GRID_CODE)
                 .filter(|v| v.fract() == 0.0)
                 .and_then(|v| epsg_of_grid_code(v as i64))
                 .map(|epsg| format!("+init=epsg:{epsg}"));
         }
-        return Ok((georef, scale));
     }
-    Err(OmapError::Unsupported(
-        "the OCAD file has no usable scale parameter".to_owned(),
-    ))
+    Some((georef, scale))
+}
+
+/// The scale and the georeferencing of the best scale parameter string: the first one with a
+/// usable scale and a usable position, else the first one with a usable scale (scale only). A
+/// string without a usable scale (`m`) is skipped as broken. Errors when no string gives a scale.
+pub(crate) fn read_georef(strings: &[(i32, &[u8])]) -> Result<(MapGeoref, f64), OmapError> {
+    let mut first = None;
+    for &(kind, s) in strings {
+        if kind != STRING_SCALE_PAR {
+            continue;
+        }
+        match read_one(s) {
+            Some(found) if found.0.ref_projected.is_some() => return Ok(found),
+            Some(found) => {
+                first.get_or_insert(found);
+            }
+            None => {}
+        }
+    }
+    first.ok_or_else(|| {
+        OmapError::Unsupported("the OCAD file has no usable scale parameter".to_owned())
+    })
 }
 
 /// How many colour strings the file lists; only a cross-check, the colours come from the symbol set.
@@ -124,14 +146,138 @@ mod tests {
 
     #[test]
     fn epsg_code_gives_crs_spec() {
-        for (code, epsg) in [(8007, 25832), (8008, 25833), (8009, 25834), (63003, 25830)] {
+        for (code, epsg) in [
+            (63002, 25829),
+            (63003, 25830),
+            (63004, 25831),
+            (8007, 25832),
+            (8008, 25833),
+            (8009, 25834),
+        ] {
             let s = format!("\tm4000\tr1\tx1\ty2\ti{code}");
             let (g, _) = read(s.as_bytes()).unwrap();
             assert_eq!(g.crs_spec, Some(format!("+init=epsg:{epsg}")), "{code}");
         }
-        let (g, _) = read(b"\tm4000\tr1\tx1\ty2\ti99999").unwrap();
-        assert_eq!(g.crs_spec, None);
+        // An unknown code keeps the position and leaves the CRS open (never a guessed UTM zone).
+        for i in [
+            &b"\ti99999"[..],
+            b"\ti8008.5",
+            b"\ti-1",
+            b"\ti4294967296",
+            b"",
+        ] {
+            let mut s = b"\tm4000\tr1\tx1\ty2".to_vec();
+            s.extend_from_slice(i);
+            let (g, _) = read(&s).unwrap();
+            assert_eq!(g.crs_spec, None);
+            assert_eq!(g.ref_projected, Some((1.0, 2.0)));
+        }
+    }
+
+    #[test]
+    fn negative_grivation_keeps_its_sign() {
+        let (g, _) = read(b"\tm4000\tr1\tx1\ty2\ta-5.37").unwrap();
+        assert_eq!(g.grivation_deg, -5.37);
+        let (g, _) = read(b"\tm4000\tr1\tx1\ty2").unwrap();
+        assert_eq!(g.grivation_deg, 0.0);
         assert_eq!(g.ref_projected, Some((1.0, 2.0)));
+    }
+
+    #[test]
+    fn bad_grivation_drops_the_position() {
+        // A position without its angle would put the map in the wrong place; the scale stays.
+        for a in ["a999", "a5,37", "aabc", "a", "anan"] {
+            let s = format!("\tm4000\tr1\tx1\ty2\ti8008\t{a}");
+            let (g, scale) = read(s.as_bytes()).unwrap();
+            assert_eq!(scale, 4000.0, "{a}");
+            assert_eq!(
+                g,
+                MapGeoref {
+                    scale_denominator: 4000,
+                    ..MapGeoref::default()
+                },
+                "{a}"
+            );
+        }
+    }
+
+    #[test]
+    fn scale_is_rounded_to_the_nearest_whole_number() {
+        for (m, want) in [
+            ("4000.4", 4000),
+            ("4000.5", 4001),
+            ("4000.6", 4001),
+            ("1", 1),
+        ] {
+            let s = format!("\tm{m}");
+            assert_eq!(read(s.as_bytes()).unwrap().0.scale_denominator, want, "{m}");
+        }
+        // Rounds to 0: no usable scale.
+        assert!(read(b"\tm0.4").is_err());
+        assert!(read(b"\tm-4000").is_err());
+        assert!(read(b"\tm10000000").is_ok());
+        assert!(read(b"\tm10000001").is_err());
+    }
+
+    #[test]
+    fn field_limits_include_their_boundary() {
+        let pos = |s: &[u8]| read(s).unwrap().0.ref_projected;
+        // `r` is on only for exactly 1.
+        for r in ["r2", "r-1", "r0.5", "r0", "r1.0001"] {
+            let s = format!("\tm4000\t{r}\tx1\ty2");
+            assert_eq!(pos(s.as_bytes()), None, "{r}");
+        }
+        assert_eq!(pos(b"\tm4000\tr1.0\tx1\ty2"), Some((1.0, 2.0)));
+        // `a` up to 360 degrees, `x` and `y` up to 1e9 metres, both signs.
+        assert_eq!(
+            read(b"\tm4000\tr1\tx1\ty2\ta360").unwrap().0.grivation_deg,
+            360.0
+        );
+        assert_eq!(
+            read(b"\tm4000\tr1\tx1\ty2\ta-360").unwrap().0.grivation_deg,
+            -360.0
+        );
+        assert_eq!(
+            read(b"\tm4000\tr1\tx1\ty2\ta360.001")
+                .unwrap()
+                .0
+                .ref_projected,
+            None
+        );
+        assert_eq!(
+            pos(b"\tm4000\tr1\tx1000000000\ty-1000000000"),
+            Some((1e9, -1e9))
+        );
+        assert_eq!(pos(b"\tm4000\tr1\tx1000000001\ty0"), None);
+        assert_eq!(pos(b"\tm4000\tr1\tx0\ty1000000001"), None);
+    }
+
+    #[test]
+    fn a_scale_only_string_does_not_hide_a_full_one() {
+        let strings: Vec<(i32, &[u8])> = vec![
+            (STRING_SCALE_PAR, b"\tm15000"),
+            (STRING_SCALE_PAR, FULL),
+            (STRING_SCALE_PAR, b"\tm5000\tr1\tx9\ty9"),
+        ];
+        let (g, scale) = read_georef(&strings).unwrap();
+        assert_eq!(
+            (scale, g.ref_projected),
+            (4000.0, Some((413500.0, 5824200.0)))
+        );
+        // Without a full string the first usable scale wins.
+        let (g, scale) = read_georef(&strings[..1]).unwrap();
+        assert_eq!((scale, g.ref_projected), (15000.0, None));
+        let two: Vec<(i32, &[u8])> = vec![
+            (STRING_SCALE_PAR, b"\tm15000"),
+            (STRING_SCALE_PAR, b"\tm9000"),
+        ];
+        assert_eq!(read_georef(&two).unwrap().1, 15000.0);
+        // A string with a bad angle counts as scale-only.
+        let bad: Vec<(i32, &[u8])> = vec![
+            (STRING_SCALE_PAR, b"\tm1000\tr1\tx1\ty2\ta999"),
+            (STRING_SCALE_PAR, FULL),
+        ];
+        assert_eq!(read_georef(&bad).unwrap().1, 4000.0);
     }
 
     #[test]
@@ -180,10 +326,6 @@ mod tests {
     fn bad_real_world_fields_are_dropped_not_fatal() {
         let (g, _) = read(b"\tm4000\tr1\tx1e300\ty5").unwrap();
         assert_eq!(g.ref_projected, None);
-        let (g, _) = read(b"\tm4000\tr1\tx1\ty2\ta999\ti-1").unwrap();
-        assert_eq!(g.ref_projected, Some((1.0, 2.0)));
-        assert_eq!(g.grivation_deg, 0.0);
-        assert_eq!(g.crs_spec, None);
         // Fields after a code-less field and a field with a lone code do not panic.
         assert!(read(b"\tm4000\t\tm\tx").is_ok());
     }

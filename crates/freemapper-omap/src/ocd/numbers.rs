@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! OCAD symbol numbers to the codes of the embedded symbol sets.
+//!
+//! Only ISSprOM 2019 and the school map 2019 are known. Forest maps (ISOM) are not read: their
+//! numbers are matched against ISSprOM, and what does not fit is reported as unmapped. The
+//! writer's forest kind uses the plain decimal rule instead of the exceptions (505.1 becomes
+//! 505100), so such a file maps partly wrong; that is for the stage that adds an ISOM set.
 
 use std::sync::OnceLock;
 
@@ -24,7 +29,8 @@ const EXCEPTIONS: [(&str, i32); 11] = [
     ("301.6", 301_002),
 ];
 
-/// OCAD number of the hedge in the school set (first 2019 edition).
+/// OCAD number of the hedge in the school set (first 2019 edition). The school set also takes the
+/// ISSprOM 2019-2 number 411002 (it has no 411.002 of its own), see [`code_for_number`].
 pub(crate) const SCHOOL_HEDGE: i32 = 410_002;
 
 pub(crate) fn issprom() -> &'static SymbolSet {
@@ -42,17 +48,19 @@ pub(crate) fn school() -> &'static SymbolSet {
 /// An exception number maps to its code, any other multiple of 1000 to `number / 1000`; a number
 /// with a fraction that is no exception has no code. The result must exist in the school set
 /// (`school`) or in ISSprOM 2019. The hedge is 410002 in the school set and 411002 otherwise;
-/// each number maps only in its own set, because 410.002 is a different symbol in ISSprOM 2019-2.
+/// 410002 maps only in the school set, because 410.002 is a different symbol in ISSprOM 2019-2;
+/// 411002 maps in both, because the school set has no 411.002 and a school map saved from the
+/// ISSprOM 2019-2 template carries it.
 pub(crate) fn code_for_number(number: i32, school_set: bool) -> Option<String> {
     if number <= 0 {
         return None;
     }
-    let code = if school_set && number == SCHOOL_HEDGE {
+    if number == SCHOOL_HEDGE && !school_set {
+        return None;
+    }
+    let code = if number == SCHOOL_HEDGE {
         "410.1".to_string()
     } else if let Some((code, _)) = EXCEPTIONS.iter().find(|(_, n)| *n == number) {
-        if school_set && *code == "410.1" {
-            return None;
-        }
         (*code).to_string()
     } else if number % 1000 == 0 {
         (number / 1000).to_string()
@@ -94,17 +102,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_table_exception_round_trips() {
-        for (code, number) in EXCEPTIONS {
+    fn the_exception_table_holds_the_writers_eleven_pairs() {
+        // Copied from the writer's NUMBERS table (freemapper ocd/symbols.rs) and the plan, not
+        // derived from EXCEPTIONS, so a typo in either side fails here.
+        let expected = [
+            ("501.1", 501_100),
+            ("501.5", 501_001),
+            ("501.10", 501_020),
+            ("505.1", 505_000),
+            ("505.2", 505_001),
+            ("513.1", 513_100),
+            ("513.2", 513_200),
+            ("521.1", 521_003),
+            ("410.1", 411_002),
+            ("301.1", 301_001),
+            ("301.6", 301_002),
+        ];
+        assert_eq!(EXCEPTIONS, expected);
+        let mut numbers: Vec<i32> = EXCEPTIONS.iter().map(|(_, n)| *n).collect();
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!(numbers.len(), 11, "numbers must be distinct");
+        for (code, number) in expected {
             assert_eq!(
                 code_for_number(number, false).as_deref(),
                 Some(code),
                 "{number}"
             );
         }
-        assert_eq!(code_for_number(410_002, true).as_deref(), Some("410.1"));
         // The school set takes the other exceptions as well.
-        assert_eq!(code_for_number(501_100, true).as_deref(), Some("501.1"));
+        for (code, number) in expected {
+            assert_eq!(
+                code_for_number(number, true).as_deref(),
+                Some(code),
+                "{number}"
+            );
+        }
+        assert_eq!(code_for_number(410_002, true).as_deref(), Some("410.1"));
     }
 
     #[test]
@@ -116,8 +150,12 @@ mod tests {
     }
 
     #[test]
-    fn hedge_number_belongs_to_its_own_set() {
-        assert_eq!(code_for_number(411_002, true), None);
+    fn hedge_has_two_numbers_in_the_school_set_and_one_in_issprom() {
+        // The school set has no 411.002, so a school map saved from the ISSprOM 2019-2 template
+        // keeps its hedges. 410002 is another symbol in ISSprOM 2019-2 and never maps there.
+        assert_eq!(code_for_number(411_002, true).as_deref(), Some("410.1"));
+        assert_eq!(code_for_number(410_002, true).as_deref(), Some("410.1"));
+        assert_eq!(code_for_number(411_002, false).as_deref(), Some("410.1"));
         assert_eq!(code_for_number(410_002, false), None);
     }
 
