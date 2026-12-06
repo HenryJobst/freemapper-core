@@ -290,10 +290,16 @@ impl RuleSet {
     /// How large course symbols print at 1:`print_scale`, relative to the values of [`Self::course_symbol`]
     /// (ADR 0018, ruling R35): the size factor of the print scale's row of the symbol size table, as the standard
     /// sets course symbols for that scale (ISOM 2017-2 section 3.7, ISSprOM 2019-2 section 4.7). It does not
-    /// depend on the scale the map is drawn at. 1.0 for a scale outside the table.
+    /// depend on the scale the map is drawn at. A scale without a row but inside `MapKind::scale_range` gets
+    /// `MapKind::symbol_enlargement`; 1.0 for a scale outside the range.
     pub fn course_factor(&self, kind: MapKind, print_scale: u32) -> f64 {
-        self.scale_entry(kind, print_scale)
-            .map_or(1.0, |e| e.size_factor)
+        match self.scale_entry(kind, print_scale) {
+            Some(e) => e.size_factor,
+            None if kind.scale_range().contains(&print_scale) => {
+                kind.symbol_enlargement(print_scale)
+            }
+            None => 1.0,
+        }
     }
 
     /// The row of the symbol size table for `kind` at 1:`scale`.

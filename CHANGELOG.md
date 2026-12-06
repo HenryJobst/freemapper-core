@@ -13,7 +13,7 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ### Geändert
 
-- `freemapper-printrules`: `standard_enlargement` und `symbol_factor` nehmen jeden ganzzahligen Maßstab im Bereich der Kartenart (`MapKind::scale_range`), auch ohne Zeile in der Maßstabstabelle; die Vergrößerung kommt dann aus `MapKind::symbol_enlargement`. `is_standard` bleibt für solche Maßstäbe `false`. Der Text von `ScaleError` nennt den Bereich (`1:500 bis 1:8000`) statt der Tabellenmaßstäbe. `course_symbols` rechnet für einen Maßstab ohne Zeile weiter mit Faktor 1,0.
+- `freemapper-printrules`: `standard_enlargement` und `symbol_factor` nehmen jeden ganzzahligen Maßstab im Bereich der Kartenart (`MapKind::scale_range`), auch ohne Zeile in der Maßstabstabelle; die Vergrößerung kommt dann aus `MapKind::symbol_enlargement`. `is_standard` bleibt für solche Maßstäbe `false`. Der Text von `ScaleError` nennt den Bereich (`1:500 bis 1:8000`) statt der Tabellenmaßstäbe. `course_symbols` (`RuleSet::course_factor`) vergrößert die Kurssymbole für einen Maßstab ohne Zeile im Bereich der Kartenart ebenfalls nach `MapKind::symbol_enlargement`; außerhalb des Bereichs bleibt es bei 1,0.
 - `freemapper-contract`: `drawing_scales` heißt weiter so, bedeutet aber die üblichen Maßstäbe; für Sprint sind das jetzt 1:3000, 1:4000 und 1:5000. Die Regel `ScaleAllowed` prüft gegen `scale_range`: jeder ganzzahlige Maßstab im Bereich der Kartenart ist erlaubt, Sprint 1:3000 nun auch. Wer `drawing_scales` als Liste der erlaubten Maßstäbe las, nimmt dafür `scale_range`.
 
 ## [0.38.0] - 2026-12-06
