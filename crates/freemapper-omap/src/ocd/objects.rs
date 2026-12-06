@@ -6,17 +6,21 @@
 //! Units are the inverse of freemapper's OCAD writer: OCAD stores 0.01 mm with y up, the model
 //! 0.001 mm with y down, so x is multiplied by 10 and y by -10. The paper origin stays where it
 //! is, which matches the georeferencing of the scale parameter string (`map_ref_mm` = (0, 0)).
+//!
+//! Known limits of stage 1: the angle of area objects (rotated hatching or patterns) is not read,
+//! so such areas print with the pattern at the symbol's own angle; double-line gap flags and
+//! virtual area borders are ignored; the map notes string is not read.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
-use super::container::{Container, bad};
+use super::container::{Container, ObjectRecord, bad};
 use super::numbers::{SetChoice, choose_set, code_for_number, issprom, school};
 use super::strings::read_georef;
 use super::symbols::SymbolTable;
 use super::{
-    OCD_MOSTLY_UNMAPPED, OCD_OBJECT_UNSUPPORTED, OCD_OBJECTS_CUT, OCD_SYMBOL_UNMAPPED,
-    OCD_TEMPLATE_IGNORED,
+    OCD_HIDDEN_IGNORED, OCD_MOSTLY_UNMAPPED, OCD_OBJECT_UNSUPPORTED, OCD_OBJECTS_CUT,
+    OCD_SYMBOL_UNMAPPED, OCD_TEMPLATE_IGNORED,
 };
 use crate::coord::{FLAG_CLOSE, FLAG_CURVE_START, FLAG_DASH, FLAG_HOLE};
 use crate::{
@@ -66,6 +70,9 @@ const Y_HOLE: u8 = 2;
 const Y_DASH: u8 = 8;
 
 // Symbol record (reference 3.1 and 3.6).
+const SYMBOL_STATUS_AT: usize = 11;
+/// `Status` value of a hidden symbol, in the low four bits (16 marks a selected symbol).
+const SYMBOL_HIDDEN: u8 = 2;
 const CS_MODE_AT: usize = 13;
 const CS_OBJ_TYPE_AT: usize = 14;
 const SYMBOL_TEXT: u8 = 4;
@@ -117,6 +124,9 @@ struct Header {
     n_item: usize,
     text_at: usize,
     text_len: usize,
+    /// Whether the text lies inside the record. Purple Pen writes the record length without the
+    /// text (reference 1.3), so a text past the record drops that object, not the file.
+    text_fits: bool,
 }
 
 /// Reads and checks the header. The counts are compared with the record's own length before
@@ -142,19 +152,17 @@ fn header(rec: &[u8], limits: Limits) -> Result<Header, OmapError> {
         return Err(bad("an object has too many coordinates"));
     }
     let text_len = usize::from(n_text) * TEXT_UNIT;
-    if text_at
+    let text_fits = text_at
         .checked_add(text_len)
-        .is_none_or(|end| end > rec.len())
-    {
-        return Err(bad("the text of an object reaches past its record"));
-    }
+        .is_some_and(|end| end <= rec.len());
     Ok(Header {
         symbol,
         otp,
         angle,
         n_item,
         text_at,
-        text_len,
+        text_len: if text_fits { text_len } else { 0 },
+        text_fits,
     })
 }
 
@@ -264,7 +272,9 @@ fn line_coords(raw: &[Tdpoly]) -> Vec<MapCoord> {
     coords
 }
 
-/// The text of a checked record: UTF-16LE up to the first NUL, CR LF as line break.
+/// The text of a checked record: UTF-16LE up to the first NUL, CR LF as line break. One leading
+/// CR LF is dropped: OOM's exporter doubles a leading line break because its importer drops one
+/// (reference 5.6), so that is how such a text reads back as written.
 fn text_of(rec: &[u8], h: &Header) -> String {
     let bytes = rec.get(h.text_at..h.text_at + h.text_len).unwrap_or(&[]);
     let units = bytes
@@ -273,9 +283,11 @@ fn text_of(rec: &[u8], h: &Header) -> String {
         .iter()
         .map(|&b| u16::from_le_bytes(b))
         .take_while(|&u| u != 0);
-    char::decode_utf16(units)
+    let text: String = char::decode_utf16(units)
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect::<String>()
+        .collect();
+    text.strip_prefix("\r\n")
+        .unwrap_or(&text)
         .replace("\r\n", "\n")
 }
 
@@ -289,6 +301,9 @@ fn angle_rad(angle: i16) -> f64 {
 struct SymbolInfo {
     /// A symbol of OCAD's course setting (`CsMode` or `CsObjType` set).
     course_setting: bool,
+    /// A hidden symbol (`Status` 2, the selected bit 16 aside): OCAD neither shows nor prints its
+    /// objects.
+    hidden: bool,
     /// Text alignment in the model's terms.
     h_align: u8,
     v_align: u8,
@@ -325,6 +340,9 @@ fn symbol_infos(records: &[&[u8]], table: &SymbolTable) -> HashMap<i32, SymbolIn
             .map_or((0, 0), alignment);
         out.entry(number).or_insert(SymbolInfo {
             course_setting: set(CS_MODE_AT) || set(CS_OBJ_TYPE_AT),
+            hidden: rec
+                .get(SYMBOL_STATUS_AT)
+                .is_some_and(|&s| s & 0x0F == SYMBOL_HIDDEN),
             h_align,
             v_align,
             framed: text && set(TEXT_FRAME_AT),
@@ -350,11 +368,14 @@ fn symbol_types(school_set: bool) -> &'static HashMap<u32, u32> {
     })
 }
 
-/// Whether an object of type `otp` can carry a symbol of the set's type `ty`.
+/// Whether an object of type `otp` can carry a symbol of the set's type `ty`. OCAD reports a line
+/// with an area symbol, or the reverse, as an invalid symbol type, so neither is guessed; a
+/// combined symbol fits both, because the writer stores its objects as either.
 fn fits(otp: u8, ty: u32) -> bool {
     match otp {
         OTP_POINT => ty == SET_POINT,
-        OTP_LINE | OTP_AREA => matches!(ty, SET_LINE | SET_AREA | SET_COMBINED),
+        OTP_LINE => matches!(ty, SET_LINE | SET_COMBINED),
+        OTP_AREA => matches!(ty, SET_AREA | SET_COMBINED),
         OTP_TEXT | OTP_FORMATTED_TEXT => ty == SET_TEXT,
         _ => false,
     }
@@ -450,17 +471,16 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     let infos = symbol_infos(&symbol_records, &table);
     let records = container.object_records()?;
     let cut = container.object_chain_cut()?;
-    let live: Vec<&[u8]> = records
-        .iter()
-        .filter(|r| !r.is_deleted())
-        .map(|r| r.bytes)
-        .collect();
+    let hidden_by = |record: &ObjectRecord, h: &Header| {
+        record.is_hidden() || infos.get(&h.symbol).is_some_and(|i| i.hidden)
+    };
 
-    // First pass: every live header is checked, and the numbers choose the set.
+    // First pass: every header is checked (the container left out deleted entries), and the
+    // numbers of the objects that may print choose the set.
     let mut numbers = Vec::new();
-    for rec in &live {
-        let h = header(rec, limits)?;
-        if supported(&h, &infos) {
+    for record in &records {
+        let h = header(record.bytes, limits)?;
+        if !hidden_by(record, &h) && supported(&h, &infos) {
             numbers.push(h.symbol);
         }
     }
@@ -470,13 +490,15 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     let mut resolved: HashMap<i32, Option<(u32, u32)>> = HashMap::new();
 
     let mut objects = Vec::new();
-    let (mut unmapped, mut unsupported) = (Tally::default(), Tally::default());
+    let (mut unmapped, mut unsupported, mut hidden) =
+        (Tally::default(), Tally::default(), Tally::default());
     let (mut considered, mut budget) = (0usize, 0usize);
-    let mut seen_numbers = BTreeSet::new();
-    for rec in &live {
+    for record in &records {
+        let rec = record.bytes;
         let h = header(rec, limits)?;
-        if h.symbol > 0 {
-            seen_numbers.insert(h.symbol);
+        if hidden_by(record, &h) {
+            hidden.add(h.symbol);
+            continue;
         }
         if !supported(&h, &infos) {
             unsupported.add(h.symbol);
@@ -492,6 +514,11 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
             unmapped.add(h.symbol);
             continue;
         };
+        let text = matches!(h.otp, OTP_TEXT | OTP_FORMATTED_TEXT);
+        if text && !h.text_fits {
+            unsupported.add(h.symbol);
+            continue;
+        }
         budget += h.n_item;
         if budget > limits.per_file {
             return Err(bad("it has too many coordinates"));
@@ -533,12 +560,11 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
 
     let mapped = considered - unmapped.count;
     if objects.is_empty() {
-        let seen: Vec<i32> = if mapped > 0 {
-            Vec::new()
-        } else {
-            seen_numbers.into_iter().collect()
-        };
-        return Err(nothing_to_print(&seen));
+        return Err(nothing_to_print(
+            mapped,
+            &unmapped.symbols,
+            unsupported.count > 0 && considered == 0 && hidden.count == 0,
+        ));
     }
     let mut import_notes = Vec::new();
     import_notes.extend(unmapped.note(OCD_SYMBOL_UNMAPPED));
@@ -551,6 +577,10 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
         });
     }
     import_notes.extend(unsupported.note(OCD_OBJECT_UNSUPPORTED));
+    import_notes.extend(hidden.note(OCD_HIDDEN_IGNORED).map(|n| ImportNote {
+        severity: ImportSeverity::Info,
+        ..n
+    }));
     if templates > 0 {
         import_notes.push(ImportNote {
             code: OCD_TEMPLATE_IGNORED,
@@ -564,7 +594,7 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
             code: OCD_OBJECTS_CUT,
             severity: ImportSeverity::Warning,
             symbols: Vec::new(),
-            count: live.len(),
+            count: records.len(),
         });
     }
 
@@ -590,29 +620,35 @@ fn number_text(n: i32) -> String {
     format!("{}.{:03}", n / 1000, n % 1000)
 }
 
-/// The refusal for a file without a printable object. When no object mapped, it names the
-/// symbol numbers seen (`seen`, ascending); empty when there are none or something did map.
-fn nothing_to_print(seen: &[i32]) -> OmapError {
-    if seen.is_empty() {
-        return OmapError::Unsupported("The OCAD file has no map objects to print.".to_owned());
-    }
-    let mut list = seen
-        .iter()
-        .take(MAX_NUMBERS_IN_MESSAGE)
-        .map(|&n| number_text(n))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if seen.len() > MAX_NUMBERS_IN_MESSAGE {
-        list.push_str(&format!(
-            " and {} more",
-            seen.len() - MAX_NUMBERS_IN_MESSAGE
-        ));
-    }
-    OmapError::Unsupported(format!(
-        "None of the objects in the OCAD file uses a symbol of the ISSprOM 2019 or school map 2019 set, \
-         so there is nothing to print. Symbol numbers in the file: {list}. \
-         Save the map as .omap in OpenOrienteering Mapper and print that file."
-    ))
+/// The refusal for a file without a printable object. When objects were considered and none
+/// mapped, it names their numbers (`unmapped`, ascending); when every object was of a kind the
+/// reader leaves out (`only_unsupported`), it says so; otherwise there is nothing to print.
+fn nothing_to_print(mapped: usize, unmapped: &BTreeSet<i32>, only_unsupported: bool) -> OmapError {
+    let text = if mapped == 0 && !unmapped.is_empty() {
+        let mut list = unmapped
+            .iter()
+            .take(MAX_NUMBERS_IN_MESSAGE)
+            .map(|&n| number_text(n))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if unmapped.len() > MAX_NUMBERS_IN_MESSAGE {
+            list.push_str(&format!(
+                " and {} more",
+                unmapped.len() - MAX_NUMBERS_IN_MESSAGE
+            ));
+        }
+        format!(
+            "None of the symbols in this OCAD file ({list}) is in the ISSprOM 2019 or school map \
+             2019 set, so save the map as .omap in OpenOrienteering Mapper and print that."
+        )
+    } else if only_unsupported {
+        "The OCAD file holds only graphics, images, line texts or course-setting objects, and this \
+         program prints none of these."
+            .to_owned()
+    } else {
+        "The OCAD file has no map objects to print.".to_owned()
+    };
+    OmapError::Unsupported(text)
 }
 
 #[cfg(test)]
@@ -997,7 +1033,9 @@ mod tests {
                 .object(object(704_000, 4, angle, &[c(0, 0)], Some("x")))
                 .object(point(109_000, angle, c(0, 0)))
                 .build();
-            for o in objects(&read(&b)) {
+            let kept = objects(&read(&b));
+            assert_eq!(kept.len(), 2, "{angle}");
+            for o in kept {
                 let rotation = match o.kind {
                     MapObjectKind::Text { rotation_rad, .. } => rotation_rad,
                     MapObjectKind::Point { rotation_rad } => rotation_rad,
@@ -1056,15 +1094,35 @@ mod tests {
             m,
             "The OCAD file is damaged: the coordinates of an object reach past its record."
         );
-        // The text length overruns the record.
+    }
+
+    #[test]
+    fn text_past_its_record_drops_that_object_with_a_note() {
+        // Purple Pen gives `Len` = 56 + 8 nItem (reference 1.3), so its texts lie past the record.
         let mut rec = object(704_000, 4, 0, &[c(0, 0)], Some("x"));
         let n_text = u16::from_le_bytes([rec[48], rec[49]]);
         put(&mut rec, 48, &(n_text + 1).to_le_bytes());
-        let m = message(read_document(&Ocd::new().object(rec).build()));
+        let b = Ocd::new()
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .object(rec)
+            .build();
+        let doc = read(&b);
+        assert_eq!(objects(&doc).len(), 1);
         assert_eq!(
-            m,
-            "The OCAD file is damaged: the text of an object reaches past its record."
+            doc.import_notes,
+            vec![ImportNote {
+                code: OCD_OBJECT_UNSUPPORTED,
+                severity: ImportSeverity::Warning,
+                symbols: vec![704_000],
+                count: 1,
+            }]
         );
+        // `nText` of the largest value on a line: the line needs no text and is kept.
+        let mut rec = line(506_000, &[c(0, 0), c(100, 0)]);
+        put(&mut rec, 48, &u16::MAX.to_le_bytes());
+        let doc = read(&Ocd::new().object(rec).build());
+        assert_eq!(objects(&doc).len(), 1);
+        assert!(doc.import_notes.is_empty(), "{:?}", doc.import_notes);
     }
 
     #[test]
@@ -1137,11 +1195,19 @@ mod tests {
 
     #[test]
     fn symbol_of_another_kind_is_unmapped() {
-        // 506 is a line symbol in the set, 109 a point symbol.
+        // 506 is a line symbol in the set, 109 a point symbol, 413 an area symbol.
         let b = Ocd::new()
             .object(point(506_000, 0, c(0, 0)))
             .object(line(109_000, &[c(0, 0), c(100, 0)]))
             .object(object(506_000, 4, 0, &[c(0, 0)], Some("t")))
+            .object(line(413_000, &[c(0, 0), c(100, 0), c(100, 100)]))
+            .object(object(
+                506_000,
+                3,
+                0,
+                &[c(0, 0), c(100, 0), c(100, 100), c(0, 0)],
+                None,
+            ))
             .object(line(506_000, &[c(0, 0), c(100, 0)]))
             .object(line(506_000, &[c(0, 0), c(100, 0)]))
             .object(line(506_000, &[c(0, 0), c(100, 0)]))
@@ -1153,10 +1219,22 @@ mod tests {
             Some(ImportNote {
                 code: OCD_SYMBOL_UNMAPPED,
                 severity: ImportSeverity::Warning,
-                symbols: vec![109_000, 506_000],
-                count: 3,
+                symbols: vec![109_000, 413_000, 506_000],
+                count: 5,
             })
         );
+        // A combined symbol (301) takes both: the writer stores its objects as either.
+        let b = Ocd::new()
+            .object(line(301_000, &[c(0, 0), c(100, 0), c(100, 100)]))
+            .object(object(
+                301_000,
+                3,
+                0,
+                &[c(0, 0), c(100, 0), c(100, 100), c(0, 0)],
+                None,
+            ))
+            .build();
+        assert_eq!(objects(&read(&b)).len(), 2);
     }
 
     #[test]
@@ -1197,9 +1275,32 @@ mod tests {
             .build();
         assert_eq!(
             message(read_document(&b)),
-            "None of the objects in the OCAD file uses a symbol of the ISSprOM 2019 or school map 2019 set, \
-             so there is nothing to print. Symbol numbers in the file: 888.000, 999.123. \
-             Save the map as .omap in OpenOrienteering Mapper and print that file."
+            "None of the symbols in this OCAD file (888.000, 999.123) is in the ISSprOM 2019 or \
+             school map 2019 set, so save the map as .omap in OpenOrienteering Mapper and print that."
+        );
+        // Course-setting objects are not named as unknown: their numbers are in the set.
+        let mut course = symbol(702_000, 1);
+        course[13] = 1;
+        let b = Ocd::new()
+            .symbol(course.clone())
+            .object(point(702_000, 0, c(0, 0)))
+            .object(line(999_123, &[c(0, 0), c(100, 0)]))
+            .build();
+        assert!(
+            message(read_document(&b)).contains("(999.123) is in"),
+            "{:?}",
+            read_document(&b)
+        );
+        // Only objects the program does not print.
+        let b = Ocd::new()
+            .symbol(course)
+            .object(point(702_000, 0, c(0, 0)))
+            .object(object(-2, 2, 0, &[c(0, 0), c(1, 1)], None))
+            .build();
+        assert_eq!(
+            message(read_document(&b)),
+            "The OCAD file holds only graphics, images, line texts or course-setting objects, \
+             and this program prints none of these."
         );
         // A long list is cut after 20 numbers.
         let mut ocd = Ocd::new();
@@ -1207,7 +1308,7 @@ mod tests {
             ocd = ocd.object(line(900_001 + i, &[c(0, 0), c(100, 0)]));
         }
         let m = message(read_document(&ocd.build()));
-        assert!(m.contains("900.020 and 5 more."), "{m}");
+        assert!(m.contains("900.020 and 5 more) is in"), "{m}");
         assert!(!m.contains("900.021"), "{m}");
         // Objects that map but have no coordinates: nothing to print, no numbers to name.
         let b = Ocd::new().object(object(109_000, 1, 0, &[], None)).build();
@@ -1220,6 +1321,61 @@ mod tests {
             message(read_document(&Ocd::new().build())),
             "The OCAD file has no map objects to print."
         );
+    }
+
+    #[test]
+    fn hidden_objects_and_objects_of_hidden_symbols_are_left_out_with_a_note() {
+        // Symbol status (offset 11): 2 hidden, 2 | 16 hidden and selected, 1 protected.
+        let status = |number: i32, otp: u8, status: u8| {
+            let mut r = symbol(number, otp);
+            r[11] = status;
+            r
+        };
+        let mut ocd = Ocd::new()
+            .symbol(status(413_000, 3, 2))
+            .symbol(status(109_000, 1, 2 | 16))
+            .symbol(status(201_000, 2, 1))
+            .object(line(201_000, &[c(0, 0), c(100, 0)]))
+            .object(object(
+                413_000,
+                3,
+                0,
+                &[c(0, 0), c(100, 0), c(100, 100)],
+                None,
+            ))
+            .object(point(109_000, 0, c(0, 0)))
+            .object(line(506_000, &[c(0, 0), c(100, 0)]));
+        // Index status 2: a hidden object.
+        ocd.objects.push((2, line(506_000, &[c(0, 0), c(100, 0)])));
+        ocd.objects.push((2, point(110_000, 0, c(0, 0))));
+        let doc = read(&ocd.build());
+        let kept: Vec<u32> = objects(&doc).iter().map(|o| o.symbol_id).collect();
+        assert_eq!(kept, [id("201"), id("506")]);
+        assert_eq!(
+            doc.import_notes,
+            vec![ImportNote {
+                code: OCD_HIDDEN_IGNORED,
+                severity: ImportSeverity::Info,
+                symbols: vec![109_000, 110_000, 413_000, 506_000],
+                count: 4,
+            }]
+        );
+    }
+
+    #[test]
+    fn one_leading_line_break_is_stripped_from_texts() {
+        for (text, expected) in [("\nAb", "Ab"), ("\n\nAb", "\nAb"), ("A\nb", "A\nb")] {
+            let b = Ocd::new()
+                .object(object(704_000, 4, 0, &[c(0, 0)], Some(text)))
+                .build();
+            let MapObjectKind::Text {
+                text: read_text, ..
+            } = &objects(&read(&b))[0].kind
+            else {
+                panic!("no text");
+            };
+            assert_eq!(read_text, expected, "{text:?}");
+        }
     }
 
     #[test]

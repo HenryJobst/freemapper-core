@@ -67,21 +67,23 @@ pub(crate) struct Container<'a> {
 
 /// Index status of an object that is deleted (reference 1.3).
 const STATUS_DELETED: u8 = 0;
+/// Index status of a hidden object.
+const STATUS_HIDDEN: u8 = 2;
 /// Index status of an object that is deleted for undo.
 const STATUS_DELETED_FOR_UNDO: u8 = 3;
 
 /// One object record with the status of its index entry.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ObjectRecord<'a> {
-    /// `Status` of the index entry: 1 normal, 2 hidden, 0 and 3 deleted.
+    /// `Status` of the index entry: 1 normal or 2 hidden (deleted entries are never returned).
     pub status: u8,
     pub bytes: &'a [u8],
 }
 
 impl ObjectRecord<'_> {
-    /// Whether the index marks the object as deleted (status 0 or 3); readers skip it.
-    pub(crate) fn is_deleted(&self) -> bool {
-        matches!(self.status, STATUS_DELETED | STATUS_DELETED_FOR_UNDO)
+    /// Whether the index marks the object as hidden (status 2); OCAD neither shows nor prints it.
+    pub(crate) fn is_hidden(&self) -> bool {
+        self.status == STATUS_HIDDEN
     }
 }
 
@@ -274,10 +276,10 @@ impl<'a> Container<'a> {
 
     /// The object records with their index status, each checked to lie inside the file, in index
     /// order. The length comes from the index entry (reference 1.3); entries without a position
-    /// are skipped. Deleted records are returned too; callers skip them before decoding.
+    /// are skipped. Deleted entries (status 0 and 3) are skipped before any check: they are never
+    /// read, and their space may be reused or their size be anything.
     pub(crate) fn object_records(&self) -> Result<Vec<ObjectRecord<'a>>, OmapError> {
         let mut out = Vec::new();
-        let mut live = Vec::new();
         self.for_entries(
             self.first_object_block,
             40,
@@ -286,7 +288,10 @@ impl<'a> Container<'a> {
             |entry| {
                 let pos = i32_at(entry, 16).unwrap_or(0);
                 let len = i32_at(entry, 20).unwrap_or(0);
-                if pos == 0 && len == 0 {
+                let status = entry.get(30).copied().unwrap_or(STATUS_DELETED);
+                if (pos == 0 && len == 0)
+                    || matches!(status, STATUS_DELETED | STATUS_DELETED_FOR_UNDO)
+                {
                     return Ok(());
                 }
                 if out.len() >= MAX_OBJECTS {
@@ -302,19 +307,12 @@ impl<'a> Container<'a> {
                 }
                 let rec = slice_at(self.bytes, pos, len)
                     .ok_or_else(|| bad("an object reaches past the end of the file"))?;
-                let record = ObjectRecord {
-                    status: entry.get(30).copied().unwrap_or(STATUS_DELETED),
-                    bytes: rec,
-                };
-                // Deleted records may share space with a live record.
-                if !record.is_deleted() {
-                    live.push(rec);
-                }
-                out.push(record);
+                out.push(ObjectRecord { status, bytes: rec });
                 Ok(())
             },
         )?;
-        no_overlap(self.bytes, &live)?;
+        let spans: Vec<&[u8]> = out.iter().map(|r| r.bytes).collect();
+        no_overlap(self.bytes, &spans)?;
         Ok(out)
     }
 
@@ -524,6 +522,8 @@ mod tests {
         let o1 = DATA;
         put_u32(&mut b, OBJ0 + 4 + 16, o1 as u32);
         put_u32(&mut b, OBJ0 + 4 + 20, 60);
+        b[OBJ0 + 4 + 30] = 1;
+        b[second + 4 + 255 * 40 + 30] = 1;
         put_u32(
             &mut b,
             second + 4 + 255 * 40 + 16,
@@ -543,6 +543,7 @@ mod tests {
         let mut b = empty_file();
         put_u32(&mut b, OBJ0 + 4 + 16, 0);
         put_u32(&mut b, OBJ0 + 4 + 20, 64);
+        b[OBJ0 + 4 + 30] = 1;
         assert_eq!(
             msg(Container::parse(&b).unwrap().object_records().unwrap_err()),
             damaged("an object lies outside the file")
@@ -638,6 +639,7 @@ mod tests {
             let mut b = empty_file();
             put_u32(&mut b, OBJ0 + 4 + 16, pos as u32);
             put_u32(&mut b, OBJ0 + 4 + 20, len as u32);
+            b[OBJ0 + 4 + 30] = 1;
             assert_eq!(
                 msg(Container::parse(&b).unwrap().object_records().unwrap_err()),
                 damaged(what)
@@ -748,7 +750,7 @@ mod tests {
                     .object_records()
                     .unwrap()
                     .len(),
-                2
+                1
             );
             // Two live ones still overlap.
             b[OBJ0 + 4 + 40 + 30] = 1;
@@ -757,10 +759,30 @@ mod tests {
     }
 
     #[test]
+    fn deleted_entries_are_skipped_unchecked() {
+        // Status 0 and 3: a tiny size, a negative size, a position past the end or in the header.
+        for status in [0u8, 3] {
+            for (pos, len) in [(DATA as i32, 4), (DATA as i32, -1), (i32::MAX, 56), (5, 56)] {
+                let mut b = empty_file();
+                put_u32(&mut b, OBJ0 + 4 + 16, pos as u32);
+                put_u32(&mut b, OBJ0 + 4 + 20, len as u32);
+                b[OBJ0 + 4 + 30] = status;
+                put_u32(&mut b, OBJ0 + 4 + 40 + 16, (DATA + 64) as u32);
+                put_u32(&mut b, OBJ0 + 4 + 40 + 20, 60);
+                b[OBJ0 + 4 + 40 + 30] = 2;
+                let objs = Container::parse(&b).unwrap().object_records().unwrap();
+                assert_eq!(objs.len(), 1, "{status} {pos} {len}");
+                assert!(objs[0].is_hidden());
+            }
+        }
+    }
+
+    #[test]
     fn records_below_the_minimum_size_are_errors() {
         let mut b = empty_file();
         put_u32(&mut b, OBJ0 + 4 + 16, DATA as u32);
         put_u32(&mut b, OBJ0 + 4 + 20, (OBJECT_HEADER_LEN - 1) as u32);
+        b[OBJ0 + 4 + 30] = 1;
         assert_eq!(
             msg(Container::parse(&b).unwrap().object_records().unwrap_err()),
             damaged("an object record is too small")
@@ -867,6 +889,7 @@ mod tests {
         put_u32(&mut b, OBJ0 + 4 + 16, o as u32);
         put_u32(&mut b, OBJ0 + 4 + 20, 64);
         put_u32(&mut b, OBJ0 + 4 + 24, 101_000);
+        b[OBJ0 + 4 + 30] = 1;
         // String type 1039 and a deleted one.
         let s = DATA + 256;
         b[s..s + 5].copy_from_slice(b"\tm10\0");
@@ -885,8 +908,7 @@ mod tests {
         let objs = c.object_records().unwrap();
         assert_eq!(objs.len(), 1);
         assert_eq!(objs[0].bytes.len(), 64);
-        // The entry's status was left at 0: the record is deleted.
-        assert!(objs[0].is_deleted());
+        assert_eq!(objs[0].status, 1);
         assert_eq!(c.strings().unwrap(), vec![(1039, &b"\tm10"[..])]);
     }
 }

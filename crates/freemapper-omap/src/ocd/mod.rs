@@ -24,11 +24,15 @@ pub const OCD_SYMBOL_UNMAPPED: &str = "ocd_symbol_unmapped";
 /// `(count - unmapped) / count` with `unmapped` the count of [`OCD_SYMBOL_UNMAPPED`].
 pub const OCD_MOSTLY_UNMAPPED: &str = "ocd_mostly_unmapped";
 /// Objects of a kind the reader does not print: graphic, image and layout objects, line texts,
-/// rectangles, objects of OCAD's course setting. Framed texts and formatted (box) texts are read
-/// as plain texts and counted here too. Warning; `symbols` are the numbers, `count` the objects.
+/// rectangles, objects of OCAD's course setting, objects without coordinates and texts whose
+/// characters lie past their record. Framed texts and formatted (box) texts are read as plain
+/// texts and counted here too. Warning; `symbols` are the numbers, `count` the objects.
 pub const OCD_OBJECT_UNSUPPORTED: &str = "ocd_object_unsupported";
 /// Background maps (templates) of the file are not printed. Info; `count` is their number.
 pub const OCD_TEMPLATE_IGNORED: &str = "ocd_template_ignored";
+/// Hidden objects, and objects of hidden symbols, are left out as OCAD leaves them out of its
+/// print. Info; `symbols` are the numbers, `count` the objects.
+pub const OCD_HIDDEN_IGNORED: &str = "ocd_hidden_ignored";
 /// The object index ends at a full block whose link leads outside the file: the file is cut off
 /// and objects after that point are missing. Warning; `count` is the number of objects read.
 pub const OCD_OBJECTS_CUT: &str = "ocd_objects_cut";
