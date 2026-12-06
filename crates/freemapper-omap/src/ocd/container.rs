@@ -57,9 +57,6 @@ fn i32_at(bytes: &[u8], at: usize) -> Option<i32> {
 #[derive(Debug)]
 pub(crate) struct Container<'a> {
     bytes: &'a [u8],
-    // Checked in `parse`; the reader needs nothing more from it, only the tests read it back.
-    #[cfg_attr(not(test), allow(dead_code))]
-    version: u16,
     first_symbol_block: usize,
     first_object_block: usize,
     first_string_block: usize,
@@ -143,7 +140,6 @@ impl<'a> Container<'a> {
         };
         Ok(Container {
             bytes,
-            version,
             first_symbol_block: at(8, "symbol index")?,
             first_object_block: at(12, "object index")?,
             first_string_block: at(32, "string index")?,
@@ -169,11 +165,6 @@ impl<'a> Container<'a> {
                 || i32_at(self.bytes, at + 20).unwrap_or(0) != 0
         };
         Ok((0..ENTRIES_PER_BLOCK).all(used))
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn version(&self) -> u16 {
-        self.version
     }
 
     /// The block positions of one chain, each block inside the file. A repeated position is a
@@ -861,7 +852,6 @@ mod tests {
     fn valid_empty_file_parses() {
         let b = empty_file();
         let c = Container::parse(&b).unwrap();
-        assert_eq!(c.version(), 12);
         assert!(c.symbol_records().unwrap().is_empty());
         assert!(c.object_records().unwrap().is_empty());
         assert!(c.strings().unwrap().is_empty());

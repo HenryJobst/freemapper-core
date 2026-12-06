@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Parameter strings of an OCAD file: the scale parameter (type 1039) and the colour count (type 9).
-//! Format reference sections 2.2, 4 and 6. A parameter string is a first field, then fields of one
-//! code character plus a value, all separated by TAB.
+//! Parameter strings of an OCAD file: the scale parameter (type 1039). Format reference sections
+//! 2.2 and 6; the colours (type 9) come from the symbol
+//! set, not from the file. A parameter string is a first field, then fields of one code character plus a
+//! value, all separated by TAB.
 
 use crate::{MapGeoref, OmapError};
 
 /// String type of the scale parameter (georeferencing).
 const STRING_SCALE_PAR: i32 = 1039;
-/// String type of a colour.
-#[cfg_attr(not(test), allow(dead_code))]
-const STRING_COLOUR: i32 = 9;
 /// Largest scale denominator the reader takes (1:10,000,000 and coarser is no printable map).
 const MAX_SCALE_DENOMINATOR: f64 = 10_000_000.0;
 /// Largest absolute real-world coordinate in metres. UTM and national grids stay far below it.
@@ -105,16 +103,8 @@ pub(crate) fn read_georef(strings: &[(i32, &[u8])]) -> Result<(MapGeoref, f64), 
         }
     }
     first.ok_or_else(|| {
-        OmapError::Unsupported("the OCAD file has no usable scale parameter".to_owned())
+        OmapError::Unsupported("The OCAD file has no usable scale parameter.".to_owned())
     })
-}
-
-/// How many colour strings the file lists; only a cross-check, the colours come from the symbol set.
-/// Kept for the comparison with Mapper and for stage 2 (symbols translated with their colours);
-/// the stage 1 reader does not call it.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn read_colour_count(strings: &[(i32, &[u8])]) -> usize {
-    strings.iter().filter(|(k, _)| *k == STRING_COLOUR).count()
 }
 
 #[cfg(test)]
@@ -311,12 +301,11 @@ mod tests {
             (STRING_SCALE_PAR, b"\tmnan"),
             (STRING_SCALE_PAR, b"\tm1e99"),
             (STRING_SCALE_PAR, b""),
-            (STRING_COLOUR, b"Black\tn0"),
+            (9, b"Black\tn0"),
             (STRING_SCALE_PAR, good),
         ];
         let (g, scale) = read_georef(&strings).unwrap();
         assert_eq!((scale, g.scale_denominator), (4000.0, 4000));
-        assert_eq!(read_colour_count(&strings), 1);
         // Only broken strings, or none: an error, not a panic.
         assert!(read_georef(&strings[..6]).is_err());
         assert!(read_georef(&[]).is_err());

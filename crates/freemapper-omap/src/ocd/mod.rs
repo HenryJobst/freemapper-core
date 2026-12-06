@@ -40,8 +40,9 @@ pub const OCD_OBJECTS_CUT: &str = "ocd_objects_cut";
 /// Reads an OCAD file (format 12 or later) into the map model. Detection is by the first bytes
 /// ([`is_ocd`]); the caller keeps its own message for bytes that are no OCAD file.
 ///
-/// Errors on a version below 12, a damaged file, and a file in which no object maps to a symbol
-/// of the embedded sets (the message names the symbol numbers seen).
+/// Errors on a version below 12, a damaged file, a file without a usable scale parameter, and a
+/// file in which no object maps to a symbol of the embedded sets (the message names the symbol
+/// numbers seen, the first 20).
 pub fn read_ocd(bytes: &[u8]) -> Result<MapDocument, OmapError> {
     objects::read_document(bytes)
 }
