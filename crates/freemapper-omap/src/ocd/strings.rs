@@ -9,6 +9,7 @@ use crate::{MapGeoref, OmapError};
 /// String type of the scale parameter (georeferencing).
 const STRING_SCALE_PAR: i32 = 1039;
 /// String type of a colour.
+#[cfg_attr(not(test), allow(dead_code))]
 const STRING_COLOUR: i32 = 9;
 /// Largest scale denominator the reader takes (1:10,000,000 and coarser is no printable map).
 const MAX_SCALE_DENOMINATOR: f64 = 10_000_000.0;
@@ -87,6 +88,9 @@ pub(crate) fn read_georef(strings: &[(i32, &[u8])]) -> Result<(MapGeoref, f64), 
 }
 
 /// How many colour strings the file lists; only a cross-check, the colours come from the symbol set.
+/// Kept for the comparison with Mapper and for stage 2 (symbols translated with their colours);
+/// the stage 1 reader does not call it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn read_colour_count(strings: &[(i32, &[u8])]) -> usize {
     strings.iter().filter(|(k, _)| *k == STRING_COLOUR).count()
 }

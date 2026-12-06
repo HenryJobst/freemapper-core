@@ -27,12 +27,12 @@ const EXCEPTIONS: [(&str, i32); 11] = [
 /// OCAD number of the hedge in the school set (first 2019 edition).
 pub(crate) const SCHOOL_HEDGE: i32 = 410_002;
 
-fn issprom() -> &'static SymbolSet {
+pub(crate) fn issprom() -> &'static SymbolSet {
     static SET: OnceLock<SymbolSet> = OnceLock::new();
     SET.get_or_init(SymbolSet::issprom_2019)
 }
 
-fn school() -> &'static SymbolSet {
+pub(crate) fn school() -> &'static SymbolSet {
     static SET: OnceLock<SymbolSet> = OnceLock::new();
     SET.get_or_init(SymbolSet::school_2019)
 }

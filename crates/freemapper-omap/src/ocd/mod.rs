@@ -2,21 +2,42 @@
 
 //! Reader for OCAD files (`.ocd`, file format 12 and later). Written from the format description in
 //! freemapper's `docs/ocad/ocd12-reference.md`; no code of other readers is used.
+//!
+//! The symbols are mapped by number to the embedded sets (ISSprOM 2019 or school map 2019). What
+//! the reader leaves out goes to [`MapDocument::import_notes`] with one of the codes below.
 
-// The container API is taken up by the next steps of the import (symbols, objects, strings).
-#[allow(dead_code)]
 mod container;
-
-// Taken up by the reader that joins container and strings in a later step.
-#[allow(dead_code)]
-mod strings;
-
-// Taken up by the reader that maps objects to symbols in a later step.
-#[allow(dead_code)]
 mod numbers;
-
-// Taken up by the reader that maps objects to symbols in a later step.
-#[allow(dead_code)]
+mod objects;
+mod strings;
 mod symbols;
 
 pub use container::is_ocd;
+
+use crate::{MapDocument, OmapError};
+
+/// Objects whose symbol number the chosen set does not know, or knows as another kind of
+/// symbol, are left out. Warning; `symbols` are the numbers, `count` the objects left out.
+pub const OCD_SYMBOL_UNMAPPED: &str = "ocd_symbol_unmapped";
+/// Fewer than half of the objects with a symbol number mapped. Warning; `count` is the number of
+/// objects with a symbol number (mapped and unmapped), so the share mapped is
+/// `(count - unmapped) / count` with `unmapped` the count of [`OCD_SYMBOL_UNMAPPED`].
+pub const OCD_MOSTLY_UNMAPPED: &str = "ocd_mostly_unmapped";
+/// Objects of a kind the reader does not print: graphic, image and layout objects, line texts,
+/// rectangles, objects of OCAD's course setting. Framed texts and formatted (box) texts are read
+/// as plain texts and counted here too. Warning; `symbols` are the numbers, `count` the objects.
+pub const OCD_OBJECT_UNSUPPORTED: &str = "ocd_object_unsupported";
+/// Background maps (templates) of the file are not printed. Info; `count` is their number.
+pub const OCD_TEMPLATE_IGNORED: &str = "ocd_template_ignored";
+/// The object index ends at a full block whose link leads outside the file: the file is cut off
+/// and objects after that point are missing. Warning; `count` is the number of objects read.
+pub const OCD_OBJECTS_CUT: &str = "ocd_objects_cut";
+
+/// Reads an OCAD file (format 12 or later) into the map model. Detection is by the first bytes
+/// ([`is_ocd`]); the caller keeps its own message for bytes that are no OCAD file.
+///
+/// Errors on a version below 12, a damaged file, and a file in which no object maps to a symbol
+/// of the embedded sets (the message names the symbol numbers seen).
+pub fn read_ocd(bytes: &[u8]) -> Result<MapDocument, OmapError> {
+    objects::read_document(bytes)
+}

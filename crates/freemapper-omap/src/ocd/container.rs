@@ -40,7 +40,7 @@ pub fn is_ocd(bytes: &[u8]) -> bool {
     bytes.starts_with(&MAGIC)
 }
 
-fn bad(what: &str) -> OmapError {
+pub(crate) fn bad(what: &str) -> OmapError {
     OmapError::Unsupported(format!("The OCAD file is damaged: {what}."))
 }
 
@@ -57,10 +57,32 @@ fn i32_at(bytes: &[u8], at: usize) -> Option<i32> {
 #[derive(Debug)]
 pub(crate) struct Container<'a> {
     bytes: &'a [u8],
+    // Checked in `parse`; the reader needs nothing more from it, only the tests read it back.
+    #[cfg_attr(not(test), allow(dead_code))]
     version: u16,
     first_symbol_block: usize,
     first_object_block: usize,
     first_string_block: usize,
+}
+
+/// Index status of an object that is deleted (reference 1.3).
+const STATUS_DELETED: u8 = 0;
+/// Index status of an object that is deleted for undo.
+const STATUS_DELETED_FOR_UNDO: u8 = 3;
+
+/// One object record with the status of its index entry.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ObjectRecord<'a> {
+    /// `Status` of the index entry: 1 normal, 2 hidden, 0 and 3 deleted.
+    pub status: u8,
+    pub bytes: &'a [u8],
+}
+
+impl ObjectRecord<'_> {
+    /// Whether the index marks the object as deleted (status 0 or 3); readers skip it.
+    pub(crate) fn is_deleted(&self) -> bool {
+        matches!(self.status, STATUS_DELETED | STATUS_DELETED_FOR_UNDO)
+    }
 }
 
 /// One slice of the file, checked: `[pos, pos + len)` lies inside `bytes`.
@@ -147,6 +169,7 @@ impl<'a> Container<'a> {
         Ok((0..ENTRIES_PER_BLOCK).all(used))
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn version(&self) -> u16 {
         self.version
     }
@@ -249,9 +272,10 @@ impl<'a> Container<'a> {
         Ok(out)
     }
 
-    /// The object records, each checked to lie inside the file, in index order. The length comes
-    /// from the index entry (reference 1.3); entries without a position are skipped.
-    pub(crate) fn object_records(&self) -> Result<Vec<&'a [u8]>, OmapError> {
+    /// The object records with their index status, each checked to lie inside the file, in index
+    /// order. The length comes from the index entry (reference 1.3); entries without a position
+    /// are skipped. Deleted records are returned too; callers skip them before decoding.
+    pub(crate) fn object_records(&self) -> Result<Vec<ObjectRecord<'a>>, OmapError> {
         let mut out = Vec::new();
         let mut live = Vec::new();
         self.for_entries(
@@ -278,11 +302,15 @@ impl<'a> Container<'a> {
                 }
                 let rec = slice_at(self.bytes, pos, len)
                     .ok_or_else(|| bad("an object reaches past the end of the file"))?;
-                out.push(rec);
-                // Status 0 (deleted) and 3 (deleted for undo) may share space with a live record.
-                if !matches!(entry.get(30), Some(0 | 3)) {
+                let record = ObjectRecord {
+                    status: entry.get(30).copied().unwrap_or(STATUS_DELETED),
+                    bytes: rec,
+                };
+                // Deleted records may share space with a live record.
+                if !record.is_deleted() {
                     live.push(rec);
                 }
+                out.push(record);
                 Ok(())
             },
         )?;
@@ -504,10 +532,10 @@ mod tests {
         put_u32(&mut b, second + 4 + 255 * 40 + 20, 100);
         let objs = Container::parse(&b).unwrap().object_records().unwrap();
         assert_eq!(
-            objs.iter().map(|o| o.len()).collect::<Vec<_>>(),
+            objs.iter().map(|o| o.bytes.len()).collect::<Vec<_>>(),
             vec![60, 100]
         );
-        assert_eq!(objs[0].as_ptr() as usize - b.as_ptr() as usize, o1);
+        assert_eq!(objs[0].bytes.as_ptr() as usize - b.as_ptr() as usize, o1);
     }
 
     #[test]
@@ -856,7 +884,9 @@ mod tests {
         assert_eq!(syms[1].len(), 8);
         let objs = c.object_records().unwrap();
         assert_eq!(objs.len(), 1);
-        assert_eq!(objs[0].len(), 64);
+        assert_eq!(objs[0].bytes.len(), 64);
+        // The entry's status was left at 0: the record is deleted.
+        assert!(objs[0].is_deleted());
         assert_eq!(c.strings().unwrap(), vec![(1039, &b"\tm10"[..])]);
     }
 }
