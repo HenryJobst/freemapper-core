@@ -27,14 +27,17 @@ The two project maps have no area with a hole, no curve and no rotated point. `s
 map for that, written with freemapper's own `.omap` writer from objects built in code: an area with one hole, a
 line with one Bezier curve and a corner (dash) point, a knoll rotated by 40 degrees, and the text of three
 alignments (left, centre, right). `shapes.ocd` is the writer's `.ocd` of the same document. The map notes say
-that it is synthetic. Same freemapper commit, same georeferencing as `sprint`; the test source is the second one
+that it is synthetic. The `<symbols>` of `shapes.omap` were cut by hand to the four symbols the objects use (109, 413, 506, 704), with their ids unchanged and nothing else touched, which takes the file from 265 KB to 14 KB; the writer's own output carries the whole set. Same freemapper commit, same georeferencing as `sprint`; the test source is the second one
 below.
 
 What the writer does not carry, and so what `ocd_roundtrip.rs` does not compare:
 
-- Corner and dash points: the writer writes no corner bit, so the dash flag on the line is lost.
+- Corner and dash points: the writer writes no corner bit, so the dash flag on the line is lost. The point is in
+  the fixture for a later writer; today it adds nothing to the comparison.
 - Text rotation: the writer writes every text at angle 0. The reader's text rotation is tested with hand-built
   records in `ocd/objects.rs`.
+- Text alignment other than left: see the next item. The decode of centre and right is tested with
+  hand-built records in `ocd/objects.rs`.
 - A second and third alignment of one text code: the writer gives them the next free numbers (704001, 704002),
   which the reader cannot map back. The two texts drop with `ocd_symbol_unmapped`, and the test checks both
   that and the note (ADR 0051).
