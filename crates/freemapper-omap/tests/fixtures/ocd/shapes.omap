@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map xmlns="http://openorienteering.org/apps/mapper/xml/v2" version="9">
+<notes>Hand-made test map of freemapper-core (synthetic, no map data)</notes>
+<georeferencing scale="4000" grid_scale_factor="0.999675" auxiliary_scale_factor="1" declination="5.31" grivation="6.23">
+<projected_crs id="EPSG"><spec language="PROJ.4">+init=epsg:25833</spec><parameter>25833</parameter><ref_point x="421612.677" y="5821735.982"/></projected_crs>
+<geographic_crs id="Geographic coordinates"><spec language="PROJ.4">+proj=latlong +datum=WGS84</spec><ref_point_deg lat="52.54006324565924" lon="13.844188378617144"/></geographic_crs>
+</georeferencing>
+<colors count="33">
+<color priority="0" name="Purple for course overprint" c="0.35" m="0.85" y="0" k="0" opacity="1"><spotcolors knockout="true"><namedcolor>PURPLE</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.65" g="0.15" b="1"/></color>
+<color priority="1" name="White for course overprint" c="0" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="1" b="1"/></color>
+<color priority="2" name="Black 100%" c="0" m="0" y="0" k="1" opacity="1"><spotcolors><namedcolor>BLACK</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0" g="0" b="0"/></color>
+<color priority="3" name="Green 100%" c="0.8" m="0" y="1" k="0" opacity="1"><spotcolors><namedcolor>GREEN</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.2" g="1" b="0"/></color>
+<color priority="4" name="White for railway" c="0" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="1" b="1"/></color>
+<color priority="5" name="Purple for track symbols" c="0.35" m="0.85" y="0" k="0" opacity="1"><spotcolors><component factor="1" spotcolor="0"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.65" g="0.15" b="1"/></color>
+<color priority="6" name="Purple 50%" c="0.18" m="0.43" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="0"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.82" g="0.57" b="1"/></color>
+<color priority="7" name="Blue 100%" c="1" m="0" y="0" k="0" opacity="1"><spotcolors><namedcolor>BLUE</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0" g="1" b="1"/></color>
+<color priority="8" name="Brown 100%" c="0.25" m="0.75" y="1" k="0" opacity="1"><spotcolors><namedcolor>BROWN</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.75" g="0.25" b="0"/></color>
+<color priority="9" name="Black 60%" c="0" m="0" y="0" k="0.6" opacity="1"><spotcolors knockout="true"><component factor="0.6" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.4" g="0.4" b="0.4"/></color>
+<color priority="10" name="Black 50%" c="0" m="0" y="0" k="0.5" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.5" g="0.5" b="0.5"/></color>
+<color priority="11" name="Black 20%" c="0" m="0" y="0" k="0.2" opacity="1"><spotcolors knockout="true"><component factor="0.2" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.8" g="0.8" b="0.8"/></color>
+<color priority="12" name="White over light brown" c="0" m="0" y="0" k="0" opacity="1"><spotcolors><component factor="0" spotcolor="8"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="1" b="1"/></color>
+<color priority="13" name="Lower brown 50%" c="0.1" m="0.35" y="0.5" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="8"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.9" g="0.65" b="0.5"/></color>
+<color priority="14" name="Lower brown 30%" c="0.06" m="0.23" y="0.33" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.3" spotcolor="8"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.94" g="0.77" b="0.67"/></color>
+<color priority="15" name="Black below lower light brown" c="0" m="0" y="0" k="1" opacity="1"><spotcolors><component factor="1" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0" g="0" b="0"/></color>
+<color priority="16" name="Blue 100% for area features" c="1" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="1" spotcolor="7"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0" g="1" b="1"/></color>
+<color priority="17" name="Blue 70%" c="0.7" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.7" spotcolor="7"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.3" g="1" b="1"/></color>
+<color priority="18" name="Blue 30%" c="0.3" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.3" spotcolor="7"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.7" g="1" b="1"/></color>
+<color priority="19" name="OpenOrienteering Blue" c="0.5" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="7"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.5" g="1" b="1"/></color>
+<color priority="20" name="OpenOrienteering Orange" c="0.125" m="0.54375" y="0.895" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="8"/><component factor="1" spotcolor="30"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.875" g="0.45625" b="0.105"/></color>
+<color priority="21" name="White over green" c="0" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0" spotcolor="3"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="1" b="1"/></color>
+<color priority="22" name="Green 50%/Yellow 100%" c="0.38" m="0.27" y="1" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="3"/><component factor="1" spotcolor="30"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.62" g="0.73" b="0"/></color>
+<color priority="23" name="Black 30% for bare rock" c="0" m="0" y="0" k="0.3" opacity="1"><spotcolors knockout="true"><component factor="0.3" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.7" g="0.7" b="0.7"/></color>
+<color priority="24" name="Green 100% for area features" c="0.8" m="0" y="1" k="0" opacity="1"><spotcolors knockout="true"><component factor="1" spotcolor="3"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.2" g="1" b="0"/></color>
+<color priority="25" name="Green 60%" c="0.48" m="0" y="0.6" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.6" spotcolor="3"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.52" g="1" b="0.4"/></color>
+<color priority="26" name="Green 30%" c="0.24" m="0" y="0.3" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.3" spotcolor="3"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.76" g="1" b="0.7"/></color>
+<color priority="27" name="Green 100% for undergrowth" c="0.8" m="0" y="1" k="0" opacity="1"><spotcolors knockout="true"><component factor="1" spotcolor="3"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0.2" g="1" b="0"/></color>
+<color priority="28" name="White over yellow" c="0" m="0" y="0" k="0" opacity="1"><spotcolors knockout="true"><component factor="0" spotcolor="30"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="1" g="1" b="1"/></color>
+<color priority="29" name="Black for open land" c="0" m="0" y="0" k="1" opacity="1"><spotcolors><component factor="1" spotcolor="2"/></spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor" r="0" g="0" b="0"/></color>
+<color priority="30" name="Yellow 100%" c="0" m="0.27" y="0.79" k="0" opacity="1"><spotcolors knockout="true"><namedcolor>YELLOW</namedcolor></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="1" g="0.73" b="0.21"/></color>
+<color priority="31" name="Yellow 50%" c="0" m="0.14" y="0.4" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.5" spotcolor="30"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="1" g="0.86" b="0.6"/></color>
+<color priority="32" name="Lower brown 30% for walkable area" c="0.06" m="0.23" y="0.33" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.3" spotcolor="8"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.94" g="0.77" b="0.67"/></color>
+</colors>
+<barrier version="6" required="0.6.0">
+<symbols count="4" id="ISSprOM 2019">
+<symbol type="1" id="13" code="109" name="Small knoll"><description>A small obvious mound or rocky knoll which cannot be drawn to scale with a Contour (101), Index contour (102) or Form line (103). The symbol shall not touch or overlap contours.
+Minimum height: 0.5 m.
+Footprint: 3 m in diameter.</description><point_symbol inner_radius="375" inner_color="8" outer_width="0" outer_color="-1" elements="0"/></symbol>
+<symbol type="4" id="95" code="413" name="Orchard"><description>Land planted with fruit trees or bushes, normally in regular pattern.
+The dot lines may be orientated to show the direction of planting. At least four dots shall be clearly visible. Must be combined with either symbol Open land (401) or Rough open land (403).
+Minimum width: 2 mm.
+Minimum area: 4 mm² (64 m²)</description><area_symbol inner_color="30" min_area="4000" rotatable="true" patterns="1"><pattern type="2" angle="0" rotatable="true" line_spacing="1200" line_offset="0" offset_along_line="0" point_distance="1200"><symbol type="1" code="" name="Pattern fill 1"><point_symbol rotatable="true" inner_radius="340" inner_color="24" outer_width="0" outer_color="-1" elements="0"/></symbol></pattern></area_symbol></symbol>
+<symbol type="2" id="122" code="506" name="Small unpaved footpath or track"><description>A small unpaved footpath or track.
+Minimum length (isolated): two dashes (3.4 mm - footprint 13.6 m).</description><line_symbol color="2" line_width="270" minimum_length="0" join_style="1" cap_style="0" start_offset="0" end_offset="0" dashed="true" segment_length="4000" end_length="0" show_at_least_one_symbol="true" minimum_mid_symbol_count="0" minimum_mid_symbol_count_when_closed="0" dash_length="1500" break_length="370" dashes_in_group="1" in_group_break_length="500" mid_symbols_per_spot="1" mid_symbol_distance="0"/></symbol>
+<symbol type="8" id="170" code="704" name="Control number"><description>The number of the control is placed close to the control point circle in such a way that it does not obscure important detail.
+An option for heavily building filled map is the possibility to have a white border with 0.1 or 0.15 mm in width.</description><text_symbol icon_text="5" rotatable="true"><font family="Arial" size="5588"/><text color="0" line_spacing="1" paragraph_spacing="0" character_spacing="0" kerning="true"/></text_symbol></symbol>
+</symbols>
+<parts count="1" current="0">
+<part name="default part"><objects count="6">
+<object type="1" symbol="95"><coords count="9">0 0;20000 0;20000 20000;0 20000;0 0 18;5000 5000;15000 5000;15000 15000;5000 5000 18;</coords><pattern rotation="0"><coord x="0" y="0"/></pattern></object>
+<object type="1" symbol="122"><coords count="6">30000 0 1;33000 8000;37000 8000;40000 0;45000 5000 32;50000 0;</coords><pattern rotation="0"><coord x="0" y="0"/></pattern></object>
+<object type="0" symbol="13" rotation="0.6981317007977318"><coords count="1">60000 10000;</coords></object>
+<object type="4" symbol="170" h_align="0" v_align="0"><coords count="1">0 30000;</coords><text>12</text></object>
+<object type="4" symbol="170" h_align="1" v_align="0"><coords count="1">30000 30000;</coords><text>34</text></object>
+<object type="4" symbol="170" h_align="2" v_align="0"><coords count="1">60000 30000;</coords><text>56</text></object>
+</objects></part>
+</parts>
+<templates count="7" first_front_template="0">
+<template type="TemplateMap" open="true" name="candidates-terrain.omap" path="templates/candidates-terrain.omap" relpath="templates/candidates-terrain.omap" georef="true"></template>
+<template type="TemplateMap" open="true" name="candidates-water.omap" path="templates/candidates-water.omap" relpath="templates/candidates-water.omap" georef="true"></template>
+<template type="TemplateMap" open="true" name="candidates-vegetation.omap" path="templates/candidates-vegetation.omap" relpath="templates/candidates-vegetation.omap" georef="true"></template>
+<template type="TemplateMap" open="true" name="candidates-paths.omap" path="templates/candidates-paths.omap" relpath="templates/candidates-paths.omap" georef="true"></template>
+<template type="TemplateMap" open="true" name="candidates-barriers.omap" path="templates/candidates-barriers.omap" relpath="templates/candidates-barriers.omap" georef="true"></template>
+<template type="TemplateMap" open="true" name="candidates-features.omap" path="templates/candidates-features.omap" relpath="templates/candidates-features.omap" georef="true"></template>
+<template type="TemplateMap" open="true" name="candidates-out-of-bounds.omap" path="templates/candidates-out-of-bounds.omap" relpath="templates/candidates-out-of-bounds.omap" georef="true"></template>
+<defaults use_meters_per_pixel="true" meters_per_pixel="0" dpi="0" scale="0"/>
+</templates>
+<view>
+<grid color="#646464" display="0" alignment="0" additional_rotation="0" unit="1" h_spacing="500" v_spacing="500" h_offset="0" v_offset="0" snapping_enabled="true"/>
+<map_view zoom="1" position_x="0" position_y="0"><map opacity="1" visible="true"/><templates count="7"><ref template="0" visible="false" opacity="0.7"/><ref template="1" visible="false" opacity="0.7"/><ref template="2" visible="false" opacity="0.7"/><ref template="3" visible="false" opacity="0.7"/><ref template="4" visible="false" opacity="0.7"/><ref template="5" visible="false" opacity="0.7"/><ref template="6" visible="false" opacity="0.7"/></templates></map_view>
+</view>
+</barrier>
+</map>

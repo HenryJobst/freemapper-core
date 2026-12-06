@@ -116,6 +116,34 @@ pub struct MapDocument {
     pub templates: Vec<TemplateRef>,
     /// Objects of a type the reader does not know (not point, path or text), left out.
     pub unknown_objects: usize,
+    /// What an import from another format left out or could not map, in a stable form for the
+    /// apps' notes. Empty for `.omap` and `.xmap`.
+    pub import_notes: Vec<ImportNote>,
+}
+
+/// How much an [`ImportNote`] matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ImportSeverity {
+    Info,
+    Warning,
+}
+
+/// A finding of an import, such as objects of an OCAD file whose symbol numbers the embedded
+/// sets do not know. `code` is stable (for example `ocd_symbol_unmapped`), so the apps can word
+/// the note in their own languages; the codes are listed in [`crate::ocd`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ImportNote {
+    pub code: &'static str,
+    pub severity: ImportSeverity,
+    /// The symbol numbers the note is about, as stored in the source file, ascending. For an OCAD
+    /// file these are the raw `SymNum` values (the symbol number times 1000, so 506000 is symbol
+    /// 506), and they include 0 and negative numbers: -2 for graphic objects and -3 for images.
+    /// Format them with care: `n / 1000` and `n % 1000` give "0.-02" for -2.
+    pub symbols: Vec<i32>,
+    /// How many objects the note is about; see the code for what is counted.
+    pub count: usize,
 }
 
 /// Builds one closed ring: drops a duplicate closing input point, then repeats the first point
