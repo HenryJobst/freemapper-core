@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-06
+
 ### Added
 
 - `freemapper-omap`: `read_map_file` reads OCAD files (`.ocd`, file format 12 and later) as well as `.omap` and `.xmap`. It decides by the first bytes (`0x0CAD`), never by the extension, so an `.omap` named `.ocd` and the reverse both read. Bytes that are neither keep the old messages. `ocd::read_ocd` and `ocd::is_ocd` are public. Symbols are mapped by their OCAD number to the embedded sets ISSprOM 2019 or school map 2019; colours come from the set, not from the file. The reader refuses a file below version 12, a damaged file (every offset, count and chain is checked, and index blocks that overlap are refused), a file without a usable scale parameter, and a file in which no object maps to a symbol, and names the numbers it saw (the first 20). A forest map (ISOM) is not recognised as one: its numbers are matched against ISSprOM, so objects whose numbers happen to fit print with sprint symbols and no note says so. Rotated area patterns, double-line gaps and map notes are not read. A symbol number from 999000 up never maps, because freemapper's writer uses it for symbols it cannot number (ADR 0051). An `.ocd` and the `.omap` it was written from do not give byte-equal renders: the writer rounds the OCAD origin to whole metres, OCAD has no combined scale factor, the colour tables differ and the walkable-area fill is left out. The core tests compare grid positions with a tolerance of 0.012 mm on paper, and an app that compares rendered output of the two does the same (ADR 0051).
