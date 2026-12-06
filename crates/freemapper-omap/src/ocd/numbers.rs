@@ -45,8 +45,9 @@ pub(crate) fn school() -> &'static SymbolSet {
 
 /// The set code of an OCAD symbol number, or `None` when the set does not know the number.
 ///
-/// An exception number maps to its code, any other multiple of 1000 to `number / 1000`; a number
-/// with a fraction that is no exception has no code. The result must exist in the school set
+/// An exception number maps to its code, any other multiple of 1000 to `number / 1000`, and any
+/// other number to the decimal code the writer's plain rule makes of it (501800 is 501.8) unless that
+/// code has an exception of its own. The result must exist in the school set
 /// (`school`) or in ISSprOM 2019. The hedge is 410002 in the school set and 411002 otherwise;
 /// 410002 maps only in the school set, because 410.002 is a different symbol in ISSprOM 2019-2;
 /// 411002 maps in both, because the school set has no 411.002 and a school map saved from the
@@ -65,7 +66,16 @@ pub(crate) fn code_for_number(number: i32, school_set: bool) -> Option<String> {
     } else if number % 1000 == 0 {
         (number / 1000).to_string()
     } else {
-        return None;
+        // The writer's decimal rule: `main * 1000 + sub`, `sub` padded on the right to three
+        // digits (501.8 is 501800), so the code is `main.` and the digits without trailing zeros.
+        let sub = format!("{:03}", number % 1000);
+        let code = format!("{}.{}", number / 1000, sub.trim_end_matches('0'));
+        // A code with an exception has its number there; the plain number of such a code is
+        // another symbol's or none (301100 is not 301.1).
+        if EXCEPTIONS.iter().any(|(c, _)| *c == code) {
+            return None;
+        }
+        code
     };
     let set = if school_set { school() } else { issprom() };
     set.id_for_code(&code).is_some().then_some(code)
@@ -164,6 +174,45 @@ mod tests {
         assert_eq!(code_for_number(301_000, false).as_deref(), Some("301"));
         assert_eq!(code_for_number(506_000, false).as_deref(), Some("506"));
         assert_eq!(code_for_number(101_000, true).as_deref(), Some("101"));
+    }
+
+    /// The writer's plain rule for a decimal code is `main * 1000 + sub` with `sub` padded on the
+    /// right to three digits (501.8 is 501800); every code of the sets that has no exception must
+    /// come back from its number. Found by the fixtures of the writer: 501.8 was unmapped.
+    #[test]
+    fn decimal_codes_map_back_by_the_plain_rule() {
+        assert_eq!(code_for_number(501_800, false).as_deref(), Some("501.8"));
+        assert_eq!(code_for_number(501_800, true).as_deref(), Some("501.8"));
+        for (set, school_set) in [(issprom(), false), (school(), true)] {
+            for (code, _) in set.codes() {
+                let Some(number) = plain_number(code) else {
+                    continue;
+                };
+                if EXCEPTIONS.iter().any(|(c, n)| *c == code || *n == number) {
+                    continue;
+                }
+                assert_eq!(
+                    code_for_number(number, school_set).as_deref(),
+                    Some(code),
+                    "{code} is {number}"
+                );
+            }
+        }
+    }
+
+    /// The writer's decimal rule (freemapper `ocad_number` after the table).
+    fn plain_number(code: &str) -> Option<i32> {
+        let (main, sub) = code.split_once('.').unwrap_or((code, ""));
+        let main: i32 = main.parse().ok()?;
+        if sub.len() > 3 || !sub.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let sub: i32 = if sub.is_empty() {
+            0
+        } else {
+            format!("{sub:0<3}").parse().ok()?
+        };
+        Some(main * 1000 + sub)
     }
 
     #[test]
