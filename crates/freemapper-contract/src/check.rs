@@ -73,12 +73,12 @@ pub fn check(omap_xml: &str, sidecar_toml: &str) -> Result<Vec<Violation>, Contr
     let shown =
         |value: Option<String>| value.unwrap_or_else(|| "missing or of another type".into());
 
-    let scales = sidecar
+    let range = sidecar
         .map_kind
         .known()
-        .map(|kind| kind.drawing_scales())
-        .filter(|scales| !scales.is_empty());
-    if scales.is_none() {
+        .filter(|kind| kind.is_written_by_freemapper())
+        .map(|kind| kind.scale_range());
+    if range.is_none() {
         report(
             Rule::KindKnown,
             format!(
@@ -97,8 +97,8 @@ pub fn check(omap_xml: &str, sidecar_toml: &str) -> Result<Vec<Violation>, Contr
         );
     }
     let scale = sidecar.scale_denominator;
-    if let (Some(scales), Some(scale)) = (scales, scale)
-        && !scales.contains(&scale)
+    if let (Some(range), Some(scale)) = (range, scale)
+        && !range.contains(&scale)
     {
         report(Rule::ScaleAllowed, format!("{KEY_SCALE}: {scale}"));
     }
@@ -290,10 +290,22 @@ mod tests {
     }
 
     #[test]
-    fn sprint_at_3000_is_not_allowed() {
-        let map = test_map(3000, CRS, &good_parts());
+    fn scale_allowed_accepts_the_whole_range() {
+        let map = test_map(2000, CRS, &good_parts());
         let sidecar = sidecar_with("map_kind", "map_kind = \"sprint\"")
-            .replace("scale_denominator = 1000", "scale_denominator = 3000");
+            .replace("scale_denominator = 1000", "scale_denominator = 2000");
+        assert_eq!(rules(&map, &sidecar), []);
+    }
+
+    #[test]
+    fn scale_allowed_flags_outside_the_range() {
+        let map = test_map(8001, CRS, &good_parts());
+        let sidecar = sidecar_with("map_kind", "map_kind = \"sprint\"")
+            .replace("scale_denominator = 1000", "scale_denominator = 8001");
+        assert_eq!(rules(&map, &sidecar), [Rule::ScaleAllowed]);
+        let map = test_map(4999, CRS, &good_parts());
+        let sidecar = sidecar_with("map_kind", "map_kind = \"forest\"")
+            .replace("scale_denominator = 1000", "scale_denominator = 4999");
         assert_eq!(rules(&map, &sidecar), [Rule::ScaleAllowed]);
     }
 

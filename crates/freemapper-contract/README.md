@@ -25,7 +25,8 @@ Die Wörter des Vertrags gibt es einmal, hier (Entscheidung 0027). Die drei Anwe
 selbst zu schreiben:
 
 - `MapKind`: die Kartenart (`sprint`, `schoolyard`, `forest`) mit `name`, `from_name`, `base_scale` und
-  `drawing_scales`, den Maßstäben, in denen freemapper sie schreibt. Druckmaßstäbe stehen in
+  `drawing_scales` (den üblichen Maßstäben), `scale_range` (dem erlaubten Bereich), `is_usual_scale` und
+  `symbol_enlargement` (der Symbolvergrößerung, höchstens `MAX_SYMBOL_ENLARGEMENT`). Druckmaßstäbe stehen in
   freemapper-printrules.
 - `Sidecar::parse` liest die Vertragsschlüssel aus dem Text einer `freemapper.toml`, `Sidecar::next_to` die
   Datei neben einer Karte. Eine unbekannte Kartenart ist `SidecarKind::Unknown` mit ihrem Namen und kein
@@ -105,7 +106,9 @@ The words of the contract exist once, here (decision 0027). The three apps use t
 own:
 
 - `MapKind`: the map kind (`sprint`, `schoolyard`, `forest`) with `name`, `from_name`, `base_scale` and
-  `drawing_scales`, the scales freemapper writes it at. Print scales are in freemapper-printrules.
+  `drawing_scales` (the usual scales), `scale_range` (the allowed range), `is_usual_scale` and
+  `symbol_enlargement` (the symbol enlargement, at most `MAX_SYMBOL_ENLARGEMENT`). Print scales are in
+  freemapper-printrules.
 - `Sidecar::parse` reads the contract keys from the text of a `freemapper.toml`, `Sidecar::next_to` the file
   beside a map. An unknown map kind is `SidecarKind::Unknown` with its name and no error; `Sidecar::title`
   gives the title without blanks around it, or nothing.

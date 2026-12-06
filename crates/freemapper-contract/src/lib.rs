@@ -46,7 +46,7 @@ pub use class::{ObjectClass, tag};
 pub use expected::{Expected, ExpectedFrame};
 #[cfg(feature = "fixtures")]
 pub use fixtures::{Fixture, fixture, fixtures};
-pub use kind::{MapKind, UnknownKind};
+pub use kind::{MAX_SYMBOL_ENLARGEMENT, MapKind, UnknownKind};
 pub use sidecar::{Sidecar, SidecarError, SidecarKind, sidecar_path};
 #[cfg(feature = "check")]
 pub use vocabulary::Vocabulary;

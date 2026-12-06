@@ -7,6 +7,14 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-contract`: `MapKind::scale_range` (Sprint 1:500 bis 1:8000, Wald 1:5000 bis 1:25000, Schulhof nur 1:1000), `MapKind::is_usual_scale` und `MapKind::symbol_enlargement` (Basismaßstab geteilt durch Zeichenmaßstab, zwischen 1,0 und der neuen Konstante `MAX_SYMBOL_ENLARGEMENT` von 4,0; beim Schulhof 1,0).
+
+### Geändert
+
+- `freemapper-contract`: `drawing_scales` heißt weiter so, bedeutet aber die üblichen Maßstäbe; für Sprint sind das jetzt 1:3000, 1:4000 und 1:5000. Die Regel `ScaleAllowed` prüft gegen `scale_range`: jeder ganzzahlige Maßstab im Bereich der Kartenart ist erlaubt, Sprint 1:3000 nun auch. Wer `drawing_scales` als Liste der erlaubten Maßstäbe las, nimmt dafür `scale_range`.
+
 ## [0.38.0] - 2026-12-06
 
 ### Hinzugefügt

@@ -7,6 +7,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-contract`: `MapKind::scale_range` (sprint 1:500 to 1:8000, forest 1:5000 to 1:25000, schoolyard 1:1000 only), `MapKind::is_usual_scale` and `MapKind::symbol_enlargement` (base scale divided by drawing scale, between 1.0 and the new constant `MAX_SYMBOL_ENLARGEMENT` of 4.0; 1.0 for the schoolyard).
+
+### Changed
+
+- `freemapper-contract`: `drawing_scales` keeps its name but now means the usual scales; for sprint these are 1:3000, 1:4000 and 1:5000. The rule `ScaleAllowed` checks against `scale_range`: every whole scale in the range of the kind is allowed, sprint 1:3000 now too. Code that read `drawing_scales` as the list of allowed scales uses `scale_range` instead.
+
 ## [0.38.0] - 2026-12-06
 
 ### Added
