@@ -16,13 +16,14 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// The parts of the `.omap` that hold freemapper's own symbols: the walkable-area fill (`base`,
-/// sprint only) and the title, scale bar and credits ("peripheral information"). The writer puts
-/// them in the `.ocd` under private numbers 990000 to 994000 that neither embedded set knows, so
-/// the reader leaves them out with `ocd_symbol_unmapped`. Excluded from the comparison and counted:
-/// per fixture the number of objects in these parts, taken when the fixtures were generated (README
-/// next to them), and the note must say exactly that many. The writer's own report counted
-/// `skipped = 0` for both fixtures, so nothing else is missing.
+/// The parts of the `.omap` that hold freemapper's own sheet symbols: the walkable-area fill
+/// (`base`, sprint only) and the title, scale bar and credits ("peripheral information"). The writer
+/// puts them in the `.ocd` under its numbers 990000 to 994000, and the reader recognises them by
+/// number, object type and symbol name, leaves them out and counts them in one Info note
+/// (`ocd_sheet_objects_ignored`) instead of calling them unmapped. They are excluded from the
+/// comparison and counted: per fixture the number of objects in these parts, taken when the fixtures
+/// were generated (README next to them), and the note must say exactly that many. The writer's own
+/// report counted `skipped = 0`, so nothing else is missing.
 const SHEET_PARTS: [&str; 2] = ["base", "peripheral information"];
 const SHEET_OBJECTS: [(&str, usize); 2] = [("sprint", 14), ("school", 13)];
 
@@ -167,19 +168,18 @@ fn ocd_fixture_equals_omap_fixture() {
             })
             .collect();
         assert!(missing.is_empty(), "{name}: not in the .ocd: {missing:?}");
-        let unmapped = ocd
+        let ignored = ocd
             .import_notes
             .iter()
-            .find(|n| n.code == freemapper_omap::ocd::OCD_SYMBOL_UNMAPPED)
-            .expect("the private sheet symbols are noted");
-        assert_eq!(unmapped.count, sheet.len(), "{name}: objects left out");
+            .find(|n| n.code == freemapper_omap::ocd::OCD_SHEET_OBJECTS_IGNORED)
+            .expect("the sheet objects are noted");
+        assert_eq!(ignored.count, sheet.len(), "{name}: sheet objects left out");
+        assert_eq!(ignored.severity, freemapper_omap::ImportSeverity::Info);
+        let codes: Vec<&str> = ocd.import_notes.iter().map(|n| n.code).collect();
         assert!(
-            unmapped
-                .symbols
-                .iter()
-                .all(|n| (990_000..995_000).contains(n)),
-            "{name}: {:?}",
-            unmapped.symbols
+            !codes.contains(&freemapper_omap::ocd::OCD_SYMBOL_UNMAPPED)
+                && !codes.contains(&freemapper_omap::ocd::OCD_MOSTLY_UNMAPPED),
+            "{name}: freemapper's own export raises no unmapped warning: {codes:?}"
         );
         let extra: Vec<_> = from_ocd.iter().flatten().collect();
         assert!(extra.is_empty(), "{name}: only in the .ocd: {extra:?}");
@@ -200,6 +200,11 @@ fn local_real_file() {
         eprintln!("FREEMAPPER_PRINT_OCAD_LOCAL is not set; the local OCAD file test is skipped");
         return;
     };
+    let bytes = std::fs::read(Path::new(&path)).expect("the local file reads");
+    assert!(
+        freemapper_omap::ocd::is_ocd(&bytes),
+        "FREEMAPPER_PRINT_OCAD_LOCAL does not name an OCAD file"
+    );
     let doc = read_map_file(Path::new(&path)).expect("the local OCAD file reads");
     let mapped: usize = doc.parts.iter().map(|p| p.objects.len()).sum();
     assert!(mapped > 0, "no object mapped");

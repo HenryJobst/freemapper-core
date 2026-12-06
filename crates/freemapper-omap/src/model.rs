@@ -123,6 +123,7 @@ pub struct MapDocument {
 
 /// How much an [`ImportNote`] matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImportSeverity {
     Info,
     Warning,
@@ -132,10 +133,14 @@ pub enum ImportSeverity {
 /// sets do not know. `code` is stable (for example `ocd_symbol_unmapped`), so the apps can word
 /// the note in their own languages; the codes are listed in [`crate::ocd`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ImportNote {
     pub code: &'static str,
     pub severity: ImportSeverity,
-    /// The symbol numbers the note is about, as stored in the source file, ascending.
+    /// The symbol numbers the note is about, as stored in the source file, ascending. For an OCAD
+    /// file these are the raw `SymNum` values (the symbol number times 1000, so 506000 is symbol
+    /// 506), and they include 0 and negative numbers: -2 for graphic objects and -3 for images.
+    /// Format them with care: `n / 1000` and `n % 1000` give "0.-02" for -2.
     pub symbols: Vec<i32>,
     /// How many objects the note is about; see the code for what is counted.
     pub count: usize,

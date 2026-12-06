@@ -20,7 +20,7 @@ use super::strings::read_georef;
 use super::symbols::SymbolTable;
 use super::{
     OCD_HIDDEN_IGNORED, OCD_MOSTLY_UNMAPPED, OCD_OBJECT_UNSUPPORTED, OCD_OBJECTS_CUT,
-    OCD_SYMBOL_UNMAPPED, OCD_TEMPLATE_IGNORED,
+    OCD_SHEET_OBJECTS_IGNORED, OCD_SYMBOL_UNMAPPED, OCD_TEMPLATE_IGNORED,
 };
 use crate::coord::{FLAG_CLOSE, FLAG_CURVE_START, FLAG_DASH, FLAG_HOLE};
 use crate::{
@@ -75,7 +75,11 @@ const SYMBOL_STATUS_AT: usize = 11;
 const SYMBOL_HIDDEN: u8 = 2;
 const CS_MODE_AT: usize = 13;
 const CS_OBJ_TYPE_AT: usize = 14;
+const SYMBOL_LINE: u8 = 2;
+const SYMBOL_AREA: u8 = 3;
 const SYMBOL_TEXT: u8 = 4;
+const SYMBOL_NAME_AT: usize = 56;
+const SYMBOL_NAME_UNITS: usize = 63;
 const TEXT_ALIGNMENT_AT: usize = 840;
 const TEXT_FRAME_AT: usize = 990;
 
@@ -309,6 +313,8 @@ struct SymbolInfo {
     v_align: u8,
     /// A text symbol with a frame (`FrMode` set).
     framed: bool,
+    /// One of freemapper's own sheet symbols (see [`is_sheet_symbol`]).
+    sheet: bool,
 }
 
 /// OCAD's `Alignment` (bits 0-1 horizontal: left, centre, right, justified; bits 2-3 vertical:
@@ -326,6 +332,42 @@ fn alignment(a: i16) -> (u8, u8) {
         _ => 0,
     };
     (h, v)
+}
+
+/// The symbols freemapper's writer numbers itself, by thousands: the walkable-area fill (990), the
+/// map title, text and small text (991 to 993) and the bar scale line (994), with the object
+/// type and the name the writer gives them. A second alignment or a border takes a number
+/// above (993001), which the thousands cover.
+const SHEET_SYMBOLS: [(i32, u8, &str); 5] = [
+    (990, SYMBOL_AREA, "Walkable area (base fill)"),
+    (991, SYMBOL_TEXT, "Map title"),
+    (992, SYMBOL_TEXT, "Map text"),
+    (993, SYMBOL_TEXT, "Map small text"),
+    (994, SYMBOL_LINE, "Bar scale line"),
+];
+
+/// Whether a symbol is one of freemapper's sheet symbols: the number, the symbol type and the name
+/// must all match, so a club's own symbol numbered 990 to 994 stays an ordinary symbol.
+fn is_sheet_symbol(number: i32, otp: u8, name: &str) -> bool {
+    SHEET_SYMBOLS
+        .iter()
+        .any(|&(thousands, t, n)| number / 1000 == thousands && otp == t && name == n)
+}
+
+/// The name of a symbol record: UTF-16 at offset 56, at most 63 units, up to the first NUL.
+fn symbol_name(rec: &[u8]) -> String {
+    let units = rec
+        .get(SYMBOL_NAME_AT..)
+        .unwrap_or(&[])
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .take(SYMBOL_NAME_UNITS)
+        .map(|&b| u16::from_le_bytes(b))
+        .take_while(|&u| u != 0);
+    char::decode_utf16(units)
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
 }
 
 /// The facts of every symbol, by number; the first record of a number wins. Each offset is
@@ -346,6 +388,7 @@ fn symbol_infos(records: &[&[u8]], table: &SymbolTable) -> HashMap<i32, SymbolIn
             h_align,
             v_align,
             framed: text && set(TEXT_FRAME_AT),
+            sheet: is_sheet_symbol(number, otp, &symbol_name(rec)),
         });
     }
     out
@@ -379,6 +422,11 @@ fn fits(otp: u8, ty: u32) -> bool {
         OTP_TEXT | OTP_FORMATTED_TEXT => ty == SET_TEXT,
         _ => false,
     }
+}
+
+/// Whether the object has a symbol of freemapper's sheet (see [`is_sheet_symbol`]).
+fn sheet(h: &Header, infos: &HashMap<i32, SymbolInfo>) -> bool {
+    infos.get(&h.symbol).is_some_and(|i| i.sheet)
 }
 
 /// Whether the reader prints objects of this kind at all.
@@ -480,7 +528,7 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     let mut numbers = Vec::new();
     for record in &records {
         let h = header(record.bytes, limits)?;
-        if !hidden_by(record, &h) && supported(&h, &infos) {
+        if !hidden_by(record, &h) && !sheet(&h, &infos) && supported(&h, &infos) {
             numbers.push(h.symbol);
         }
     }
@@ -492,12 +540,17 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     let mut objects = Vec::new();
     let (mut unmapped, mut unsupported, mut hidden) =
         (Tally::default(), Tally::default(), Tally::default());
-    let (mut considered, mut budget) = (0usize, 0usize);
+    let mut sheet_objects = 0usize;
+    let (mut considered, mut budget, mut dropped_late) = (0usize, 0usize, 0usize);
     for record in &records {
         let rec = record.bytes;
         let h = header(rec, limits)?;
         if hidden_by(record, &h) {
             hidden.add(h.symbol);
+            continue;
+        }
+        if sheet(&h, &infos) {
+            sheet_objects += 1;
             continue;
         }
         if !supported(&h, &infos) {
@@ -515,7 +568,11 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
             continue;
         };
         let text = matches!(h.otp, OTP_TEXT | OTP_FORMATTED_TEXT);
+        // From here a drop is not a mapping failure: the object has a symbol but cannot print, so
+        // it leaves the share that `ocd_mostly_unmapped` compares.
         if text && !h.text_fits {
+            considered -= 1;
+            dropped_late += 1;
             unsupported.add(h.symbol);
             continue;
         }
@@ -525,6 +582,8 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
         }
         let raw = coords(rec, &h)?;
         if raw.is_empty() {
+            considered -= 1;
+            dropped_late += 1;
             unsupported.add(h.symbol);
             continue;
         }
@@ -540,6 +599,8 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
             OTP_AREA => (MapObjectKind::Path, area_coords(&raw)),
             _ => {
                 let Some(kind) = text_object(&h, &raw, text_of(rec, &h), info) else {
+                    considered -= 1;
+                    dropped_late += 1;
                     unsupported.add(h.symbol);
                     continue;
                 };
@@ -563,7 +624,7 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
         return Err(nothing_to_print(
             mapped,
             &unmapped.symbols,
-            unsupported.count > 0 && considered == 0 && hidden.count == 0,
+            unsupported.count > 0 && considered + dropped_late == 0 && hidden.count == 0,
         ));
     }
     let mut import_notes = Vec::new();
@@ -581,6 +642,14 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
         severity: ImportSeverity::Info,
         ..n
     }));
+    if sheet_objects > 0 {
+        import_notes.push(ImportNote {
+            code: OCD_SHEET_OBJECTS_IGNORED,
+            severity: ImportSeverity::Info,
+            symbols: Vec::new(),
+            count: sheet_objects,
+        });
+    }
     if templates > 0 {
         import_notes.push(ImportNote {
             code: OCD_TEMPLATE_IGNORED,
@@ -1263,6 +1332,121 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A symbol record with the name freemapper's writer puts at offset 56 (UTF-16, 63 units).
+    fn named(mut rec: Vec<u8>, name: &str) -> Vec<u8> {
+        for (i, unit) in name.encode_utf16().take(63).enumerate() {
+            put(&mut rec, 56 + 2 * i, &unit.to_le_bytes());
+        }
+        rec
+    }
+
+    fn sheet_symbols() -> Ocd {
+        let mut text = text_symbol(991_000, 0, 0);
+        text = named(text, "Map title");
+        Ocd::new()
+            .symbol(named(symbol(990_000, 3), "Walkable area (base fill)"))
+            .symbol(text)
+            .symbol(named(symbol(994_000, 2), "Bar scale line"))
+            .symbol(named(symbol(994_001, 2), "Bar scale line"))
+    }
+
+    #[test]
+    fn freemappers_sheet_objects_are_ignored_with_one_info_note() {
+        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
+        let b = sheet_symbols()
+            .object(object(990_000, 3, 0, &square, None))
+            .object(object(991_000, 4, 0, &[c(0, 0)], Some("Title")))
+            .object(line(994_000, &[c(0, 0), c(100, 0)]))
+            .object(line(994_001, &[c(0, 0), c(100, 0)]))
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .build();
+        let doc = read(&b);
+        assert_eq!(objects(&doc).len(), 1);
+        // No unmapped warning and no "mostly unmapped", although 4 of 5 objects are left out.
+        assert_eq!(
+            doc.import_notes,
+            vec![ImportNote {
+                code: OCD_SHEET_OBJECTS_IGNORED,
+                severity: ImportSeverity::Info,
+                symbols: Vec::new(),
+                count: 4,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_club_symbol_with_a_sheet_number_stays_unmapped() {
+        // Same number, another name; right name, wrong object type; right name, another number.
+        let b = Ocd::new()
+            .symbol(named(symbol(990_000, 3), "Club area"))
+            .symbol(named(symbol(994_000, 3), "Bar scale line"))
+            .symbol(named(symbol(995_000, 2), "Bar scale line"))
+            .object(object(990_000, 3, 0, &[c(0, 0), c(9, 0), c(9, 9)], None))
+            .object(object(994_000, 3, 0, &[c(0, 0), c(9, 0), c(9, 9)], None))
+            .object(line(995_000, &[c(0, 0), c(100, 0)]))
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .build();
+        let doc = read(&b);
+        assert!(note(&doc, OCD_SHEET_OBJECTS_IGNORED).is_none());
+        assert_eq!(
+            note(&doc, OCD_SYMBOL_UNMAPPED).unwrap().symbols,
+            [990_000, 994_000, 995_000]
+        );
+    }
+
+    #[test]
+    fn a_file_of_sheet_objects_only_is_refused_as_empty() {
+        let b = sheet_symbols()
+            .object(line(994_000, &[c(0, 0), c(100, 0)]))
+            .object(object(991_000, 4, 0, &[c(0, 0)], Some("Title")))
+            .build();
+        assert_eq!(
+            message(read_document(&b)),
+            "The OCAD file has no map objects to print."
+        );
+    }
+
+    #[test]
+    fn objects_that_map_but_do_not_print_are_not_counted_as_mapped() {
+        // One real line, one text without coordinates and one unmapped line: of the two
+        // candidates that can print only the line maps, which is half, so no "mostly unmapped";
+        // and with the empty text counted as mapped the share would hide a third unmapped one.
+        let no_coords = object(506_000, 2, 0, &[], None);
+        let b = Ocd::new()
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .object(no_coords.clone())
+            .object(no_coords.clone())
+            .object(line(999_123, &[c(0, 0), c(100, 0)]))
+            .build();
+        let doc = read(&b);
+        // Considered: the line and the unmapped line; mapped 1 of 2.
+        assert!(note(&doc, OCD_MOSTLY_UNMAPPED).is_none());
+        let b = Ocd::new()
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .object(no_coords.clone())
+            .object(no_coords.clone())
+            .object(no_coords)
+            .object(line(999_123, &[c(0, 0), c(100, 0)]))
+            .object(line(999_123, &[c(0, 0), c(100, 0)]))
+            .build();
+        let doc = read(&b);
+        // Considered 3 (1 mapped, 2 unmapped): under half. The three empty objects, counted as
+        // mapped, would have made it 4 of 6 and silenced the warning.
+        assert_eq!(note(&doc, OCD_MOSTLY_UNMAPPED).unwrap().count, 3);
+        // The same for texts whose characters lie past their record (Purple Pen files).
+        let mut cut = object(704_000, 4, 0, &[c(0, 0)], Some("x"));
+        let n_text = u16::from_le_bytes([cut[48], cut[49]]);
+        put(&mut cut, 48, &(n_text + 1).to_le_bytes());
+        let b = Ocd::new()
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .object(cut.clone())
+            .object(cut)
+            .object(line(999_123, &[c(0, 0), c(100, 0)]))
+            .object(line(999_123, &[c(0, 0), c(100, 0)]))
+            .build();
+        assert_eq!(note(&read(&b), OCD_MOSTLY_UNMAPPED).unwrap().count, 3);
     }
 
     #[test]

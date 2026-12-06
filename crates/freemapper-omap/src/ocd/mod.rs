@@ -20,8 +20,10 @@ use crate::{MapDocument, OmapError};
 /// symbol, are left out. Warning; `symbols` are the numbers, `count` the objects left out.
 pub const OCD_SYMBOL_UNMAPPED: &str = "ocd_symbol_unmapped";
 /// Fewer than half of the objects with a symbol number mapped. Warning; `count` is the number of
-/// objects with a symbol number (mapped and unmapped), so the share mapped is
-/// `(count - unmapped) / count` with `unmapped` the count of [`OCD_SYMBOL_UNMAPPED`].
+/// objects that have a symbol number and could print, mapped or not (an object that maps but has no
+/// coordinates, or whose text lies past its record, is in [`OCD_OBJECT_UNSUPPORTED`] and not in
+/// this count), so the share mapped is `(count - unmapped) / count` with `unmapped` the count of
+/// [`OCD_SYMBOL_UNMAPPED`]. Sheet objects ([`OCD_SHEET_OBJECTS_IGNORED`]) are in neither.
 pub const OCD_MOSTLY_UNMAPPED: &str = "ocd_mostly_unmapped";
 /// Objects of a kind the reader does not print: graphic, image and layout objects, line texts,
 /// rectangles, objects of OCAD's course setting, objects without coordinates and texts whose
@@ -33,6 +35,10 @@ pub const OCD_TEMPLATE_IGNORED: &str = "ocd_template_ignored";
 /// Hidden objects, and objects of hidden symbols, are left out as OCAD leaves them out of its
 /// print. Info; `symbols` are the numbers, `count` the objects.
 pub const OCD_HIDDEN_IGNORED: &str = "ocd_hidden_ignored";
+/// Objects of freemapper's own sheet symbols (the walkable-area fill, the title, the texts and the
+/// scale bar, numbers 990 to 994, recognised by number, object type and symbol name) are left out
+/// without counting as unmapped. Info; `count` is the number of objects, `symbols` is empty.
+pub const OCD_SHEET_OBJECTS_IGNORED: &str = "ocd_sheet_objects_ignored";
 /// The object index ends at a full block whose link leads outside the file: the file is cut off
 /// and objects after that point are missing. Warning; `count` is the number of objects read.
 pub const OCD_OBJECTS_CUT: &str = "ocd_objects_cut";
