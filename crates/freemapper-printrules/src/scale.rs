@@ -161,6 +161,15 @@ mod tests {
     }
 
     #[test]
+    fn course_symbols_follow_the_formula_at_a_free_print_scale() {
+        assert!(close(course_symbols(MapKind::Sprint, 2000).1, 2.0));
+        assert!(close(course_symbols(MapKind::Sprint, 3000).1, 4.0 / 3.0));
+        assert!(close(course_symbols(MapKind::Forest, 12500).1, 1.2));
+        // Outside the range the result stays that of a scale outside the table.
+        assert_eq!(course_symbols(MapKind::Sprint, 9000).1, 1.0);
+    }
+
+    #[test]
     fn every_scale_freemapper_draws_is_in_the_table() {
         for kind in MapKind::ALL {
             for scale in kind.drawing_scales() {
