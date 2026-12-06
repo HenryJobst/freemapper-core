@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-omap`: `read_map_file` reads OCAD files (`.ocd`, file format 12 and later) as well as `.omap` and `.xmap`. It decides by the first bytes (`0x0CAD`), never by the extension, so an `.omap` named `.ocd` and the reverse both read. Bytes that are neither keep the old messages. `ocd::read_ocd` and `ocd::is_ocd` are public. Symbols are mapped by their OCAD number to the embedded sets ISSprOM 2019 or school map 2019; colours come from the set, not from the file. The reader refuses a file below version 12, a damaged file (every offset, count and chain is checked) and a file in which no object maps to a symbol, and names the numbers it saw. Forest maps (ISOM), rotated area patterns, double-line gaps and map notes are not read.
+- `freemapper-omap`: `MapDocument::import_notes` lists what an import left out, with the stable codes `ocd_symbol_unmapped`, `ocd_mostly_unmapped`, `ocd_object_unsupported`, `ocd_template_ignored`, `ocd_hidden_ignored` and `ocd_objects_cut` (`ImportNote`, `ImportSeverity`; the codes are constants in `ocd`). Each note carries the symbol numbers and an object count. The list is empty for `.omap` and `.xmap`.
+
+### Changed
+
+- `freemapper-omap`: `MapDocument` has the new public field `import_notes`, so code that builds it with a struct literal names `import_notes: Vec::new()`.
+
 ## [0.37.0] - 2026-12-05
 
 ### Added

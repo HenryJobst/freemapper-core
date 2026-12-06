@@ -74,9 +74,14 @@ fn read_state(xml: &str) -> Result<State, OmapError> {
     Ok(state)
 }
 
-/// Reads a `.omap` or `.xmap` file.
+/// Reads a map file: an OCAD file (format 12 or later, see [`crate::ocd`]), or `.omap` or `.xmap`
+/// XML. The kind is decided by the first bytes, never by the extension, so an `.omap` named
+/// `.ocd` and the reverse both read. Bytes that are neither keep the messages of the XML reader.
 pub fn read_map_file(path: &Path) -> Result<MapDocument, OmapError> {
     let bytes = std::fs::read(path)?;
+    if crate::ocd::is_ocd(&bytes) {
+        return crate::ocd::read_ocd(&bytes);
+    }
     if bytes.starts_with(b"OMAP") {
         return Err(OmapError::Unsupported(BINARY_FORMAT_MESSAGE.into()));
     }
