@@ -109,6 +109,18 @@ fn no_overlap(bytes: &[u8], records: &[&[u8]]) -> Result<(), OmapError> {
     Ok(())
 }
 
+/// Refuses a chain whose blocks share bytes. Blocks that overlap would list the same entries again
+/// and again, so the number of entries would no longer follow from the file size. The chain has at
+/// most `MAX_BLOCKS` blocks, so the check is cheap.
+fn no_block_overlap(blocks: &[usize], block_len: usize) -> Result<(), OmapError> {
+    let mut sorted = blocks.to_vec();
+    sorted.sort_unstable();
+    if sorted.windows(2).any(|w| w[1] - w[0] < block_len) {
+        return Err(bad("two index blocks overlap"));
+    }
+    Ok(())
+}
+
 impl<'a> Container<'a> {
     /// Parses the header. Callers gate on [`is_ocd`] first and keep their own message for a file
     /// that is no OCAD file (the `.omap` reader's `BINARY_FORMAT_MESSAGE`); the text returned here
@@ -193,11 +205,13 @@ impl<'a> Container<'a> {
             blocks.push(pos);
             let next = u32_at(self.bytes, pos).ok_or_else(|| bad("an index block is cut off"))?;
             if next == 0 {
+                no_block_overlap(&blocks, block_len)?;
                 return Ok((blocks, false));
             }
             let next = next as usize;
             if next < HEADER_LEN || slice_at(self.bytes, next, block_len).is_none() {
                 if lenient_end {
+                    no_block_overlap(&blocks, block_len)?;
                     return Ok((blocks, true));
                 }
                 return Err(bad("an index chain points outside the file"));
@@ -611,6 +625,26 @@ mod tests {
         put_u32(&mut b, STR0, start as u32);
         let err = Container::parse(&b).unwrap().strings().unwrap_err();
         assert!(err.to_string().contains("too long"), "{err}");
+    }
+
+    #[test]
+    fn overlapping_index_blocks_are_refused_before_any_entry_is_read() {
+        // Object blocks at a stride of 40 bytes, each `next` inside the entry window of the one
+        // before: a short chain that would list the same entries over and over.
+        let mut b = empty_file();
+        let start = b.len();
+        let count = 300;
+        b.resize(start + OBJECT_BLOCK_LEN + 40 * count, 0);
+        for i in 0..count {
+            let p = start + 40 * i;
+            put_u32(&mut b, p, (p + 40) as u32);
+        }
+        put_u32(&mut b, start + 40 * count, 0);
+        put_u32(&mut b, OBJ0, start as u32);
+        let c = Container::parse(&b).unwrap();
+        let err = c.object_records().unwrap_err();
+        assert!(err.to_string().contains("overlap"), "{err}");
+        assert!(c.object_chain_cut().is_err());
     }
 
     #[test]
