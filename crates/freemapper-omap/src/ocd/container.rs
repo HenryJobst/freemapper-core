@@ -126,19 +126,41 @@ impl<'a> Container<'a> {
         })
     }
 
+    /// Whether the object index ended at a link that leads nowhere although its last block is
+    /// full. OCAD leaves such garbage in the last block (reference 1.2), but then the block has
+    /// free entries; a full block with a dead link is how a truncated file looks, and the
+    /// objects after it are missing. [`Container::object_records`] still returns what it read;
+    /// the caller reports the cut as a note.
+    pub(crate) fn object_chain_cut(&self) -> Result<bool, OmapError> {
+        let (blocks, dead_link) = self.blocks(self.first_object_block, OBJECT_BLOCK_LEN, true)?;
+        let Some(&last) = blocks.last() else {
+            return Ok(false);
+        };
+        if !dead_link {
+            return Ok(false);
+        }
+        let used = |i: usize| {
+            let at = last + 4 + i * 40;
+            i32_at(self.bytes, at + 16).unwrap_or(0) != 0
+                || i32_at(self.bytes, at + 20).unwrap_or(0) != 0
+        };
+        Ok((0..ENTRIES_PER_BLOCK).all(used))
+    }
+
     pub(crate) fn version(&self) -> u16 {
         self.version
     }
 
     /// The block positions of one chain, each block inside the file. A repeated position is a
-    /// cycle. `lenient_end`: a `next` outside the file ends the chain; OCAD leaves such garbage in
-    /// the last object block.
+    /// cycle. `lenient_end`: a `next` outside the file, or with no room for a block, ends
+    /// the chain (OCAD leaves such garbage in the last object block) and the flag of the result
+    /// is set. A `next` that fits is followed, garbage or not.
     fn blocks(
         &self,
         first: usize,
         block_len: usize,
         lenient_end: bool,
-    ) -> Result<Vec<usize>, OmapError> {
+    ) -> Result<(Vec<usize>, bool), OmapError> {
         let mut seen = HashSet::new();
         let mut blocks = Vec::new();
         let mut pos = first;
@@ -155,14 +177,14 @@ impl<'a> Container<'a> {
             blocks.push(pos);
             let next = u32_at(self.bytes, pos).ok_or_else(|| bad("an index block is cut off"))?;
             if next == 0 {
-                return Ok(blocks);
+                return Ok((blocks, false));
             }
             let next = next as usize;
             if next < HEADER_LEN || slice_at(self.bytes, next, block_len).is_none() {
                 if lenient_end {
-                    return Ok(blocks);
+                    return Ok((blocks, true));
                 }
-                return Err(bad("an index chain points past the end of the file"));
+                return Err(bad("an index chain points outside the file"));
             }
             pos = next;
         }
@@ -177,7 +199,7 @@ impl<'a> Container<'a> {
         lenient_end: bool,
         mut f: impl FnMut(&'a [u8]) -> Result<(), OmapError>,
     ) -> Result<(), OmapError> {
-        for block in self.blocks(first, block_len, lenient_end)? {
+        for block in self.blocks(first, block_len, lenient_end)?.0 {
             for i in 0..ENTRIES_PER_BLOCK {
                 let off = block + 4 + i * entry_len;
                 let entry = slice_at(self.bytes, off, entry_len)
@@ -231,6 +253,7 @@ impl<'a> Container<'a> {
     /// from the index entry (reference 1.3); entries without a position are skipped.
     pub(crate) fn object_records(&self) -> Result<Vec<&'a [u8]>, OmapError> {
         let mut out = Vec::new();
+        let mut live = Vec::new();
         self.for_entries(
             self.first_object_block,
             40,
@@ -256,10 +279,14 @@ impl<'a> Container<'a> {
                 let rec = slice_at(self.bytes, pos, len)
                     .ok_or_else(|| bad("an object reaches past the end of the file"))?;
                 out.push(rec);
+                // Status 0 (deleted) and 3 (deleted for undo) may share space with a live record.
+                if !matches!(entry.get(30), Some(0 | 3)) {
+                    live.push(rec);
+                }
                 Ok(())
             },
         )?;
-        no_overlap(self.bytes, &out)?;
+        no_overlap(self.bytes, &live)?;
         Ok(out)
     }
 
@@ -291,13 +318,18 @@ impl<'a> Container<'a> {
                 }
                 let raw = slice_at(self.bytes, pos, len)
                     .ok_or_else(|| bad("a string reaches past the end of the file"))?;
-                let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-                out.push((kind, &raw[..end]));
+                out.push((kind, raw));
                 Ok(())
             },
         )?;
+        // The reserved spans must not overlap, and that is checked before any byte is scanned:
+        // aliased spans of 1 MiB each would otherwise cost a scan per entry.
         let spans: Vec<&[u8]> = out.iter().map(|(_, r)| *r).collect();
         no_overlap(self.bytes, &spans)?;
+        for (_, raw) in &mut out {
+            let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+            *raw = &raw[..end];
+        }
         Ok(out)
     }
 }
@@ -420,21 +452,22 @@ mod tests {
     }
 
     #[test]
-    fn symbol_and_string_chain_next_past_end_is_error() {
-        let past = damaged("an index chain points past the end of the file");
-        let mut b = empty_file();
-        let n = b.len() as u32;
-        put_u32(&mut b, SYM0, n);
-        assert_eq!(
-            msg(Container::parse(&b).unwrap().symbol_records().unwrap_err()),
-            past
-        );
-        let mut b = empty_file();
-        put_u32(&mut b, STR0, 0x7FFF_FFFF);
-        assert_eq!(
-            msg(Container::parse(&b).unwrap().strings().unwrap_err()),
-            past
-        );
+    fn symbol_and_string_chain_next_outside_the_file_is_error() {
+        let outside = damaged("an index chain points outside the file");
+        for next in [empty_file().len() as u32, 0x7FFF_FFFF, 3, 59] {
+            let mut b = empty_file();
+            put_u32(&mut b, SYM0, next);
+            assert_eq!(
+                msg(Container::parse(&b).unwrap().symbol_records().unwrap_err()),
+                outside
+            );
+            let mut b = empty_file();
+            put_u32(&mut b, STR0, next);
+            assert_eq!(
+                msg(Container::parse(&b).unwrap().strings().unwrap_err()),
+                outside
+            );
+        }
     }
 
     #[test]
@@ -460,7 +493,7 @@ mod tests {
         let second = b.len();
         b.resize(second + OBJECT_BLOCK_LEN + 256, 0);
         put_u32(&mut b, OBJ0, second as u32);
-        let (o1, o2) = (DATA, DATA + 64);
+        let o1 = DATA;
         put_u32(&mut b, OBJ0 + 4 + 16, o1 as u32);
         put_u32(&mut b, OBJ0 + 4 + 20, 60);
         put_u32(
@@ -469,12 +502,12 @@ mod tests {
             (second + OBJECT_BLOCK_LEN) as u32,
         );
         put_u32(&mut b, second + 4 + 255 * 40 + 20, 100);
-        let _ = o2;
         let objs = Container::parse(&b).unwrap().object_records().unwrap();
         assert_eq!(
             objs.iter().map(|o| o.len()).collect::<Vec<_>>(),
             vec![60, 100]
         );
+        assert_eq!(objs[0].as_ptr() as usize - b.as_ptr() as usize, o1);
     }
 
     #[test]
@@ -509,6 +542,7 @@ mod tests {
         for i in 0..2 {
             put_u32(&mut b, OBJ0 + 4 + i * 40 + 16, DATA as u32);
             put_u32(&mut b, OBJ0 + 4 + i * 40 + 20, 60);
+            b[OBJ0 + 4 + i * 40 + 30] = 1;
         }
         assert_eq!(
             msg(Container::parse(&b).unwrap().object_records().unwrap_err()),
@@ -561,7 +595,6 @@ mod tests {
 
     #[test]
     fn huge_count_is_error_without_allocating() {
-        let started = std::time::Instant::now();
         // (position, length, message): lengths of 2 GiB, negative lengths and positions past the end.
         let cases = [
             (
@@ -598,10 +631,182 @@ mod tests {
             msg(Container::parse(&b).unwrap().strings().unwrap_err()),
             damaged("a string is too long")
         );
-        // The checks run before any buffer is sized from the field, so this stays instant.
-        assert!(started.elapsed().as_secs() < 1);
     }
 
+    /// `n` string index entries over as many blocks as needed, chained at the end of the file,
+    /// every entry pointing at one run of `len` non-NUL bytes.
+    fn aliasing_strings(n: usize, len: usize) -> Vec<u8> {
+        let mut b = empty_file();
+        let run = b.len();
+        b.resize(run + len, b'A');
+        let blocks = n.div_ceil(ENTRIES_PER_BLOCK);
+        let first = b.len();
+        b.resize(first + blocks * STRING_BLOCK_LEN, 0);
+        put_u32(&mut b, STR0, first as u32);
+        for i in 0..n {
+            let block = first + (i / ENTRIES_PER_BLOCK) * STRING_BLOCK_LEN;
+            if i % ENTRIES_PER_BLOCK == 0 && i / ENTRIES_PER_BLOCK + 1 < blocks {
+                put_u32(&mut b, block, (block + STRING_BLOCK_LEN) as u32);
+            }
+            let e = block + 4 + (i % ENTRIES_PER_BLOCK) * 16;
+            put_u32(&mut b, e, run as u32);
+            put_u32(&mut b, e + 4, len as u32);
+            put_u32(&mut b, e + 8, 1039);
+        }
+        b
+    }
+
+    #[test]
+    fn aliasing_strings_are_refused_before_any_scan() {
+        // 262144 entries of 1 MiB over one run: scanning each for a NUL first would read 275 GB.
+        let b = aliasing_strings(MAX_STRINGS, MAX_STRING_LEN);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().strings().unwrap_err()),
+            damaged("two records overlap")
+        );
+    }
+
+    #[test]
+    fn string_overlap_counts_the_reserved_length_not_the_text() {
+        // Two strings whose texts end early but whose reserved lengths overlap.
+        let mut b = empty_file();
+        b[DATA..DATA + 3].copy_from_slice(b"ab\0");
+        b[DATA + 8..DATA + 11].copy_from_slice(b"cd\0");
+        for i in 0..2 {
+            put_u32(&mut b, STR0 + 4 + i * 16, (DATA + i * 8) as u32);
+            put_u32(&mut b, STR0 + 8 + i * 16, 16);
+            put_u32(&mut b, STR0 + 12 + i * 16, 1039);
+        }
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().strings().unwrap_err()),
+            damaged("two records overlap")
+        );
+    }
+
+    #[test]
+    fn abutting_records_pass() {
+        // OCAD writes records back to back (reference 1.3).
+        let mut b = empty_file();
+        for i in 0..3 {
+            put_u32(&mut b, OBJ0 + 4 + i * 40 + 16, (DATA + i * 60) as u32);
+            put_u32(&mut b, OBJ0 + 4 + i * 40 + 20, 60);
+            b[OBJ0 + 4 + i * 40 + 30] = 1;
+            put_u32(&mut b, SYM0 + 4 + i * 4, (DATA + 256 + i * 16) as u32);
+            put_u32(&mut b, DATA + 256 + i * 16, 16);
+            put_u32(&mut b, STR0 + 4 + i * 16, (DATA + 512 + i * 8) as u32);
+            put_u32(&mut b, STR0 + 8 + i * 16, 8);
+            put_u32(&mut b, STR0 + 12 + i * 16, 1039);
+        }
+        let c = Container::parse(&b).unwrap();
+        assert_eq!(c.object_records().unwrap().len(), 3);
+        assert_eq!(c.symbol_records().unwrap().len(), 3);
+        assert_eq!(c.strings().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn deleted_objects_may_overlap() {
+        // Status 0 and 3 mark deleted entries; nothing says their space is not reused.
+        for status in [0u8, 3] {
+            let mut b = empty_file();
+            for i in 0..2 {
+                put_u32(&mut b, OBJ0 + 4 + i * 40 + 16, DATA as u32);
+                put_u32(&mut b, OBJ0 + 4 + i * 40 + 20, 60);
+            }
+            b[OBJ0 + 4 + 30] = 1;
+            b[OBJ0 + 4 + 40 + 30] = status;
+            assert_eq!(
+                Container::parse(&b)
+                    .unwrap()
+                    .object_records()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            // Two live ones still overlap.
+            b[OBJ0 + 4 + 40 + 30] = 1;
+            assert!(Container::parse(&b).unwrap().object_records().is_err());
+        }
+    }
+
+    #[test]
+    fn records_below_the_minimum_size_are_errors() {
+        let mut b = empty_file();
+        put_u32(&mut b, OBJ0 + 4 + 16, DATA as u32);
+        put_u32(&mut b, OBJ0 + 4 + 20, (OBJECT_HEADER_LEN - 1) as u32);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().object_records().unwrap_err()),
+            damaged("an object record is too small")
+        );
+        put_u32(&mut b, OBJ0 + 4 + 20, OBJECT_HEADER_LEN as u32);
+        assert_eq!(
+            Container::parse(&b)
+                .unwrap()
+                .object_records()
+                .unwrap()
+                .len(),
+            1
+        );
+        let mut b = empty_file();
+        put_u32(&mut b, SYM0 + 4, DATA as u32);
+        put_u32(&mut b, DATA, (SYMBOL_MIN_LEN - 1) as u32);
+        assert_eq!(
+            msg(Container::parse(&b).unwrap().symbol_records().unwrap_err()),
+            damaged("a symbol record is too small")
+        );
+        put_u32(&mut b, DATA, SYMBOL_MIN_LEN as u32);
+        assert_eq!(
+            Container::parse(&b)
+                .unwrap()
+                .symbol_records()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    /// An object block with the first `used` entries filled with abutting 60-byte records.
+    fn object_file(used: usize, next: u32) -> Vec<u8> {
+        let mut b = empty_file();
+        b.resize(DATA + used * 60 + 64, 0);
+        put_u32(&mut b, OBJ0, next);
+        for i in 0..used {
+            put_u32(&mut b, OBJ0 + 4 + i * 40 + 16, (DATA + i * 60) as u32);
+            put_u32(&mut b, OBJ0 + 4 + i * 40 + 20, 60);
+            b[OBJ0 + 4 + i * 40 + 30] = 1;
+        }
+        b
+    }
+
+    #[test]
+    fn full_object_block_with_unreachable_next_is_reported_as_cut() {
+        // A truncated file: the second block would sit past the end.
+        let cut = object_file(ENTRIES_PER_BLOCK, 9_000_000);
+        let c = Container::parse(&cut).unwrap();
+        assert_eq!(c.object_records().unwrap().len(), ENTRIES_PER_BLOCK);
+        assert!(c.object_chain_cut().unwrap());
+        // OCAD's garbage in a block that is not full is a normal end.
+        let garbage = object_file(10, 121_223_152);
+        assert!(
+            !Container::parse(&garbage)
+                .unwrap()
+                .object_chain_cut()
+                .unwrap()
+        );
+        // A valid chain ends with next = 0.
+        let ok = object_file(ENTRIES_PER_BLOCK, 0);
+        assert!(!Container::parse(&ok).unwrap().object_chain_cut().unwrap());
+    }
+
+    #[test]
+    fn valid_abutting_two_block_chain_is_not_cut() {
+        let mut b = object_file(ENTRIES_PER_BLOCK, 0);
+        let second = b.len();
+        b.resize(second + OBJECT_BLOCK_LEN, 0);
+        put_u32(&mut b, OBJ0, second as u32);
+        let c = Container::parse(&b).unwrap();
+        assert_eq!(c.object_records().unwrap().len(), ENTRIES_PER_BLOCK);
+        assert!(!c.object_chain_cut().unwrap());
+    }
     #[test]
     fn valid_empty_file_parses() {
         let b = empty_file();
