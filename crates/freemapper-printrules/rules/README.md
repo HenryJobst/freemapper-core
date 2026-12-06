@@ -140,6 +140,10 @@ markiert eine Verkleinerung, die die Norm nicht vorsieht. Die Zeilen stehen aufs
 Tabelle braucht eine Zeile für den Basismaßstab ihrer Kartenart mit `size_factor = 1.0`, ohne
 `standard = false`.
 
+Ein Maßstab im Bereich der Kartenart (`MapKind::scale_range`), der keine Zeile hat, ist trotzdem erlaubt: Er
+bekommt die Vergrößerung aus `MapKind::symbol_enlargement` und gilt als nicht standardmäßig. Die Zeilen mit
+`standard = true` stimmen mit dieser Formel überein.
+
 ### Quellen
 
 Jede Regel nennt ein Dokument aus der `[sources]`-Tabelle ihrer Datei: `source = { doc, section }`.
@@ -264,6 +268,10 @@ German section above. `scale` is the scale denominator and `size_factor` the sym
 scale. `standard = false` marks a reduction the standard does not foresee. Rows are in ascending order of
 scale. Every table needs a row for the base scale of its kind with `size_factor = 1.0` and without
 `standard = false`.
+
+A scale inside the range of the map kind (`MapKind::scale_range`) that has no row is allowed all the same: it
+gets the enlargement from `MapKind::symbol_enlargement` and counts as non-standard. The rows with
+`standard = true` agree with this formula.
 
 ### Sources
 

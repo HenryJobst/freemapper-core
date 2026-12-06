@@ -7,6 +7,9 @@
 //! an enlarged print enlarges every symbol in proportion, and a reduction below the base scale is not
 //! foreseen (the symbols keep their base size, and the print is flagged as non-standard).
 //!
+//! A scale inside the range of a map kind without a table row gets the formula of the contract crate
+//! (`MapKind::symbol_enlargement`); the table decides the `standard` flag.
+//!
 //! The table, the north-line spacing and the proposed contour intervals come from the embedded base
 //! rule profile `iof-print` ([`crate::rules::base`], ADR 0031).
 
@@ -21,7 +24,9 @@ pub fn proposed_contour_interval_m(kind: MapKind) -> Option<f64> {
     rules::base().proposed_contour_interval_m(kind)
 }
 
-/// The scales (denominators) a map of `kind` may be printed at and drawn at, ascending.
+/// The scales (denominators) of the symbol size table of `kind`, ascending: the scales with a row of their
+/// own. Any other whole scale inside [`MapKind::scale_range`] is allowed too and gets its size from the
+/// formula of [`MapKind::symbol_enlargement`].
 pub fn allowed_scales(kind: MapKind) -> Vec<u32> {
     rules::base()
         .scale_entries(kind)
@@ -30,12 +35,14 @@ pub fn allowed_scales(kind: MapKind) -> Vec<u32> {
         .collect()
 }
 
-fn join_scales(scales: &[u32]) -> String {
-    scales
-        .iter()
-        .map(|s| format!("1:{s}"))
-        .collect::<Vec<_>>()
-        .join(", ")
+/// The scale range of `kind` as the error texts name it: `1:500 to 1:8000`, or `1:1000` for a single scale.
+fn describe_range(kind: MapKind) -> String {
+    let range = kind.scale_range();
+    if range.start() == range.end() {
+        format!("1:{}", range.start())
+    } else {
+        format!("1:{} to 1:{}", range.start(), range.end())
+    }
 }
 
 /// Ground distance (m) between north lines for a map of `kind` (ADR 0027): the standards set
@@ -48,13 +55,14 @@ pub fn north_line_spacing_m(kind: MapKind) -> f64 {
     rules::base().north_line_spacing_m(kind)
 }
 
-/// Errors for scales outside the table of a map kind.
+/// Errors for scales outside the scale range of a map kind. `allowed` lists the rows of the symbol size
+/// table; the text names the whole range.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ScaleError {
     #[error(
         "a {} map cannot be printed at 1:{print_scale}; allowed print scales: {}",
         kind.name(),
-        join_scales(allowed)
+        describe_range(*kind)
     )]
     PrintScaleNotAllowed {
         kind: MapKind,
@@ -64,7 +72,7 @@ pub enum ScaleError {
     #[error(
         "a {} map cannot be drawn at 1:{map_scale}; allowed map scales: {}",
         kind.name(),
-        join_scales(allowed)
+        describe_range(*kind)
     )]
     MapScaleNotAllowed {
         kind: MapKind,
@@ -74,7 +82,7 @@ pub enum ScaleError {
 }
 
 /// Symbol size at `scale` relative to the base scale of the kind (sprint 1:4000, forest 1:15000,
-/// schoolyard 1:1000), as the standard sets it. `None` outside the table.
+/// schoolyard 1:1000), as the standard sets it. `None` outside the scale range of the kind.
 ///
 /// The table (ADR 0018), from the rule profile:
 /// - Sprint, ISSprOM 2019-2 §3.1 and §4.7: base 1:4000; 1:3000 enlarges every symbol to 133 %.
@@ -82,14 +90,20 @@ pub enum ScaleError {
 /// - Schoolyard: 1:1000 only (the IOF school set is drawn for that scale).
 /// - Reductions (sprint 1:5000, forest 1:20000) are not in the standards; the symbols keep their base
 ///   size.
+///
+/// A scale without a row of its own, but inside [`MapKind::scale_range`], gets
+/// [`MapKind::symbol_enlargement`], which agrees with every standard row.
 pub fn standard_enlargement(kind: MapKind, scale: u32) -> Option<f64> {
-    rules::base()
-        .scale_entry(kind, scale)
-        .map(|e| e.size_factor)
+    if let Some(entry) = rules::base().scale_entry(kind, scale) {
+        return Some(entry.size_factor);
+    }
+    kind.scale_range()
+        .contains(&scale)
+        .then(|| kind.symbol_enlargement(scale))
 }
 
 /// Whether the standard foresees printing a map of `kind` at `scale`. Reductions below the base scale
-/// and scales outside the table are not standard.
+/// and scales without a row in the table (free scales) are not standard.
 pub fn is_standard(kind: MapKind, scale: u32) -> bool {
     rules::base().is_standard_scale(kind, scale)
 }
@@ -251,14 +265,79 @@ mod tests {
         }
         assert_eq!(
             err.to_string(),
-            "a sprint map cannot be printed at 1:10000; allowed print scales: 1:3000, 1:4000, 1:5000"
+            "a sprint map cannot be printed at 1:10000; allowed print scales: 1:500 to 1:8000"
         );
         let err = symbol_factor(MapKind::Sprint, 10000, 4000).unwrap_err();
         assert!(matches!(err, ScaleError::MapScaleNotAllowed { .. }));
         assert_eq!(
             err.to_string(),
-            "a sprint map cannot be drawn at 1:10000; allowed map scales: 1:3000, 1:4000, 1:5000"
+            "a sprint map cannot be drawn at 1:10000; allowed map scales: 1:500 to 1:8000"
         );
+    }
+
+    #[test]
+    fn free_scale_inside_the_range_has_a_factor() {
+        // Sprint 1:2000 enlarges to 2.0, 1:4000 to 1.0.
+        assert!(close(
+            symbol_factor(MapKind::Sprint, 2000, 4000).unwrap(),
+            0.5
+        ));
+        assert!(close(
+            symbol_factor(MapKind::Forest, 12000, 15000).unwrap(),
+            1.0 / 1.25
+        ));
+        assert_eq!(standard_enlargement(MapKind::Sprint, 2000), Some(2.0));
+    }
+
+    #[test]
+    fn free_scale_outside_the_range_is_refused() {
+        assert!(matches!(
+            symbol_factor(MapKind::Sprint, 8001, 4000),
+            Err(ScaleError::MapScaleNotAllowed { .. })
+        ));
+        assert!(matches!(
+            symbol_factor(MapKind::Forest, 15000, 25001),
+            Err(ScaleError::PrintScaleNotAllowed { .. })
+        ));
+        assert_eq!(standard_enlargement(MapKind::Sprint, 499), None);
+        assert_eq!(standard_enlargement(MapKind::Schoolyard, 2000), None);
+    }
+
+    #[test]
+    fn free_scale_error_names_the_range() {
+        let err = symbol_factor(MapKind::Sprint, 4000, 10000).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "a sprint map cannot be printed at 1:10000; allowed print scales: 1:500 to 1:8000"
+        );
+        let err = symbol_factor(MapKind::Forest, 4000, 10000).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "a forest map cannot be drawn at 1:4000; allowed map scales: 1:5000 to 1:25000"
+        );
+        let err = symbol_factor(MapKind::Schoolyard, 1000, 2000).unwrap_err();
+        assert!(err.to_string().ends_with("allowed print scales: 1:1000"));
+    }
+
+    #[test]
+    fn free_scale_is_not_standard() {
+        assert!(!is_standard(MapKind::Sprint, 2000));
+        assert!(!is_standard(MapKind::Forest, 12000));
+    }
+
+    #[test]
+    fn table_rows_agree_with_the_formula() {
+        for kind in MapKind::ALL {
+            for e in rules::base().scale_entries(kind) {
+                if e.standard {
+                    assert!(
+                        (e.size_factor - kind.symbol_enlargement(e.scale)).abs() < 1e-9,
+                        "{kind} {}",
+                        e.scale
+                    );
+                }
+            }
+        }
     }
 
     #[test]

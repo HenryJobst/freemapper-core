@@ -11,7 +11,9 @@
 #                      [{ scale, size_factor, standard }, ...], one row per scale denominator
 #                      a map of the kind may be drawn and printed at, ascending. size_factor is
 #                      the symbol size relative to the base scale; standard = false marks a
-#                      reduction the standard does not foresee (default true).
+#                      reduction the standard does not foresee (default true). A scale inside the
+#                      range of the map kind (MapKind::scale_range) without a row is allowed too:
+#                      it gets MapKind::symbol_enlargement and counts as non-standard.
 #   north_lines        spacing_metres: ground distance between north lines
 #   contour_interval   proposed_metres: the contour interval `init` proposes; a map kind
 #                      without a rule gets no proposal
@@ -70,7 +72,7 @@ key = "scale_table"
 severity = "error"
 map_kinds = ["sprint"]
 source = { doc = "ISSprOM", section = "3.1 (base scale 1:4000, 1:3000 for the youngest age groups), 4.7 (133 % at 1:3000)" }
-note = { de = "1:5000 liegt unter dem Basismaßstab und ist in der Norm nicht vorgesehen; die Symbole behalten ihre Größe (ADR 0018).", en = "1:5000 is below the base scale and not foreseen by the standard; the symbols keep their base size (ADR 0018)." }
+note = { de = "1:5000 liegt unter dem Basismaßstab und ist in der Norm nicht vorgesehen; die Symbole behalten ihre Größe (ADR 0018). Jeder andere Maßstab von 1:500 bis 1:8000 hat keine Zeile und bekommt die Vergrößerung aus der Formel von MapKind::symbol_enlargement.", en = "1:5000 is below the base scale and not foreseen by the standard; the symbols keep their base size (ADR 0018). Every other scale from 1:500 to 1:8000 has no row and gets the enlargement from the formula of MapKind::symbol_enlargement." }
 values = { rows = [
     { scale = 3000, size_factor = 1.3333333333333333 },
     { scale = 4000, size_factor = 1.0 },
