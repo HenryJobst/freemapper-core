@@ -60,3 +60,4 @@ status to `Superseded by NNNN`.
 | [0049](0049-course-variations.md) | Course variations from the Purple Pen file | Accepted | 2026-12-05 |
 | [0050](0050-course-data-and-leg-flagging.md) | Course data and leg flagging from the Purple Pen file | Accepted | 2026-12-05 |
 | [0051](0051-the-ocad-reader.md) | The OCAD reader | Accepted | 2026-12-06 |
+| [0052](0052-security-fixes-exempt-from-the-age-rule.md) | Security fixes are exempt from the two-week rule | Accepted | 2026-12-07 |

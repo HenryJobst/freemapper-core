@@ -20,6 +20,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `freemapper-omap`: `read_ocd` now reads an `.ocd` with a scale denominator below 4000 (such as 1:3000) with the ISSprOM symbols enlarged by 4000 divided by the scale denominator (at most 4), the way freemapper writes a sprint map at that scale. Until now the symbols came in at their base size, and freemapper-print printed an `.ocd` written by freemapper at 1:3000 with symbols at 75 % of the standard size, at 1:2000 at 50 %. At 1:4000, 1:5000 and larger denominators, for the school set and at 1:1000 nothing changes: freemapper writes schoolyard maps at 1:1000, and a schoolyard map without a symbol that only the school set has reads as ISSprOM. New are `SymbolSet::issprom_2019_enlarged` and `symbol_set::issprom_enlargement`; the formula is the one of `MapKind::symbol_enlargement`, and a test in the contract crate keeps the two equal (decision 0051).
 
+## [0.39.0] - 2026-12-07
+
+### Security
+
+- `freemapper-update`: `serde_json` 1.0.157 instead of 1.0.154 (RUSTSEC-2026-0649: a `RawValue` taken from a `Map` was not checked as JSON). `freemapper-update` does not read a `RawValue` from a `Map`; the update keeps `cargo deny` green. The version is younger than two weeks; ADR 0052 allows that for security fixes. An app that moves to this release gets 1.0.157 for its own `serde_json` too and needs the same exemption in its age rule.
+
 ## [0.38.0] - 2026-12-06
 
 ### Added
