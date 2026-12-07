@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.40.0] - 2026-12-07
+
 ### Hinzugefügt
 
 - `freemapper-contract`: `MapKind::scale_range` (Sprint 1:500 bis 1:8000, Wald 1:5000 bis 1:25000, Schulhof nur 1:1000), `MapKind::is_usual_scale` und `MapKind::symbol_enlargement` (Basismaßstab geteilt durch Zeichenmaßstab, zwischen 1,0 und der neuen Konstante `MAX_SYMBOL_ENLARGEMENT` von 4,0; beim Schulhof 1,0).
