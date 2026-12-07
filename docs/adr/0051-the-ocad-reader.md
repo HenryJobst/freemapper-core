@@ -31,7 +31,7 @@ the chosen set, and the set's symbol type must fit the object (a line with an ar
 combined symbol fits both). The set is the school map 2019 when 410002 occurs or more objects map in it than in
 ISSprOM 2019; one school-only number is enough, because the school set knows every ISSprOM code too. Colours,
 symbols and the scale come from that set, never from the file. Below 1:4000 the ISSprOM symbols are enlarged by
-4000 / scale (at most 4), as freemapper writes a sprint map at that scale (free map scales, freemapper ADR 0245);
+4000 / scale (at most 4), as freemapper writes a sprint map at that scale (free map scales, freemapper ADR 0246);
 the school set keeps its size, and so does ISSprOM at 1:1000.
 
 **Georeferencing and units.** The scale parameter string (type 1039) gives the scale, the real-world position of
