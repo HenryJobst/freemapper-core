@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-07
+
 ### Added
 
 - `freemapper-georef`: `Crs::Utm28` for ETRS89 / UTM zone 28N (EPSG:25828), the Canary Islands. `Crs::for_position` picks zone 28 west of 12° W; Galicia and Portugal stay in zone 29 (ADR 0053).
