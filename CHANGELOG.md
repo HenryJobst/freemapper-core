@@ -7,6 +7,10 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Sicherheit
+
+- `freemapper-update`: `serde_json` 1.0.157 statt 1.0.154 (RUSTSEC-2026-0649: ein `RawValue` aus einer `Map` wurde nicht als JSON geprüft). `freemapper-update` liest `RawValue` nicht aus einer `Map`; das Update hält `cargo deny` grün. Die Version ist jünger als zwei Wochen; ADR 0052 erlaubt das für Sicherheitsfixes. Ein Programm, das dieses Release einbindet, bekommt 1.0.157 auch für sein eigenes `serde_json` und braucht in seiner Altersregel dieselbe Ausnahme.
+
 ## [0.38.0] - 2026-12-06
 
 ### Hinzugefügt
