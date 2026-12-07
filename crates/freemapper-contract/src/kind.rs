@@ -197,4 +197,18 @@ mod tests {
         assert_eq!(MapKind::Sprint.symbol_enlargement(1000), 4.0);
         assert_eq!(MAX_SYMBOL_ENLARGEMENT, 4.0);
     }
+
+    /// The OCAD reader of freemapper-omap enlarges ISSprOM by its own copy of the sprint formula, since
+    /// that crate cannot depend on this one; both must give the same factor at every scale.
+    #[cfg(feature = "check")]
+    #[test]
+    fn the_ocad_reader_enlarges_sprint_symbols_by_this_formula() {
+        for scale in 0..=10_000 {
+            assert_eq!(
+                freemapper_omap::symbol_set::issprom_enlargement(scale),
+                MapKind::Sprint.symbol_enlargement(scale),
+                "1:{scale}"
+            );
+        }
+    }
 }

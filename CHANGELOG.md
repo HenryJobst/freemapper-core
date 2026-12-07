@@ -16,6 +16,10 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 - `freemapper-printrules`: `standard_enlargement` und `symbol_factor` nehmen jeden ganzzahligen Maßstab im Bereich der Kartenart (`MapKind::scale_range`), auch ohne Zeile in der Maßstabstabelle; die Vergrößerung kommt dann aus `MapKind::symbol_enlargement`. `is_standard` bleibt für solche Maßstäbe `false`. Der Text von `ScaleError` nennt den Bereich (`1:500 bis 1:8000`) statt der Tabellenmaßstäbe. `course_symbols` (`RuleSet::course_factor`) vergrößert die Kurssymbole für einen Maßstab ohne Zeile im Bereich der Kartenart ebenfalls nach `MapKind::symbol_enlargement`; außerhalb des Bereichs bleibt es bei 1,0.
 - `freemapper-contract`: `drawing_scales` heißt weiter so, bedeutet aber die üblichen Maßstäbe; für Sprint sind das jetzt 1:3000, 1:4000 und 1:5000. Die Regel `ScaleAllowed` prüft gegen `scale_range`: jeder ganzzahlige Maßstab im Bereich der Kartenart ist erlaubt, Sprint 1:3000 nun auch. Wer `drawing_scales` als Liste der erlaubten Maßstäbe las, nimmt dafür `scale_range`.
 
+### Behoben
+
+- `freemapper-omap`: Eine `.ocd` mit einer Maßstabszahl unter 4000 (etwa 1:3000) liest `read_ocd` jetzt mit ISSprOM-Symbolen, die um den Faktor 4000 durch Maßstabszahl vergrößert sind (höchstens 4), so wie freemapper eine Sprintkarte in diesem Maßstab schreibt. Bisher kamen die Symbole in Originalgröße an, und freemapper-print druckte eine von freemapper geschriebene `.ocd` in 1:3000 mit Symbolen in 75 % der Normgröße, in 1:2000 in 50 %. Für 1:4000, 1:5000 und größere Maßstabszahlen und für den Schulkartensatz bleibt alles wie bisher. Neu sind `SymbolSet::issprom_2019_enlarged` und `symbol_set::issprom_enlargement`; die Formel ist dieselbe wie in `MapKind::symbol_enlargement`, ein Test im Vertrags-Crate hält beide gleich (Entscheidung 0051).
+
 ## [0.38.0] - 2026-12-06
 
 ### Hinzugefügt

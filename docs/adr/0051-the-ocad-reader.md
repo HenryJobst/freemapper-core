@@ -30,7 +30,9 @@ hands them to codes it cannot number, and 999 is the OpenOrienteering logo in IS
 the chosen set, and the set's symbol type must fit the object (a line with an area symbol is unmapped, a
 combined symbol fits both). The set is the school map 2019 when 410002 occurs or more objects map in it than in
 ISSprOM 2019; one school-only number is enough, because the school set knows every ISSprOM code too. Colours,
-symbols and the scale come from that set, never from the file.
+symbols and the scale come from that set, never from the file. Below 1:4000 the ISSprOM symbols are enlarged by
+4000 / scale (at most 4), as freemapper writes a sprint map at that scale (free map scales, freemapper ADR 0243);
+the school set keeps its size.
 
 **Georeferencing and units.** The scale parameter string (type 1039) gives the scale, the real-world position of
 paper (0, 0), the grivation and, through the writer's grid-code table, the CRS. OCAD has no combined scale factor
@@ -190,6 +192,7 @@ ones, and the Consequences above state what holds today.
 - Ruling: an object with zero coordinates is dropped and counted in `ocd_object_unsupported`; a one-point line or two-point area is kept — nothing printable without a coordinate, and dropping more would need a new code — degenerate lines and areas reach the renderer as they are
 - Ruling: hostile input: the record's own length bounds coordinates (`56 + 8·nItem ≤ len`, checked arithmetic, before any allocation) and text (`+ 8·nText ≤ len`) → `Err`; caps `MAX_COORDS_PER_OBJECT` = 2^20 and work budget `MAX_COORDS_PER_FILE` = 2^24 (decoded coordinates) → `Err`; every live header is checked in a first pass, so a damaged object refuses the file even when its symbol would drop — Review Focus asks for `Err` on overruns — one bad object in a large map refuses the whole map
 - Ruling: `symbol_set` = clone of the chosen embedded set with `scale_denominator` set to the file's scale — in a `.omap` the set's scale is the file's — a caller that read the set's 4000/1000 as "native set scale" now sees the map scale
+- Ruling (free map scales, 2026-12-07): below 1:4000 the ISSprOM set is enlarged by `issprom_enlargement(scale)` = 4000 / scale between 1.0 and 4.0 before it takes the file's scale; at 1:4000 and above it is the embedded set unchanged — freemapper writes a sprint `.ocd` with its symbols enlarged by `MapKind::symbol_enlargement`, and freemapper-print divides by that factor at the map scale, so a set at 100 % printed 1:3000 at 75 % — the formula is a copy of the contract's sprint formula, because `freemapper-omap` lies below `freemapper-contract` (ADR 0042); the contract test `the_ocad_reader_enlarges_sprint_symbols_by_this_formula` keeps the two equal. A foreign `.ocd` drawn below 1:4000 with symbols at 100 % now prints them enlarged, as a `.omap` with such symbols would; the school set and forest maps (read against ISSprOM, above 1:4000) are unchanged
 - Ruling: part name "default part"; `notes` empty (the 1061 map-notes string is not read); `templates` empty; `unknown_objects` 0 (unsupported objects go to the notes so print does not report them twice); `tags` and `pattern` empty (area structure angle `Ang` is not read; the writer writes 0) — brief and scope — OCAD map notes and rotated area patterns are lost
 - Ruling: `Container::version` and `strings::read_colour_count`/`STRING_COLOUR` keep `#[cfg_attr(not(test), allow(dead_code))]` at item level with a comment; the module-level allows are gone — nothing in stage 1 needs them and their tests stay — none [Superseded: deleted in the final fix wave (M8).]
 - Ruling: symbol records are read only through `.get()` at offsets 13, 14, 840–841, 990; nothing assumes more than the 9 bytes `SymbolTable::read` guarantees — carry-over — none

@@ -35,6 +35,24 @@ const SHEET_ADDITIONS: &str = include_str!("../assets/symbol-sets/sheet-addition
 /// IOF school symbol set 2019: all ISSprOM 2019 symbols are enlarged to 125 %.
 pub const SCHOOL_SYMBOL_ENLARGEMENT: f64 = 1.25;
 
+/// The scale (denominator) ISSprOM 2019 draws its symbols for.
+const ISSPROM_BASE_SCALE: u32 = 4000;
+/// The largest factor [`issprom_enlargement`] returns; `freemapper_contract::MAX_SYMBOL_ENLARGEMENT`.
+const MAX_ISSPROM_ENLARGEMENT: f64 = 4.0;
+
+/// The factor ISSprOM 2019 symbols are enlarged by on a sprint map drawn at 1:`scale`: 4000 / `scale`,
+/// at least 1.0 and at most 4.0 (4/3 for 1:3000, as ISSprOM 2019-2 §3.1 sets it).
+///
+/// It is the sprint formula of `freemapper_contract::MapKind::symbol_enlargement`, by which freemapper
+/// writes its sprint maps. This crate lies below the contract crate (ADR 0042) and cannot call it; a test
+/// of the contract crate keeps the two equal.
+pub fn issprom_enlargement(scale: u32) -> f64 {
+    if scale == 0 {
+        return 1.0;
+    }
+    (f64::from(ISSPROM_BASE_SCALE) / f64::from(scale)).clamp(1.0, MAX_ISSPROM_ENLARGEMENT)
+}
+
 /// The OOM file format version freemapper-print is written against, assumed when a file does not
 /// say.
 pub const CURRENT_VERSION: u32 = 9;
@@ -134,6 +152,27 @@ impl SymbolSet {
     /// ISSprOM 2019 at 1:4000 as shipped with OOM.
     pub fn issprom_2019() -> Self {
         Self::from_omap_xml(ISSPROM_2019_4000).expect("embedded ISSprOM 2019 symbol set is valid")
+    }
+
+    /// ISSprOM 2019 as shipped for 1:4000, its symbols enlarged by `enlargement` (2.0 for 1:2000) and
+    /// its scale 4000 / `enlargement`, as freemapper builds a sprint map. At 1.0 it is
+    /// [`SymbolSet::issprom_2019`].
+    pub fn issprom_2019_enlarged(enlargement: f64) -> Self {
+        Self::issprom_2019().enlarged_issprom(enlargement)
+    }
+
+    /// This set, which is ISSprOM 2019 at 1:4000, with its symbols enlarged by `enlargement`; at 1.0 an
+    /// unchanged copy. Codes, ids and hidden symbols stay, since enlarging changes sizes only.
+    pub(crate) fn enlarged_issprom(&self, enlargement: f64) -> Self {
+        if enlargement == 1.0 {
+            return self.clone();
+        }
+        let mut set = self.clone();
+        set.symbols_xml = enlarge_symbols(&self.symbols_xml, enlargement)
+            .expect("embedded ISSprOM 2019 symbols are valid XML");
+        // A whole number between 1000 and 4000.
+        set.scale_denominator = (f64::from(self.scale_denominator) / enlargement).round() as u32;
+        set
     }
 
     /// IOF symbol set for school orienteering maps 2019 at 1:1000.

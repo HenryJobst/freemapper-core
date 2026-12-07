@@ -16,6 +16,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `freemapper-printrules`: `standard_enlargement` and `symbol_factor` accept every whole scale inside the range of the map kind (`MapKind::scale_range`), also without a row in the scale table; the enlargement then comes from `MapKind::symbol_enlargement`. `is_standard` stays `false` for such scales. The text of `ScaleError` names the range (`1:500 to 1:8000`) instead of the table scales. `course_symbols` (`RuleSet::course_factor`) enlarges course symbols for a scale without a row inside the range of the map kind by `MapKind::symbol_enlargement` too; outside the range it stays 1.0.
 - `freemapper-contract`: `drawing_scales` keeps its name but now means the usual scales; for sprint these are 1:3000, 1:4000 and 1:5000. The rule `ScaleAllowed` checks against `scale_range`: every whole scale in the range of the kind is allowed, sprint 1:3000 now too. Code that read `drawing_scales` as the list of allowed scales uses `scale_range` instead.
 
+### Fixed
+
+- `freemapper-omap`: `read_ocd` now reads an `.ocd` with a scale denominator below 4000 (such as 1:3000) with the ISSprOM symbols enlarged by 4000 divided by the scale denominator (at most 4), the way freemapper writes a sprint map at that scale. Until now the symbols came in at their base size, and freemapper-print printed an `.ocd` written by freemapper at 1:3000 with symbols at 75 % of the standard size, at 1:2000 at 50 %. At 1:4000, 1:5000 and larger denominators, and for the school set, nothing changes. New are `SymbolSet::issprom_2019_enlarged` and `symbol_set::issprom_enlargement`; the formula is the one of `MapKind::symbol_enlargement`, and a test in the contract crate keeps the two equal (decision 0051).
+
 ## [0.38.0] - 2026-12-06
 
 ### Added

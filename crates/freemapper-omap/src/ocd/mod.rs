@@ -3,8 +3,10 @@
 //! Reader for OCAD files (`.ocd`, file format 12 and later). Written from the format description in
 //! freemapper's `docs/ocad/ocd12-reference.md`; no code of other readers is used.
 //!
-//! The symbols are mapped by number to the embedded sets (ISSprOM 2019 or school map 2019). What
-//! the reader leaves out goes to [`MapDocument::import_notes`] with one of the codes below.
+//! The symbols are mapped by number to the embedded sets (ISSprOM 2019 or school map 2019). Below
+//! 1:4000 the ISSprOM symbols are enlarged as freemapper writes them
+//! ([`crate::symbol_set::issprom_enlargement`]). What the reader leaves out goes to
+//! [`MapDocument::import_notes`] with one of the codes below.
 
 mod container;
 mod numbers;

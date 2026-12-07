@@ -23,6 +23,7 @@ use super::{
     OCD_SHEET_OBJECTS_IGNORED, OCD_SYMBOL_UNMAPPED, OCD_TEMPLATE_IGNORED,
 };
 use crate::coord::{FLAG_CLOSE, FLAG_CURVE_START, FLAG_DASH, FLAG_HOLE};
+use crate::symbol_set::issprom_enlargement;
 use crate::{
     ImportNote, ImportSeverity, MapCoord, MapDocument, MapObject, MapObjectKind, MapPart, OmapError,
 };
@@ -667,7 +668,13 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
         });
     }
 
-    let mut symbol_set = set.clone();
+    // freemapper writes a sprint map below 1:4000 with the ISSprOM symbols enlarged, as a `.omap` at that
+    // scale holds them; the school set has its fixed size.
+    let mut symbol_set = if school_set {
+        set.clone()
+    } else {
+        set.enlarged_issprom(issprom_enlargement(georef.scale_denominator))
+    };
     // As in a `.omap`, where the set is the file's own and has the file's scale.
     symbol_set.scale_denominator = georef.scale_denominator;
     Ok(MapDocument {
