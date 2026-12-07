@@ -21,6 +21,7 @@ const MAX_ANGLE_DEG: f64 = 360.0;
 /// the format reference section 6). `None` for a code the table does not know.
 fn epsg_of_grid_code(code: i64) -> Option<u32> {
     match code {
+        63001 => Some(25828),
         63002 => Some(25829),
         63003 => Some(25830),
         63004 => Some(25831),
@@ -137,6 +138,7 @@ mod tests {
     #[test]
     fn epsg_code_gives_crs_spec() {
         for (code, epsg) in [
+            (63001, 25828),
             (63002, 25829),
             (63003, 25830),
             (63004, 25831),

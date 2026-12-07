@@ -7,6 +7,16 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-georef`: `Crs::Utm28` for ETRS89 / UTM zone 28N (EPSG:25828), the Canary Islands. `Crs::for_position` picks zone 28 west of 12° W; Galicia and Portugal stay in zone 29 (ADR 0053).
+- `freemapper-omap`: `read_ocd` reads OCAD grid code 63001 as EPSG:25828.
+- `freemapper-contract`: the rule `CrsKnown` also accepts EPSG:25828.
+
+### Changed
+
+- `freemapper-georef`: `Crs` has one more variant, `Utm28`. A program that matches `Crs` exhaustively (in freemapper the table of OCAD grid codes) needs a branch for `Utm28`; for OCAD that is code 63001.
+
 ## [0.40.0] - 2026-12-07
 
 ### Added
