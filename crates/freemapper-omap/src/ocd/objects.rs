@@ -1731,6 +1731,50 @@ mod tests {
         assert_eq!(doc.symbol_set.name, issprom().name);
     }
 
+    /// The `name` attribute of the first line symbol after `code="{code}"` in `xml`.
+    fn line_attr(xml: &str, code: &str, name: &str) -> u32 {
+        let from = xml.find(&format!(r#" code="{code}""#)).unwrap();
+        let needle = format!(r#" {name}=""#);
+        let start = from + xml[from..].find(&needle).unwrap() + needle.len();
+        let end = start + xml[start..].find('"').unwrap();
+        xml[start..end].parse().unwrap()
+    }
+
+    #[test]
+    fn issprom_symbols_are_enlarged_as_freemapper_wrote_them() {
+        // freemapper writes a sprint map below 1:4000 with the symbols enlarged by 4000 / scale (at
+        // most 4), as ISSprOM 2019-2 §3.1 sets it for 1:3000; the reader takes them back at that size.
+        // 506 is 0.27 mm wide with 1.5 mm dashes at 1:4000.
+        for (scale, width, dash) in [
+            (3000, 360, 2000),
+            (2000, 540, 3000),
+            (1000, 1080, 6000),
+            (500, 1080, 6000),
+            (4000, 270, 1500),
+            (5000, 270, 1500),
+        ] {
+            let mut ocd = Ocd::new().object(line(506_000, &[c(0, 0), c(100, 0)]));
+            ocd.strings = vec![(1039, format!("\tm{scale}").into_bytes())];
+            let doc = read(&ocd.build());
+            let xml = &doc.symbol_set.symbols_xml;
+            assert_eq!(line_attr(xml, "506", "line_width"), width, "1:{scale}");
+            assert_eq!(line_attr(xml, "506", "dash_length"), dash, "1:{scale}");
+            assert_eq!(doc.symbol_set.scale_denominator, scale);
+        }
+    }
+
+    #[test]
+    fn issprom_at_the_base_scale_and_above_is_the_embedded_set() {
+        for scale in [4000, 5000, 8000] {
+            let mut ocd = Ocd::new().object(line(506_000, &[c(0, 0), c(100, 0)]));
+            ocd.strings = vec![(1039, format!("\tm{scale}").into_bytes())];
+            let doc = read(&ocd.build());
+            let mut set = issprom().clone();
+            set.scale_denominator = scale;
+            assert_eq!(doc.symbol_set, set, "1:{scale}");
+        }
+    }
+
     #[test]
     fn cut_object_index_gives_a_note() {
         let mut ocd = Ocd::new();
