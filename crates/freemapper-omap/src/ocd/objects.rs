@@ -28,6 +28,9 @@ use crate::{
     ImportNote, ImportSeverity, MapCoord, MapDocument, MapObject, MapObjectKind, MapPart, OmapError,
 };
 
+/// The one scale freemapper writes schoolyard maps at; an ISSprOM file there gets no sprint enlargement.
+const SCHOOLYARD_SCALE: u32 = 1000;
+
 /// Most coordinates one object may have. Real objects stay far below; the record length bounds
 /// the count first, so this only stops a single absurd object.
 pub(crate) const MAX_COORDS_PER_OBJECT: usize = 1 << 20;
@@ -669,8 +672,9 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     }
 
     // freemapper writes a sprint map below 1:4000 with the ISSprOM symbols enlarged, as a `.omap` at that
-    // scale holds them; the school set has its fixed size.
-    let mut symbol_set = if school_set {
+    // scale holds them; the school set has its fixed size. At 1:1000, the schoolyard scale, a school map
+    // without a school-only symbol reads as ISSprOM too, so the set keeps its size there.
+    let mut symbol_set = if school_set || georef.scale_denominator == SCHOOLYARD_SCALE {
         set.clone()
     } else {
         set.enlarged_issprom(issprom_enlargement(georef.scale_denominator))

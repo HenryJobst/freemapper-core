@@ -18,7 +18,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- `freemapper-omap`: `read_ocd` now reads an `.ocd` with a scale denominator below 4000 (such as 1:3000) with the ISSprOM symbols enlarged by 4000 divided by the scale denominator (at most 4), the way freemapper writes a sprint map at that scale. Until now the symbols came in at their base size, and freemapper-print printed an `.ocd` written by freemapper at 1:3000 with symbols at 75 % of the standard size, at 1:2000 at 50 %. At 1:4000, 1:5000 and larger denominators, and for the school set, nothing changes. New are `SymbolSet::issprom_2019_enlarged` and `symbol_set::issprom_enlargement`; the formula is the one of `MapKind::symbol_enlargement`, and a test in the contract crate keeps the two equal (decision 0051).
+- `freemapper-omap`: `read_ocd` now reads an `.ocd` with a scale denominator below 4000 (such as 1:3000) with the ISSprOM symbols enlarged by 4000 divided by the scale denominator (at most 4), the way freemapper writes a sprint map at that scale. Until now the symbols came in at their base size, and freemapper-print printed an `.ocd` written by freemapper at 1:3000 with symbols at 75 % of the standard size, at 1:2000 at 50 %. At 1:4000, 1:5000 and larger denominators, for the school set and at 1:1000 nothing changes: freemapper writes schoolyard maps at 1:1000, and a schoolyard map without a symbol that only the school set has reads as ISSprOM. New are `SymbolSet::issprom_2019_enlarged` and `symbol_set::issprom_enlargement`; the formula is the one of `MapKind::symbol_enlargement`, and a test in the contract crate keeps the two equal (decision 0051).
 
 ## [0.38.0] - 2026-12-06
 
