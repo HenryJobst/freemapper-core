@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Coordinate reference systems: ETRS89 / UTM zone 32N and 33N (EPSG:25832, EPSG:25833).
+//! Coordinate reference systems: ETRS89 / UTM zones 28N through 34N (EPSG:25828 to EPSG:25834), and
+//! the Polish source grid PL-1992.
 //!
 // Provenance: freemapper `crates/freemapper/src/crs.rs` (freemapper v0.9.0, commit 0f25841), public items
 // and tests unchanged. The Krüger series moved to [`crate::tm`], the one Transverse Mercator implementation;
@@ -76,9 +77,12 @@ pub const EPSG_UTM33: u32 = 25833;
 /// Central meridian of UTM zone 33 in degrees (zone 32: 9°).
 use crate::tm::{GRS80, Projected, TransverseMercator};
 
-/// A projected CRS freemapper works in: ETRS89 / UTM zones 29N through 34N.
+/// A projected CRS freemapper works in: ETRS89 / UTM zones 28N through 34N.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Crs {
+    /// EPSG:25828, the Canary Islands. REGCAN95 / UTM zone 28N (EPSG:4083) is the same to well under
+    /// 1 m.
+    Utm28,
     /// EPSG:25829, western Scotland.
     Utm29,
     /// EPSG:25830, most of Great Britain.
@@ -100,6 +104,7 @@ impl Crs {
 
     pub fn from_epsg(epsg: u32) -> Option<Self> {
         match epsg {
+            25828 => Some(Self::Utm28),
             25829 => Some(Self::Utm29),
             25830 => Some(Self::Utm30),
             25831 => Some(Self::Utm31),
@@ -113,6 +118,7 @@ impl Crs {
     /// UTM zone number.
     pub fn utm_zone(self) -> u8 {
         match self {
+            Self::Utm28 => 28,
             Self::Utm29 => 29,
             Self::Utm30 => 30,
             Self::Utm31 => 31,
@@ -122,9 +128,11 @@ impl Crs {
         }
     }
 
-    /// The UTM zone of the longitude, limited to zones 29 through 34.
+    /// The UTM zone of the longitude, limited to zones 28 through 34.
     pub fn for_position(p: LatLon) -> Self {
-        if p.lon < -6.0 {
+        if p.lon < -12.0 {
+            Self::Utm28
+        } else if p.lon < -6.0 {
             Self::Utm29
         } else if p.lon < 0.0 {
             Self::Utm30
@@ -479,6 +487,39 @@ mod tests {
             assert!((restored.lat - lat).abs() < 1e-8);
             assert!((restored.lon - lon).abs() < 1e-8);
         }
+    }
+
+    #[test]
+    fn canary_islands_project_to_zone_28() {
+        // Reference positions rounded to metres (EPSG:4258 to EPSG:25828).
+        for (lat, lon, easting, northing) in [
+            (28.468, -16.254, 377_235.0, 3_149_687.0), // Santa Cruz de Tenerife
+            (28.10, -15.42, 458_742.0, 3_108_351.0),   // Las Palmas de Gran Canaria
+        ] {
+            let position = LatLon { lat, lon };
+            let crs = Crs::for_position(position);
+            assert_eq!(crs, Crs::Utm28);
+            let projected = crs.forward(position);
+            assert!((projected.easting - easting).abs() < 1.0, "{projected:?}");
+            assert!((projected.northing - northing).abs() < 1.0, "{projected:?}");
+            let restored = crs.inverse(projected).unwrap();
+            assert!((restored.lat - lat).abs() < 1e-8 && (restored.lon - lon).abs() < 1e-8);
+        }
+        assert_eq!(Crs::Utm28.epsg(), 25828);
+        assert_eq!(Crs::Utm28.utm_zone(), 28);
+        assert_eq!(Crs::from_epsg(25828), Some(Crs::Utm28));
+    }
+
+    #[test]
+    fn west_of_12_degrees_is_zone_28() {
+        let at = |lat, lon| Crs::for_position(LatLon { lat, lon });
+        assert_eq!(at(27.75, -18.0), Crs::Utm28); // El Hierro
+        assert_eq!(at(28.47, -16.25), Crs::Utm28); // Tenerife
+        assert_eq!(at(28.10, -15.42), Crs::Utm28); // Gran Canaria
+        assert_eq!(at(28.0, -12.01), Crs::Utm28);
+        assert_eq!(at(43.37, -8.40), Crs::Utm29); // A Coruña
+        assert_eq!(at(38.72, -9.14), Crs::Utm29); // Lisbon
+        assert_eq!(at(52.0, -12.0), Crs::Utm29);
     }
 
     #[test]
