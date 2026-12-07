@@ -1755,7 +1755,8 @@ mod tests {
         for (scale, width, dash) in [
             (3000, 360, 2000),
             (2000, 540, 3000),
-            (1000, 1080, 6000),
+            (1001, 1079, 5994),
+            (999, 1080, 6000),
             (500, 1080, 6000),
             (4000, 270, 1500),
             (5000, 270, 1500),
@@ -1768,6 +1769,19 @@ mod tests {
             assert_eq!(line_attr(xml, "506", "dash_length"), dash, "1:{scale}");
             assert_eq!(doc.symbol_set.scale_denominator, scale);
         }
+    }
+
+    #[test]
+    fn issprom_at_the_schoolyard_scale_is_the_embedded_set() {
+        // 1:1000 is the scale freemapper writes a schoolyard map at, with the school set at its own size. A
+        // schoolyard map without a school-only symbol reads as ISSprOM, so the reader cannot tell it from a
+        // sprint map at 1:1000 and keeps the symbols at the size of the set, as before free map scales.
+        let mut ocd = Ocd::new().object(line(506_000, &[c(0, 0), c(100, 0)]));
+        ocd.strings = vec![(1039, b"\tm1000".to_vec())];
+        let doc = read(&ocd.build());
+        let mut set = issprom().clone();
+        set.scale_denominator = 1000;
+        assert_eq!(doc.symbol_set, set);
     }
 
     #[test]
