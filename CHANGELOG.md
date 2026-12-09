@@ -7,6 +7,10 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Geändert
+
+- Der Workspace pinnt Serde auf 1.0.230, weil 1.0.229 zurückgezogen wurde.
+
 ## [0.41.0] - 2026-12-07
 
 ### Hinzugefügt
