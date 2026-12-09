@@ -35,7 +35,7 @@ same-file = "=1.0.6"
 # Pinned to the version in freemapper-print's Cargo.lock. The .omap and course readers.
 quick-xml = "=0.42.0"
 # Pinned to the version in freemapper-print's Cargo.lock. Number placements and the y axis in project files.
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 # Pinned to the versions in freemapper-print's Cargo.lock. The renderer: PDF writer, deflate, raster images,
 # font subsetting and metrics.
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
