@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.41.1] - 2026-12-09
+
 ### Changed
 
 - The workspace pins Serde to 1.0.230 because 1.0.229 was yanked.
