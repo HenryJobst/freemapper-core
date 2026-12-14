@@ -1,0 +1,117 @@
+/* The suite's signage look (ADR 0055, an addendum to ADR 0030; opt in). Everything is scoped to `body.frame.signage`: a page without
+   the class keeps the look of suite.css, and suite.css and its token names are untouched. A page that sets the
+   class gets new values for the suite's tokens, a few more tokens, and styled frame, controls, tree, dialogs and
+   notices. Load it after suite.css and before the app's own CSS:
+   <link rel="stylesheet" href="suite/suite-signage.css">
+   World: flat enamel signage, one accent (the orange of the control flag, ink text on it), one family of
+   pictograms (icons/*.svg, 24 px grid). The chrome never uses purple. */
+
+body.frame.signage {
+  --bg: #f2f5f8;
+  --fg: #14202b;
+  --line: #d5dbe1;
+  --bar: #e4e9ee;
+  --accent: #f26a1b;
+  --on-accent: #14202b;
+  --sel: #f26a1b;
+  --map-bg: #b9c1c9;
+  --pool: #51606d;
+  --warn-bg: #fff1d6;
+  --warn-fg: #3a2600;
+  --warn-line: #9a5b00;
+  --sev-error: #b3261e;
+  --sev-warning: #9a5b00;
+  --sev-hint: #1a62a6;
+  /* New tokens, only in this file. */
+  --surface: #ffffff;
+  --head: #14202b;
+  --on-head: #ffffff;
+  --tile-warning: #e6a800;
+  --tile-info: #1f78c1;
+  --tile-error: #c8372d;
+  --pick: #1f78c1;
+  --field: #7a8896;
+  --chevron: url(icons/chevron.svg);
+  --chevron-mask: url(icons/chevron.svg);
+  --radius: 4px;
+  font: 14px/1.45 "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  body.frame.signage {
+    --bg: #10171e;
+    --fg: #e8eef3;
+    --line: #2a3744;
+    --bar: #1c2733;
+    --accent: #ff8a3d;
+    --on-accent: #10171e;
+    --sel: #ff8a3d;
+    --map-bg: #222d38;
+    --pool: #9aa8b5;
+    --warn-bg: #3d2f0c;
+    --warn-fg: #ffe7b0;
+    --warn-line: #ffb454;
+    --sev-error: #ff8a80;
+    --sev-warning: #ffc266;
+    --sev-hint: #8ab4ff;
+    --surface: #161f28;
+    --head: #0a0f14;
+    --tile-warning: #ffd23d;
+    --tile-info: #5aa9e6;
+    --tile-error: #ff8a80;
+    --pick: #5aa9e6;
+    --field: #6d7e8e;
+    --chevron: url(icons/chevron-light.svg);
+  }
+}
+
+/* Frame: dark title bar (the app may name itself with --app-name: "name"), menus, status line. */
+.signage .menubar { display: flex; align-items: center; gap: 0.25rem; background: var(--head); color: var(--on-head); border-bottom: 0; padding: 0 0.75rem; min-height: 2.5rem; }
+.signage .menubar::before { content: var(--app-name, none); font-weight: 700; letter-spacing: 0.04em; margin-right: 1rem; }
+.signage .menu summary { list-style: none; cursor: pointer; padding: 0.35rem 0.7rem; border-radius: var(--radius); }
+.signage .menu summary::-webkit-details-marker { display: none; }
+.signage .menu summary:hover, .signage .menu[open] summary { background: rgba(255, 255, 255, 0.14); }
+.signage .menu ul { margin-top: 0.3rem; padding: 0.3rem; border-radius: 6px; background: var(--surface); color: var(--fg); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28); }
+.signage .menu button { border-radius: var(--radius); padding: 0.4rem 0.75rem; font-weight: 500; }
+.signage .menu button:enabled:hover { background: var(--bar); }
+.signage .status { background: var(--bar); color: var(--fg); border-top: 1px solid var(--line); padding: 0 1rem; align-items: center; gap: 0.25rem 1.75rem; }
+.signage .status .name { opacity: 1; color: var(--pool); }
+.signage .status .field span:last-child { font-variant-numeric: tabular-nums; }
+
+/* Controls. */
+.signage button { padding: 0.35rem 0.85rem; border: 1.5px solid var(--fg); border-radius: var(--radius); background: transparent; color: var(--fg); font-weight: 600; cursor: pointer; }
+.signage button:enabled:hover { background: var(--bar); }
+.signage button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.signage button.primary:enabled:hover { filter: brightness(1.08); background: var(--accent); }
+.signage button:disabled { cursor: default; }
+.signage input, .signage select, .signage textarea { padding: 0.3rem 0.5rem; border: 1.5px solid var(--field); border-radius: var(--radius); background: var(--surface); color: var(--fg); }
+.signage input:hover, .signage select:hover, .signage textarea:hover { border-color: var(--fg); }
+.signage input:focus, .signage select:focus, .signage textarea:focus { border-color: var(--sel); }
+.signage select { appearance: none; padding-right: 1.9rem; background-image: var(--chevron); background-repeat: no-repeat; background-position: right 0.35rem center; background-size: 1.1rem; }
+.signage input[type="checkbox"], .signage input[type="radio"] { accent-color: var(--accent); }
+.signage label { font-weight: 600; }
+.signage .toolbar { flex-wrap: nowrap; gap: 0.6rem; align-items: center; padding: 0.5rem 0.9rem; background: var(--surface); border-bottom: 1px solid var(--line); }
+.signage .toolbar label { color: var(--pool); margin-left: 0.4rem; }
+.signage .toolbar label:first-child { margin-left: 0; }
+.signage #banner .banner-box { border-top: 0; border-bottom: 2px solid var(--warn-line); }
+
+/* Tree: ruled group heads and one pictogram tile per row. The app says which pictogram a row gets by setting
+   `--glyph: url(...)` (and optionally `--tile`, the tile colour) on the row; a row without `--glyph` has none. */
+.signage .tree .group { margin: 1rem 0 0.25rem; padding: 0 0.4rem 0.3rem; border-bottom: 2px solid var(--accent); font-size: 0.95rem; }
+.signage .tree > [role="treeitem"]:first-child > .group { margin-top: 0.25rem; }
+.signage .tree .group::before { content: ""; display: inline-block; width: 1.1rem; height: 1.1rem; margin-right: 0.15rem; vertical-align: -0.28rem; background: currentColor; mask: var(--chevron-mask) center / contain no-repeat; transition: transform 0.15s ease-out; }
+.signage .tree [aria-expanded="false"] > .group::before { content: ""; transform: rotate(-90deg); }
+.signage .tree .item { padding: 0.3rem 0.5rem; border-radius: var(--radius); }
+.signage .tree ul { padding-left: 0; }
+.signage .tree [role="group"] .item { display: flex; align-items: center; gap: 0.55rem; }
+.signage .tree [role="treeitem"]:not([aria-selected="true"]) > .item:hover { background: var(--bar); }
+.signage .tree [role="group"] .item::before { content: ""; flex: none; display: inline-block; width: 1.35rem; height: 1.35rem; background: var(--tile, var(--fg)); mask: var(--glyph, none) center / contain no-repeat; }
+.signage .tree [aria-selected="true"] > .item { background: var(--accent); color: var(--on-accent); box-shadow: none; font-weight: 600; }
+.signage .tree [aria-selected="true"] > .item::before { background: var(--on-accent); content: ""; }
+.signage .tree [role="treeitem"]:focus-visible > .item { outline: 3px solid var(--sel); outline-offset: 1px; }
+
+/* Dialogs. */
+.signage dialog { padding: 1.1rem 1.25rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4); }
+.signage dialog::backdrop { background: rgba(10, 15, 20, 0.55); }
+.signage dialog h2 { font-size: 1.1rem; border-bottom: 2px solid var(--accent); padding-bottom: 0.4rem; margin-bottom: 0.8rem; }
+.signage .dialog-buttons { margin-top: 1rem; justify-content: flex-end; }

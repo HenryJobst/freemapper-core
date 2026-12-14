@@ -588,8 +588,14 @@ fn tokens_are_unique() {
 
 // --- Suite assets (ADR 0030) ---
 
-const SUITE_FILES: [(&str, &str); 5] = [
+const SUITE_FILES: [(&str, &str); 11] = [
     ("suite.css", "text/css; charset=utf-8"),
+    ("suite-signage.css", "text/css; charset=utf-8"),
+    ("icons/chevron.svg", "image/svg+xml; charset=utf-8"),
+    ("icons/chevron-light.svg", "image/svg+xml; charset=utf-8"),
+    ("icons/error.svg", "image/svg+xml; charset=utf-8"),
+    ("icons/info.svg", "image/svg+xml; charset=utf-8"),
+    ("icons/warning.svg", "image/svg+xml; charset=utf-8"),
     ("api.js", "text/javascript; charset=utf-8"),
     ("texts.js", "text/javascript; charset=utf-8"),
     ("status.js", "text/javascript; charset=utf-8"),
@@ -1016,13 +1022,56 @@ fn the_suite_assets_keep_the_page_rules() {
     names.sort_unstable();
     assert_eq!(
         names,
-        ["api.js", "status.js", "suite.css", "texts.js", "tree.js"]
+        [
+            "api.js",
+            "icons/chevron-light.svg",
+            "icons/chevron.svg",
+            "icons/error.svg",
+            "icons/info.svg",
+            "icons/warning.svg",
+            "status.js",
+            "suite-signage.css",
+            "suite.css",
+            "texts.js",
+            "tree.js"
+        ]
     );
     let files: Vec<(&str, &[u8])> = assets
         .iter()
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect();
     assert_eq!(check_page_rules(&files, 40 * 1024), Ok(()));
+}
+
+#[test]
+fn the_signage_look_changes_nothing_without_its_class() {
+    let css = suite_assets()
+        .into_iter()
+        .find(|(name, _)| name == "suite-signage.css")
+        .map(|(_, bytes)| String::from_utf8(bytes).expect("utf-8"))
+        .expect("suite-signage.css");
+    let mut rules = String::new();
+    let mut rest = css.as_str();
+    while let Some((before, after)) = rest.split_once("/*") {
+        rules.push_str(before);
+        rest = after.split_once("*/").expect("comment ends").1;
+    }
+    rules.push_str(rest);
+    let mut selectors = 0;
+    for line in rules.lines().map(str::trim).filter(|l| l.contains('{')) {
+        if line.starts_with("@media") {
+            continue;
+        }
+        let list = line.split('{').next().expect("selector list");
+        for selector in list.split(',').map(str::trim) {
+            selectors += 1;
+            assert!(
+                selector.starts_with("body.frame.signage") || selector.starts_with(".signage "),
+                "not scoped to the class: {selector}"
+            );
+        }
+    }
+    assert!(selectors > 20, "{selectors}");
 }
 
 #[test]
@@ -1046,6 +1095,9 @@ fn text_on_the_accent_has_its_own_token_in_both_modes() {
 #[test]
 fn each_suite_script_says_where_it_comes_from() {
     for (name, bytes) in suite_assets() {
+        if name.ends_with(".svg") {
+            continue;
+        }
         let text = String::from_utf8(bytes).expect("utf-8");
         let head: String = text.lines().take(3).collect::<Vec<_>>().join("\n");
         assert!(head.contains("ADR 0030"), "{name}: {head}");
