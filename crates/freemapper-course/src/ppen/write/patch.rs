@@ -307,6 +307,19 @@ fn geometry(s: &Special<RawPoint>) -> Geometry {
         Special::OutOfBounds { rings: r, .. } => ("out-of-bounds", rings(r), None),
         Special::Dangerous { rings: r, .. } => ("dangerous-area", rings(r), None),
         Special::WhiteOut { rings: r, .. } => ("white-out", rings(r), None),
+        Special::RegistrationMark { pt, .. } => {
+            ("registration-mark", pts(std::slice::from_ref(pt)), None)
+        }
+        Special::OptionalCrossing { pt, .. } => (
+            "optional-crossing-point",
+            pts(std::slice::from_ref(pt)),
+            None,
+        ),
+        Special::TemporaryConstruction { rings: r, .. } => {
+            ("temporary-construction", rings(r), None)
+        }
+        Special::Image { from, to, .. } => ("image", pts(&[*from, *to]), None),
+        Special::Descriptions { from, to, .. } => ("descriptions", pts(&[*from, *to]), None),
         Special::Text {
             pt, text, size_mm, ..
         } => (

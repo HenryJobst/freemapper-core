@@ -458,12 +458,18 @@ fn special_points(s: &Special<RawPoint>) -> usize {
     match s {
         Special::OutOfBounds { rings, .. }
         | Special::Dangerous { rings, .. }
+        | Special::TemporaryConstruction { rings, .. }
         | Special::WhiteOut { rings, .. } => rings.iter().map(Vec::len).sum(),
         Special::ForbiddenRoute { path, .. }
         | Special::Boundary { path, .. }
         | Special::MarkedRoute { path, .. }
         | Special::Line { path, .. } => path.len(),
-        Special::FirstAid { .. } | Special::Water { .. } | Special::Text { .. } => 1,
+        Special::FirstAid { .. }
+        | Special::Water { .. }
+        | Special::Text { .. }
+        | Special::RegistrationMark { .. }
+        | Special::OptionalCrossing { .. } => 1,
+        Special::Image { .. } | Special::Descriptions { .. } => 2,
     }
 }
 
@@ -1343,6 +1349,13 @@ fn special_element(
         }
         Special::MarkedRoute { .. } => {
             return unsupported("a marked route special object, which Purple Pen does not have");
+        }
+        Special::RegistrationMark { .. }
+        | Special::OptionalCrossing { .. }
+        | Special::TemporaryConstruction { .. }
+        | Special::Image { .. }
+        | Special::Descriptions { .. } => {
+            return unsupported("this special object kind; the writer does not know it yet");
         }
     };
     // `Special.Validate`: lines and areas need at least 2 points.

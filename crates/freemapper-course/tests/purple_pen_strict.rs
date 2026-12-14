@@ -1399,6 +1399,7 @@ fn every_special(only: &str) -> Vec<Special<RawPoint>> {
             id: None,
             path: vec![pt(2.0, 1.0), pt(8.0, 9.0), pt(3.0, 7.0)],
             courses: any.clone(),
+            appearance: None,
         },
         Special::OutOfBounds {
             id: None,

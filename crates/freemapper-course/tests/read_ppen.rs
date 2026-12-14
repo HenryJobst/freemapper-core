@@ -394,19 +394,22 @@ fn specials_read_with_course_filter() {
                 pt: p(10.0, 20.0),
                 text: "Hello".into(),
                 size_mm: 4.5,
-                courses: CourseFilter::All
+                courses: CourseFilter::All,
+                style: Default::default(),
             },
             Special::Text {
                 id: Some(8),
                 pt: p(10.0, 20.0),
                 text: "Auto".into(),
                 size_mm: 8.0,
-                courses: CourseFilter::All
+                courses: CourseFilter::All,
+                style: Default::default(),
             },
             Special::Line {
                 id: Some(9),
                 path: vec![p(0.0, 0.0), p(2.0, 2.0)],
-                courses: CourseFilter::All
+                courses: CourseFilter::All,
+                appearance: None,
             },
             Special::WhiteOut {
                 id: Some(10),

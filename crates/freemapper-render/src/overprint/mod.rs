@@ -1497,6 +1497,7 @@ mod tests {
             id: None,
             path: path(n),
             courses: all(),
+            appearance: None,
         };
         assert_eq!(lower(boundary(1)), 0);
         assert_eq!(lower(boundary(2)), 1);
@@ -1546,6 +1547,7 @@ mod tests {
                 text: text.to_string(),
                 size_mm: 3.0,
                 courses: all(),
+                style: Default::default(),
             }])
         };
         let t = text("Water\n\nahead");
@@ -1564,6 +1566,7 @@ mod tests {
                     text: "x".into(),
                     size_mm: 3.0,
                     courses: all(),
+                    style: Default::default(),
                 }],
             );
             overprint(

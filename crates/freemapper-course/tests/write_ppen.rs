@@ -115,6 +115,14 @@ fn special_key(s: &Special<RawPoint>) -> (String, Option<u32>, Vec<(f32, f32)>, 
         Special::FirstAid { pt, .. } => ("first-aid", vec![pt]),
         Special::Water { pt, .. } => ("water", vec![pt]),
         Special::Text { pt, .. } => ("text", vec![pt]),
+        Special::RegistrationMark { pt, .. } => ("registration-mark", vec![pt]),
+        Special::OptionalCrossing { pt, .. } => ("optional-crossing", vec![pt]),
+        Special::TemporaryConstruction { rings, .. } => {
+            ("temporary-construction", rings.iter().flatten().collect())
+        }
+        Special::Image { from, to, .. } | Special::Descriptions { from, to, .. } => {
+            ("two-corners", vec![from, to])
+        }
     };
     (
         kind.into(),
@@ -492,6 +500,7 @@ fn specials_purple_pen_cannot_draw_are_refused() {
             id: None,
             path: one.clone(),
             courses: any.clone(),
+            appearance: None,
         },
         Special::OutOfBounds {
             id: None,
@@ -523,6 +532,7 @@ fn specials_purple_pen_cannot_draw_are_refused() {
         id: Some(9),
         path: vec![p(1.0), p(2.0)],
         courses: any,
+        appearance: None,
     });
     let text = write("lincoln-park.ppen", &ev).unwrap();
     assert!(
@@ -755,6 +765,7 @@ fn unsupported_content_is_refused() {
         text: "x".into(),
         size_mm: 3.0,
         courses: any.clone(),
+        style: Default::default(),
     });
     cases.push(("text", ev));
     let mut ev = base();

@@ -1573,6 +1573,7 @@ impl State {
                 id: s.id,
                 path: s.locations,
                 courses,
+                appearance: None,
             },
             "out-of-bounds" => Special::OutOfBounds {
                 id: s.id,
@@ -1607,6 +1608,7 @@ impl State {
                         .font_height
                         .unwrap_or_else(|| (first.y_mm - second.y_mm).abs()),
                     courses,
+                    style: TextStyle::default(),
                 }
             }
             // Every other kind returned above with a note.

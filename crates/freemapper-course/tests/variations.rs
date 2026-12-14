@@ -1106,6 +1106,7 @@ fn share_specials_adds_the_variation_where_the_course_is_named() {
         text: "t".into(),
         size_mm: 3.0,
         courses,
+        style: Default::default(),
     };
     let mut specials = vec![
         text(only(&["Gabel"])),

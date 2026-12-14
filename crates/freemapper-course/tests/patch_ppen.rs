@@ -1222,6 +1222,7 @@ fn special_objects_purple_pen_lacks_cannot_be_written() {
                 text: "Start here".into(),
                 size_mm: 3.0,
                 courses: CourseFilter::All,
+                style: Default::default(),
             },
             "text",
         ),
