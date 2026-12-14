@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.42.0] - 2026-12-14
+
 ### Hinzugefügt
 
 - `freemapper-course`: `Special::RegistrationMark`, `OptionalCrossing`, `TemporaryConstruction`, `Image` und `Descriptions` werden gelesen und geschrieben, neu und als Patch; der Leser meldet sie nicht mehr als unbekannt (ADR 0054).

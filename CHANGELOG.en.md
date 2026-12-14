@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-14
+
 ### Added
 
 - `freemapper-course`: `Special::RegistrationMark`, `OptionalCrossing`, `TemporaryConstruction`, `Image` and `Descriptions` are read and written from scratch and by patch; the reader no longer notes them (ADR 0054).
