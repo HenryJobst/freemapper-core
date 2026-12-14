@@ -101,7 +101,8 @@ const MAX_GAP_SCALES: usize = 256;
 /// Purple Pen's default print scale of a course without `options`.
 const DEFAULT_PRINT_SCALE: f64 = 15000.0;
 
-/// The special object kinds the reader reads; `text` also needs a box (two locations).
+/// The special object kinds the reader reads; `text`, `image` and `descriptions` also need a box (two
+/// locations).
 const KNOWN_SPECIALS: &[&str] = &[
     "first-aid",
     "water",
@@ -112,7 +113,27 @@ const KNOWN_SPECIALS: &[&str] = &[
     "dangerous-area",
     "white-out",
     "text",
+    "registration-mark",
+    "optional-crossing-point",
+    "temporary-construction",
+    "image",
+    "descriptions",
 ];
+
+/// Whether the reader reads a special object of this `kind` with `locations` locations (`None` for what it
+/// leaves out): the note it gives otherwise.
+fn special_unread(kind: &str, locations: usize) -> Option<String> {
+    if !KNOWN_SPECIALS.contains(&kind) {
+        return Some(format!("special:{kind}"));
+    }
+    (matches!(kind, "text" | "image" | "descriptions") && locations < 2)
+        .then(|| format!("special:{kind} without a box"))
+}
+
+/// Whether the reader reads this special object.
+fn special_read(kind: &str, locations: usize) -> bool {
+    special_unread(kind, locations).is_none()
+}
 
 /// Takes `n` points from the output budget of one read (bends, gap ranges and special points over all
 /// courses), so that shared legs and controls cannot multiply into an unbounded result.
@@ -318,6 +339,46 @@ struct PSpecial {
     course_set: HashSet<i64>,
     text: String,
     font_height: Option<f64>,
+    font_name: Option<String>,
+    bold: bool,
+    italic: bool,
+    appearance: Option<PAppearance>,
+    orientation: Option<f64>,
+    stretch: Option<f64>,
+    image_format: String,
+    image_data: String,
+}
+
+/// `special-object/appearance`, as far as the model keeps it.
+#[derive(Default)]
+struct PAppearance {
+    line_kind: Option<LineKind>,
+    color: Option<SpecialColor>,
+    width: Option<f64>,
+    gap: Option<f64>,
+    dash: Option<f64>,
+    columns: Option<u32>,
+    /// A colour or line kind the model has no value for.
+    unknown: Option<&'static str>,
+}
+
+/// `SpecialColor.Parse`: a named colour or four comma-separated CMYK numbers.
+fn special_color(v: &str) -> Option<SpecialColor> {
+    match v.trim() {
+        "black" => Some(SpecialColor::Black),
+        "purple" => Some(SpecialColor::Purple),
+        "lower-purple" => Some(SpecialColor::LowerPurple),
+        t => {
+            let n: Vec<f64> = t
+                .split(',')
+                .map(|p| p.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
+                .collect::<Option<_>>()?;
+            match n[..] {
+                [c, m, y, k] => Some(SpecialColor::Cmyk { c, m, y, k }),
+                _ => None,
+            }
+        }
+    }
 }
 
 /// `CourseView.CourseObjRatio`: map mm per mm of a course symbol's nominal size. `ScaleRatio` (print scale
@@ -1046,6 +1107,14 @@ impl State {
                     course_set: HashSet::new(),
                     text: String::new(),
                     font_height: None,
+                    font_name: None,
+                    bold: false,
+                    italic: false,
+                    appearance: None,
+                    orientation: float(e, "orientation", "special-object")?,
+                    stretch: float(e, "stretch", "special-object")?,
+                    image_format: String::new(),
+                    image_data: String::new(),
                 });
             }
             ("special-object", "location") => {
@@ -1059,8 +1128,42 @@ impl State {
             }
             ("special-object", "font") => {
                 let h = float(e, "height", "font")?.filter(|v| *v > 0.0);
+                let name = attr(e, "name")?.filter(|n| !n.is_empty());
+                let (bold, italic) = (boolean(e, "bold", "font")?, boolean(e, "italic", "font")?);
                 if let Some(s) = self.special.as_mut() {
                     s.font_height = h;
+                    s.font_name = name.map(|n| n.chars().take(MAX_NAME_LEN).collect());
+                    s.bold = bold;
+                    s.italic = italic;
+                }
+            }
+            ("special-object", "appearance") => {
+                let mut a = PAppearance {
+                    width: float(e, "line-width", "appearance")?,
+                    gap: float(e, "gap-size", "appearance")?,
+                    dash: float(e, "dash-size", "appearance")?,
+                    columns: int(e, "columns", "appearance")?.and_then(|c| u32::try_from(c).ok()),
+                    ..PAppearance::default()
+                };
+                if let Some(c) = attr(e, "color")? {
+                    a.color = special_color(&c);
+                    if a.color.is_none() {
+                        a.unknown = Some("special:appearance colour");
+                    }
+                }
+                a.line_kind = match attr(e, "line-kind")?.as_deref().map(str::trim) {
+                    Some("double") => Some(LineKind::Double),
+                    Some("dashed") => Some(LineKind::Dashed),
+                    _ => Some(LineKind::Single),
+                };
+                if let Some(s) = self.special.as_mut() {
+                    s.appearance = Some(a);
+                }
+            }
+            ("special-object", "image-data") => {
+                let format = attr(e, "format")?.unwrap_or_default();
+                if let Some(s) = self.special.as_mut() {
+                    s.image_format = format.chars().take(MAX_STANDARD_LEN).collect();
                 }
             }
             ("special-object", "courses") => {
@@ -1192,6 +1295,11 @@ impl State {
             ("special-object", "text") => {
                 if let Some(s) = self.special.as_mut() {
                     s.text = text.to_string();
+                }
+            }
+            ("special-object", "image-data") => {
+                if let Some(s) = self.special.as_mut() {
+                    s.image_data = text.split_whitespace().collect();
                 }
             }
             (ROOT, "special-object") => {
@@ -1524,15 +1632,12 @@ impl State {
         let Some(first) = s.locations.first().copied() else {
             return Ok(None);
         };
-        let unknown = match s.kind.as_str() {
-            "descriptions" => Some("special:descriptions ignored (layout decides)".to_string()),
-            "text" if s.locations.len() < 2 => Some("special:text without a box".to_string()),
-            k if !KNOWN_SPECIALS.contains(&k) => Some(format!("special:{k}")),
-            _ => None,
-        };
-        if let Some(what) = unknown {
+        if let Some(what) = special_unread(&s.kind, s.locations.len()) {
             self.notes.add(CourseNote::UnknownElement(what));
             return Ok(None);
+        }
+        if let Some(what) = s.appearance.as_ref().and_then(|a| a.unknown) {
+            self.notes.add(CourseNote::UnknownElement(what.into()));
         }
         let courses = if s.all {
             CourseFilter::All
@@ -1573,7 +1678,13 @@ impl State {
                 id: s.id,
                 path: s.locations,
                 courses,
-                appearance: None,
+                appearance: s.appearance.map(|a| LineAppearance {
+                    kind: a.line_kind.unwrap_or(LineKind::Single),
+                    color: a.color.unwrap_or(SpecialColor::Purple),
+                    width_mm: a.width.unwrap_or(0.0),
+                    gap_mm: a.gap,
+                    dash_mm: a.dash,
+                }),
             },
             "out-of-bounds" => Special::OutOfBounds {
                 id: s.id,
@@ -1585,14 +1696,43 @@ impl State {
                 rings: vec![s.locations],
                 courses,
             },
-            "white-out" => {
-                self.notes.add(CourseNote::WhiteOutLaterInM4);
-                Special::WhiteOut {
-                    id: s.id,
-                    rings: vec![s.locations],
-                    courses,
-                }
-            }
+            "white-out" => Special::WhiteOut {
+                id: s.id,
+                rings: vec![s.locations],
+                courses,
+            },
+            "registration-mark" => Special::RegistrationMark {
+                id: s.id,
+                pt: first,
+                courses,
+            },
+            "optional-crossing-point" => Special::OptionalCrossing {
+                id: s.id,
+                pt: first,
+                orientation_deg: s.orientation.unwrap_or(0.0),
+                stretch: s.stretch,
+                courses,
+            },
+            "temporary-construction" => Special::TemporaryConstruction {
+                id: s.id,
+                rings: vec![s.locations],
+                courses,
+            },
+            "image" => Special::Image {
+                id: s.id,
+                from: first,
+                to: s.locations.get(1).copied().unwrap_or(first),
+                format: s.image_format,
+                data_base64: text.copy(&s.image_data)?,
+                courses,
+            },
+            "descriptions" => Special::Descriptions {
+                id: s.id,
+                from: first,
+                to: s.locations.get(1).copied().unwrap_or(first),
+                columns: s.appearance.and_then(|a| a.columns),
+                courses,
+            },
             "text" => {
                 let second = s.locations.get(1).copied().unwrap_or(first);
                 // Without a font height Purple Pen sizes the text, possibly several lines, to fit the box;
@@ -1608,7 +1748,17 @@ impl State {
                         .font_height
                         .unwrap_or_else(|| (first.y_mm - second.y_mm).abs()),
                     courses,
-                    style: TextStyle::default(),
+                    style: TextStyle {
+                        font: s.font_name.unwrap_or_else(|| "Arial".into()),
+                        bold: s.bold,
+                        italic: s.italic,
+                        auto_size: s.font_height.is_none(),
+                        box_mm: Some((
+                            (first.x_mm - second.x_mm).abs(),
+                            (first.y_mm - second.y_mm).abs(),
+                        )),
+                        color: s.appearance.and_then(|a| a.color),
+                    },
                 }
             }
             // Every other kind returned above with a note.

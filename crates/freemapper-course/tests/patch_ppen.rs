@@ -160,14 +160,8 @@ fn untouched_patch_is_byte_identical() {
                 .collect::<Vec<_>>(),
             "{name}"
         );
-        let kept = match name {
-            "sampleevent8.ppen" => vec![KeptObject::Special {
-                id: 3,
-                kind: "descriptions".into(),
-            }],
-            _ => Vec::new(),
-        };
-        assert_eq!(w.kept, kept, "{name}");
+        // Every special object of the fixtures is in the model now, the descriptions of sampleevent8 included.
+        assert_eq!(w.kept, Vec::<KeptObject>::new(), "{name}");
     }
     // A variation course, which the reader leaves out, is kept as it is.
     let lincoln = fixture("lincoln-park.ppen");
@@ -1214,33 +1208,16 @@ fn a_special_object_of_another_kind_is_a_new_object_and_the_old_one_stays() {
 fn special_objects_purple_pen_lacks_cannot_be_written() {
     let base = fixture("lincoln-park.ppen");
     let p = |x: f64, y: f64| RawPoint { x_mm: x, y_mm: y };
-    for (special, what) in [
-        (
-            Special::Text {
-                id: None,
-                pt: p(10.0, 20.0),
-                text: "Start here".into(),
-                size_mm: 3.0,
-                courses: CourseFilter::All,
-                style: Default::default(),
-            },
-            "text",
-        ),
-        (
-            Special::MarkedRoute {
-                id: None,
-                path: vec![p(1.0, 1.0), p(5.0, 5.0)],
-                courses: CourseFilter::All,
-            },
-            "marked route",
-        ),
-    ] {
-        let mut ev = read(&base);
-        ev.specials.push(special);
-        match write_ppen_patch(base.as_bytes(), &ev, &PatchOptions::default()) {
-            Err(PpenWriteError::Unsupported(m)) => assert!(m.contains(what), "{m}"),
-            other => panic!("{what}: {:?}", other.map(|w| w.text)),
-        }
+    let what = "marked route";
+    let mut ev = read(&base);
+    ev.specials.push(Special::MarkedRoute {
+        id: None,
+        path: vec![p(1.0, 1.0), p(5.0, 5.0)],
+        courses: CourseFilter::All,
+    });
+    match write_ppen_patch(base.as_bytes(), &ev, &PatchOptions::default()) {
+        Err(PpenWriteError::Unsupported(m)) => assert!(m.contains(what), "{m}"),
+        other => panic!("{what}: {:?}", other.map(|w| w.text)),
     }
 }
 

@@ -8,8 +8,8 @@ use freemapper_course::model::{
     CourseFilter, CourseNote, LineAppearance, LineKind, RawPoint, Special, SpecialColor, TextStyle,
 };
 use freemapper_course::{
-    DescriptionStandard, LineEnding, MapStandard, PatchOptions, PpenMap, PpenWriteError, RawEvent,
-    ScratchOptions, read_ppen, write_ppen, write_ppen_patch,
+    Deletions, DescriptionStandard, LineEnding, MapStandard, PatchOptions, PpenMap, PpenWriteError,
+    RawEvent, ScratchOptions, read_ppen, write_ppen, write_ppen_patch,
 };
 
 fn fixture(name: &str) -> String {
@@ -29,66 +29,66 @@ fn all() -> CourseFilter {
 }
 
 /// The special objects of the tests, as Purple Pen writes them (CRLF, two spaces).
-const SPECIALS: &str = "\
-  <special-object id=\"20\" kind=\"registration-mark\">\r\n\
-    <location x=\"10\" y=\"20\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n\
-  <special-object id=\"21\" kind=\"optional-crossing-point\" orientation=\"30\" stretch=\"1.5\">\r\n\
-    <location x=\"11\" y=\"21\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n\
-  <special-object id=\"22\" kind=\"temporary-construction\">\r\n\
-    <location x=\"30\" y=\"30\" />\r\n\
-    <location x=\"40\" y=\"30\" />\r\n\
-    <location x=\"40\" y=\"40\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n\
-  <special-object id=\"23\" kind=\"text\">\r\n\
-    <text>Hello</text>\r\n\
-    <font name=\"Verdana\" bold=\"true\" italic=\"false\" height=\"4.5\" />\r\n\
-    <appearance color=\"black\" />\r\n\
-    <location x=\"100\" y=\"100\" />\r\n\
-    <location x=\"125\" y=\"92\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n\
-  <special-object id=\"24\" kind=\"text\">\r\n\
-    <text>Fits</text>\r\n\
-    <font name=\"Arial\" bold=\"false\" italic=\"true\" />\r\n\
-    <location x=\"50\" y=\"60\" />\r\n\
-    <location x=\"70\" y=\"54\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n\
-  <special-object id=\"25\" kind=\"line\">\r\n\
-    <appearance line-kind=\"double\" color=\"purple\" line-width=\"0.6\" gap-size=\"0.2\" />\r\n\
-    <location x=\"90\" y=\"40\" />\r\n\
-    <location x=\"115.5\" y=\"48.25\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n\
-  <special-object id=\"26\" kind=\"image\">\r\n\
-    <image-data format=\"png\">AAECAw==</image-data>\r\n\
-    <location x=\"60\" y=\"80\" />\r\n\
-    <location x=\"80\" y=\"60\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n\
-  <special-object id=\"27\" kind=\"descriptions\">\r\n\
-    <appearance columns=\"2\" />\r\n\
-    <location x=\"118.2\" y=\"-1.5\" />\r\n\
-    <location x=\"124.1\" y=\"-1.5\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n\
-  <special-object id=\"28\" kind=\"rectangle\">\r\n\
-    <location x=\"1\" y=\"2\" />\r\n\
-    <location x=\"3\" y=\"4\" />\r\n\
-    <courses all=\"true\" />\r\n\
-  </special-object>\r\n";
+const SPECIALS: &str = r#"  <special-object id="20" kind="registration-mark">
+    <location x="10" y="20" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="21" kind="optional-crossing-point" orientation="30" stretch="1.5">
+    <location x="11" y="21" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="22" kind="temporary-construction">
+    <location x="30" y="30" />
+    <location x="40" y="30" />
+    <location x="40" y="40" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="23" kind="text">
+    <text>Hello</text>
+    <font name="Verdana" bold="true" italic="false" height="4.5" />
+    <appearance color="black" />
+    <location x="100" y="100" />
+    <location x="125" y="92" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="24" kind="text">
+    <text>Fits</text>
+    <font name="Arial" bold="false" italic="true" />
+    <location x="50" y="60" />
+    <location x="70" y="54" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="25" kind="line">
+    <appearance line-kind="double" color="purple" line-width="0.6" gap-size="0.2" />
+    <location x="90" y="40" />
+    <location x="115.5" y="48.25" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="26" kind="image">
+    <image-data format="png">AAECAw==</image-data>
+    <location x="60" y="80" />
+    <location x="80" y="60" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="27" kind="descriptions">
+    <appearance columns="2" />
+    <location x="118.2" y="-1.5" />
+    <location x="124.1" y="-1.5" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="28" kind="rectangle">
+    <location x="1" y="2" />
+    <location x="3" y="4" />
+    <courses all="true" />
+  </special-object>
+"#;
 
 /// Lincoln Park with the special objects of [`SPECIALS`] after its last object.
 fn base() -> String {
     let t = fixture("lincoln-park.ppen");
     t.replace(
         "</course-scribe-event>",
-        &format!("{SPECIALS}</course-scribe-event>"),
+        &format!("{}</course-scribe-event>", SPECIALS.replace('\n', "\r\n")),
     )
 }
 
@@ -740,7 +740,21 @@ fn the_rectangle_the_model_does_not_hold_stays_in_the_patched_file() {
     let mut ev = read_ppen(b.as_bytes()).unwrap();
     ev.specials
         .retain(|s| !matches!(s, Special::RegistrationMark { .. }));
-    let out = patch(&b, &ev);
-    assert!(out.contains("kind=\"rectangle\""));
-    assert!(!out.contains("registration-mark"));
+    // Left out of the event, an object of the file is kept; only a deletion removes it.
+    let kept = patch(&b, &ev);
+    assert!(kept.contains("kind=\"rectangle\"") && kept.contains("registration-mark"));
+    let gone = write_ppen_patch(
+        b.as_bytes(),
+        &ev,
+        &PatchOptions {
+            ids_from_base: true,
+            delete: Deletions {
+                specials: vec![20],
+                ..Deletions::default()
+            },
+        },
+    )
+    .unwrap()
+    .text;
+    assert!(gone.contains("kind=\"rectangle\"") && !gone.contains("registration-mark"));
 }

@@ -111,18 +111,36 @@ fn reads_sample_event() {
     assert_eq!(marked, want);
     assert_eq!(
         ev.specials,
-        vec![Special::Water {
-            id: Some(4),
-            pt: RawPoint {
-                x_mm: 72.67218,
-                y_mm: 10.4624271
+        vec![
+            Special::Descriptions {
+                id: Some(3),
+                from: RawPoint {
+                    x_mm: 118.203964,
+                    y_mm: -1.71685791
+                },
+                to: RawPoint {
+                    x_mm: 124.145767,
+                    y_mm: -1.71685791
+                },
+                columns: None,
+                courses: CourseFilter::All
             },
-            courses: CourseFilter::All
-        }]
+            Special::Water {
+                id: Some(4),
+                pt: RawPoint {
+                    x_mm: 72.67218,
+                    y_mm: 10.4624271
+                },
+                courses: CourseFilter::All
+            }
+        ]
     );
-    assert!(ev.notes.contains(&CourseNote::UnknownElement(
-        "special:descriptions ignored (layout decides)".into()
-    )));
+    // The descriptions special is read now, so nothing is noted about it.
+    assert!(
+        !ev.notes
+            .iter()
+            .any(|n| matches!(n, CourseNote::UnknownElement(s) if s.starts_with("special:")))
+    );
     assert!(!ev.notes.contains(&CourseNote::NoDescriptions));
 }
 

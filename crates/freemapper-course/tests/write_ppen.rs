@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use freemapper_course::model::{
-    ControlKind, CourseFilter, Description, LegFlagKind, MAX_CONTROLS, MAX_POINTS_PER_PATH,
-    NumberPlacement, RawPoint, Special, Stop,
+    ControlKind, CourseFilter, Description, LegFlagKind, LineAppearance, MAX_CONTROLS,
+    MAX_POINTS_PER_PATH, NumberPlacement, RawPoint, Special, Stop,
 };
 use freemapper_course::{
     Control, Course, CourseEvent, CourseKind, CourseSource, DescriptionStandard, Leg, LineEnding,
@@ -543,7 +543,12 @@ fn specials_purple_pen_cannot_draw_are_refused() {
         ),
         "{text}"
     );
-    assert_eq!(read_ppen(text.as_bytes()).unwrap().specials, ev.specials);
+    // The reader gives the line the appearance that was written.
+    let mut want = ev.specials.clone();
+    if let Special::Line { appearance, .. } = &mut want[0] {
+        *appearance = Some(LineAppearance::default());
+    }
+    assert_eq!(read_ppen(text.as_bytes()).unwrap().specials, want);
 }
 
 #[test]
@@ -686,8 +691,8 @@ fn shape_of_the_fixtures_written_from_scratch() {
         // `punch-pattern`: the punch of the control; optional.
         ("control", "", "punch-pattern"),
     ];
-    // The descriptions special (sampleevent8 id 3) is a box the reader does not read, so it is not written.
-    const NOT_READ: &[&str] = &["special-object 3"];
+    // Every special object of the fixtures is read and written now (S3b, the descriptions special too).
+    const NOT_READ: &[&str] = &[];
     for name in FIXTURES {
         let fixture = fixture(name);
         let fixture = String::from_utf8(fixture).unwrap();
@@ -758,16 +763,6 @@ fn unsupported_content_is_refused() {
     let mut ev = base();
     ev.controls[1].kind = ControlKind::EndOfMarkedRoute;
     cases.push(("end of marked route", ev));
-    let mut ev = base();
-    ev.specials.push(Special::Text {
-        id: None,
-        pt: p,
-        text: "x".into(),
-        size_mm: 3.0,
-        courses: any.clone(),
-        style: Default::default(),
-    });
-    cases.push(("text", ev));
     let mut ev = base();
     ev.specials.push(Special::MarkedRoute {
         id: None,
