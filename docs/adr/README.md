@@ -63,3 +63,4 @@ status to `Superseded by NNNN`.
 | [0052](0052-security-fixes-exempt-from-the-age-rule.md) | Security fixes are exempt from the two-week rule | Accepted | 2026-12-07 |
 | [0053](0053-utm-zone-28-for-the-canary-islands.md) | UTM zone 28 for the Canary Islands | Accepted | 2026-12-07 |
 | [0054](0054-special-objects-of-the-purple-pen-parity-s3b.md) | More special objects, the look of texts and lines, and white-out masks | Accepted | 2026-12-14 |
+| [0055](0055-signage-look-as-an-opt-in-layer.md) | The signage look as an opt-in layer of the suite frame | Accepted | 2026-12-14 |

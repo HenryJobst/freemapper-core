@@ -19,6 +19,7 @@
 //! | `texts.js` | `loadTexts`, `apply`, `t(id, args)`, `tn(id, n, args)`, `language` |
 //! | `status.js` | `say(idOrText, raw)`, `showBanner(text)`, `clearBanner()` on `#status-message` and `#banner` |
 //! | `tree.js` | `buildTree(root, groups, onSelect)` with `role="tree"` and the keyboard rules |
+//! | `suite-signage.css`, `icons/*.svg` | opt in (ADR 0055): with `class="frame signage"` on `<body>` and the file linked after `suite.css`, the frame, controls, tree, dialogs and notices get the signage look (orange accent, pictograms), light and dark; every rule is scoped to `body.frame.signage`, so a page without the class is unchanged |
 //!
 //! How an app uses it:
 //!
@@ -154,7 +155,8 @@ struct Guard {
     strict_post: bool,
 }
 
-/// The suite assets of decision 0030: `suite.css`, `api.js`, `texts.js`, `status.js` and `tree.js`.
+/// The suite assets of decision 0030: `suite.css`, `api.js`, `texts.js`, `status.js` and `tree.js`, and the opt-in
+/// signage look of decision 0055: `suite-signage.css` and `icons/*.svg`.
 #[derive(rust_embed::RustEmbed)]
 #[folder = "suite"]
 struct Suite;
