@@ -38,7 +38,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use freemapper_course::model::{CourseFilter, Description, RawPoint, Special, Stop};
+use freemapper_course::model::{
+    CourseFilter, Description, LineAppearance, LineKind, RawPoint, Special, SpecialColor, Stop,
+    TextStyle,
+};
 use freemapper_course::{
     Control, ControlKind, Course, CourseEvent, CourseKind, CourseSource, Deletions,
     DescriptionStandard, Leg, LineEnding, MapStandard, PatchOptions, PpenMap, RawEvent,
@@ -1413,8 +1416,82 @@ fn every_special(only: &str) -> Vec<Special<RawPoint>> {
         },
         Special::WhiteOut {
             id: None,
+            rings: vec![ring.clone()],
+            courses: any.clone(),
+        },
+        // S3b (core ADR 0054): the kinds that were only notes, the text with its font and box and a line
+        // with its own appearance.
+        Special::RegistrationMark {
+            id: None,
+            pt: pt(12.0, 12.0),
+            courses: any.clone(),
+        },
+        Special::OptionalCrossing {
+            id: None,
+            pt: pt(14.0, 12.0),
+            orientation_deg: 30.0,
+            stretch: Some(1.5),
+            courses: some.clone(),
+        },
+        Special::TemporaryConstruction {
+            id: None,
             rings: vec![ring],
+            courses: any.clone(),
+        },
+        Special::Image {
+            id: None,
+            from: pt(1.0, 9.0),
+            to: pt(9.0, 1.0),
+            format: "png".into(),
+            data_base64: "AAECAw==".into(),
+            courses: any.clone(),
+        },
+        Special::Descriptions {
+            id: None,
+            from: pt(30.0, 5.0),
+            to: pt(36.0, 5.0),
+            columns: Some(2),
+            courses: any.clone(),
+        },
+        Special::Text {
+            id: None,
+            pt: pt(40.0, 40.0),
+            text: "Water & <more>".into(),
+            size_mm: 4.0,
+            courses: any.clone(),
+            style: TextStyle {
+                font: "Verdana".into(),
+                bold: true,
+                italic: true,
+                auto_size: false,
+                box_mm: Some((20.0, 5.0)),
+                color: Some(SpecialColor::Cmyk {
+                    c: 0.0,
+                    m: 1.0,
+                    y: 1.0,
+                    k: 0.0,
+                }),
+            },
+        },
+        Special::Text {
+            id: None,
+            pt: pt(40.0, 30.0),
+            text: "No box".into(),
+            size_mm: 3.0,
+            courses: any.clone(),
+            style: TextStyle::default(),
+        },
+        Special::Line {
+            id: None,
+            path: vec![pt(2.0, 3.0), pt(8.0, 3.0)],
             courses: any,
+            appearance: Some(LineAppearance {
+                kind: LineKind::Dashed,
+                color: SpecialColor::LowerPurple,
+                width_mm: 0.5,
+                gap_mm: Some(0.4),
+                dash_mm: Some(1.2),
+            }),
         },
     ]
 }

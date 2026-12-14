@@ -3,10 +3,10 @@
 //! Purple Pen `.ppen` reader (M3 Task 4).
 
 use freemapper_course::model::{
-    ControlKind, CourseFilter, CourseKind, CourseNote, LegFlagKind, MAX_CODE_LEN, MAX_CONTROLS,
-    MAX_COURSE_FILE_BYTES, MAX_COURSES, MAX_NAME_LEN, MAX_NOTES, MAX_POINTS_PER_PATH, MAX_SPECIALS,
-    MAX_STANDARD_LEN, MAX_STOPS_PER_COURSE, MAX_TOTAL_POINTS, MAX_TOTAL_TEXT_BYTES, MAX_XML_DEPTH,
-    Offset, RawPoint, SourceFormat, Special,
+    ControlKind, CourseFilter, CourseKind, CourseNote, LegFlagKind, LineAppearance, MAX_CODE_LEN,
+    MAX_CONTROLS, MAX_COURSE_FILE_BYTES, MAX_COURSES, MAX_NAME_LEN, MAX_NOTES, MAX_POINTS_PER_PATH,
+    MAX_SPECIALS, MAX_STANDARD_LEN, MAX_STOPS_PER_COURSE, MAX_TOTAL_POINTS, MAX_TOTAL_TEXT_BYTES,
+    MAX_XML_DEPTH, Offset, RawPoint, SourceFormat, Special, SpecialColor, TextStyle,
 };
 use freemapper_course::{CourseError, ItemScaling, RawEvent, course_obj_ratio, read_ppen};
 
@@ -395,7 +395,11 @@ fn specials_read_with_course_filter() {
                 text: "Hello".into(),
                 size_mm: 4.5,
                 courses: CourseFilter::All,
-                style: Default::default(),
+                style: TextStyle {
+                    box_mm: Some((20.0, 8.0)),
+                    color: Some(SpecialColor::Purple),
+                    ..TextStyle::default()
+                },
             },
             Special::Text {
                 id: Some(8),
@@ -403,37 +407,64 @@ fn specials_read_with_course_filter() {
                 text: "Auto".into(),
                 size_mm: 8.0,
                 courses: CourseFilter::All,
-                style: Default::default(),
+                style: TextStyle {
+                    auto_size: true,
+                    box_mm: Some((20.0, 8.0)),
+                    ..TextStyle::default()
+                },
             },
             Special::Line {
                 id: Some(9),
                 path: vec![p(0.0, 0.0), p(2.0, 2.0)],
                 courses: CourseFilter::All,
-                appearance: None,
+                appearance: Some(LineAppearance::default()),
             },
             Special::WhiteOut {
                 id: Some(10),
+                rings: ring_pts.clone(),
+                courses: CourseFilter::All
+            },
+            Special::Descriptions {
+                id: Some(11),
+                from: p(0.0, 0.0),
+                to: p(6.0, 0.0),
+                columns: None,
+                courses: CourseFilter::All
+            },
+            Special::RegistrationMark {
+                id: Some(12),
+                pt: p(0.0, 0.0),
+                courses: CourseFilter::All
+            },
+            Special::OptionalCrossing {
+                id: Some(13),
+                pt: p(0.0, 0.0),
+                orientation_deg: 0.0,
+                stretch: None,
+                courses: CourseFilter::All
+            },
+            Special::TemporaryConstruction {
+                id: Some(14),
                 rings: ring_pts,
+                courses: CourseFilter::All
+            },
+            Special::Image {
+                id: Some(17),
+                from: p(0.0, 0.0),
+                to: p(2.0, 2.0),
+                format: "png".into(),
+                data_base64: "AAAA".into(),
                 courses: CourseFilter::All
             },
         ]
     );
-    for n in [
-        "special:descriptions ignored (layout decides)",
-        "special:registration-mark",
-        "special:optional-crossing-point",
-        "special:temporary-construction",
-        "special:rectangle",
-        "special:ellipse",
-        "special:image",
-        "special:hologram",
-    ] {
+    for n in ["special:rectangle", "special:ellipse", "special:hologram"] {
         assert!(
             ev.notes.contains(&CourseNote::UnknownElement(n.into())),
             "{n}"
         );
     }
-    assert!(ev.notes.contains(&CourseNote::WhiteOutLaterInM4));
+    assert!(!ev.notes.contains(&CourseNote::WhiteOutLaterInM4));
 }
 
 #[test]
