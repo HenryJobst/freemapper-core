@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use freemapper_course::model::{
-    ControlKind, CourseFilter, Description, LegFlagKind, LineAppearance, MAX_CONTROLS,
-    MAX_POINTS_PER_PATH, NumberPlacement, RawPoint, Special, Stop,
+    ControlKind, CourseFilter, Description, LegFlagKind, MAX_CONTROLS, MAX_POINTS_PER_PATH,
+    NumberPlacement, RawPoint, Special, Stop,
 };
 use freemapper_course::{
     Control, Course, CourseEvent, CourseKind, CourseSource, DescriptionStandard, Leg, LineEnding,
@@ -500,7 +500,6 @@ fn specials_purple_pen_cannot_draw_are_refused() {
             id: None,
             path: one.clone(),
             courses: any.clone(),
-            appearance: None,
         },
         Special::OutOfBounds {
             id: None,
@@ -532,7 +531,6 @@ fn specials_purple_pen_cannot_draw_are_refused() {
         id: Some(9),
         path: vec![p(1.0), p(2.0)],
         courses: any,
-        appearance: None,
     });
     let text = write("lincoln-park.ppen", &ev).unwrap();
     assert!(
@@ -543,12 +541,7 @@ fn specials_purple_pen_cannot_draw_are_refused() {
         ),
         "{text}"
     );
-    // The reader gives the line the appearance that was written.
-    let mut want = ev.specials.clone();
-    if let Special::Line { appearance, .. } = &mut want[0] {
-        *appearance = Some(LineAppearance::default());
-    }
-    assert_eq!(read_ppen(text.as_bytes()).unwrap().specials, want);
+    assert_eq!(read_ppen(text.as_bytes()).unwrap().specials, ev.specials);
 }
 
 #[test]

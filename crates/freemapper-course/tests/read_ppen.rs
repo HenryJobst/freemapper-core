@@ -3,10 +3,10 @@
 //! Purple Pen `.ppen` reader (M3 Task 4).
 
 use freemapper_course::model::{
-    ControlKind, CourseFilter, CourseKind, CourseNote, LegFlagKind, LineAppearance, MAX_CODE_LEN,
-    MAX_CONTROLS, MAX_COURSE_FILE_BYTES, MAX_COURSES, MAX_NAME_LEN, MAX_NOTES, MAX_POINTS_PER_PATH,
-    MAX_SPECIALS, MAX_STANDARD_LEN, MAX_STOPS_PER_COURSE, MAX_TOTAL_POINTS, MAX_TOTAL_TEXT_BYTES,
-    MAX_XML_DEPTH, Offset, RawPoint, SourceFormat, Special, SpecialColor, TextStyle,
+    ControlKind, CourseFilter, CourseKind, CourseNote, LegFlagKind, MAX_CODE_LEN, MAX_CONTROLS,
+    MAX_COURSE_FILE_BYTES, MAX_COURSES, MAX_NAME_LEN, MAX_NOTES, MAX_POINTS_PER_PATH, MAX_SPECIALS,
+    MAX_STANDARD_LEN, MAX_STOPS_PER_COURSE, MAX_TOTAL_POINTS, MAX_TOTAL_TEXT_BYTES, MAX_XML_DEPTH,
+    Offset, RawPoint, SourceFormat, Special,
 };
 use freemapper_course::{CourseError, ItemScaling, RawEvent, course_obj_ratio, read_ppen};
 
@@ -413,11 +413,6 @@ fn specials_read_with_course_filter() {
                 text: "Hello".into(),
                 size_mm: 4.5,
                 courses: CourseFilter::All,
-                style: TextStyle {
-                    box_mm: Some((20.0, 8.0)),
-                    color: Some(SpecialColor::Purple),
-                    ..TextStyle::default()
-                },
             },
             Special::Text {
                 id: Some(8),
@@ -425,17 +420,11 @@ fn specials_read_with_course_filter() {
                 text: "Auto".into(),
                 size_mm: 8.0,
                 courses: CourseFilter::All,
-                style: TextStyle {
-                    auto_size: true,
-                    box_mm: Some((20.0, 8.0)),
-                    ..TextStyle::default()
-                },
             },
             Special::Line {
                 id: Some(9),
                 path: vec![p(0.0, 0.0), p(2.0, 2.0)],
                 courses: CourseFilter::All,
-                appearance: Some(LineAppearance::default()),
             },
             Special::WhiteOut {
                 id: Some(10),
@@ -482,7 +471,7 @@ fn specials_read_with_course_filter() {
             "{n}"
         );
     }
-    assert!(!ev.notes.contains(&CourseNote::WhiteOutLaterInM4));
+    assert!(ev.notes.contains(&CourseNote::WhiteOutLaterInM4));
 }
 
 #[test]

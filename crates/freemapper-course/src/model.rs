@@ -428,6 +428,24 @@ impl Default for TextStyle {
     }
 }
 
+/// What a `.ppen` says about the look of text and line special objects, which the variants of [`Special`] do
+/// not carry (core ADR 0054: their fields stay as they were, so that code that builds a `Special::Text` or a
+/// `Special::Line` keeps compiling). The key is the index of the object in the event's `specials`. An object
+/// without an entry has no look of its own: the writer gives a new one Purple Pen's default, and a patch keeps
+/// what the file has.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SpecialStyles {
+    pub texts: std::collections::BTreeMap<usize, TextStyle>,
+    pub lines: std::collections::BTreeMap<usize, LineAppearance>,
+}
+
+impl SpecialStyles {
+    /// No look for any object.
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty() && self.lines.is_empty()
+    }
+}
+
 /// A special object of the course layout. `id` is Purple Pen's id, see [`Special::id`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Special<P> {
@@ -477,15 +495,11 @@ pub enum Special<P> {
         text: String,
         size_mm: f64,
         courses: CourseFilter,
-        /// Font, box and colour.
-        style: TextStyle,
     },
     Line {
         id: Option<u32>,
         path: Vec<P>,
         courses: CourseFilter,
-        /// `None`: no `appearance` in the file, or a line that is new and gets Purple Pen's default.
-        appearance: Option<LineAppearance>,
     },
     WhiteOut {
         id: Option<u32>,
@@ -692,25 +706,21 @@ impl<P> Special<P> {
                 text,
                 size_mm,
                 courses,
-                style,
             } => Special::Text {
                 id,
                 pt: f(pt),
                 text,
                 size_mm,
                 courses,
-                style,
             },
             Special::Line {
                 id,
                 path: p,
                 courses,
-                appearance,
             } => Special::Line {
                 id,
                 path: path(p),
                 courses,
-                appearance,
             },
             Special::RegistrationMark { id, pt, courses } => Special::RegistrationMark {
                 id,
@@ -874,13 +884,11 @@ mod tests {
                 text: "Water".into(),
                 size_mm: 3.0,
                 courses: only_a(),
-                style: Default::default(),
             },
             Special::Line {
                 id: Some(9),
                 path: path(),
                 courses: only_a(),
-                appearance: None,
             },
             Special::WhiteOut {
                 id: Some(10),

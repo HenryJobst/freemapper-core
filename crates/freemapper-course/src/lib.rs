@@ -43,14 +43,16 @@ pub use model::FittedEvent;
 pub use model::{
     Control, ControlKind, Course, CourseEvent, CourseFilter, CourseKind, CourseNote, CourseSource,
     Description, ItemScaling, Leg, LegFlagKind, LegFlagPart, LineAppearance, LineKind,
-    NumberPlacement, RawEvent, RawPoint, SourceFormat, Special, SpecialColor, Stop, TextStyle,
+    NumberPlacement, RawEvent, RawPoint, SourceFormat, Special, SpecialColor, SpecialStyles, Stop,
+    TextStyle,
 };
 pub use number_offset::{offset_from_placement, placement_from_offset};
 pub use ppen::write::{
     AssignedIds, Deletions, DescriptionStandard, KeptObject, LineEnding, MapStandard, PatchOptions,
     PpenMap, PpenWriteError, ScratchOptions, WriteNote, Written, write_ppen, write_ppen_patch,
+    write_ppen_patch_styled, write_ppen_styled,
 };
-pub use ppen::{course_obj_ratio, read_ppen, read_ppen_with_variations};
+pub use ppen::{course_obj_ratio, read_ppen, read_ppen_styled, read_ppen_with_variations};
 pub use variation::{
     CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, RefusedCourse, Shape,
     VariationCourse, VariationError, Variations, share_specials, variation_name,

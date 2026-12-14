@@ -80,6 +80,17 @@ pub fn read_ppen(bytes: &[u8]) -> Result<RawEvent, CourseError> {
     state.finish().map(|(event, _)| event)
 }
 
+/// Reads a `.ppen` like [`read_ppen`] and also returns the look of its text and line special objects
+/// ([`SpecialStyles`], keyed by the index in `RawEvent::specials`): the font, box and colour of a text and the
+/// appearance of a line. The event is the one `read_ppen` returns.
+pub fn read_ppen_styled(bytes: &[u8]) -> Result<(RawEvent, SpecialStyles), CourseError> {
+    let mut state = State::default();
+    drive(bytes, &mut state)?;
+    state
+        .finish_styled()
+        .map(|(event, _, styles)| (event, styles))
+}
+
 /// Parses the bytes of a Purple Pen `.ppen` file, and keeps the courses with forks and loops that
 /// [`read_ppen`] leaves out as [`Variations`]. The event is the one `read_ppen` returns. The variation courses
 /// have their own point and text budgets, so this may use up to a second budget; a course that exceeds it is
@@ -327,6 +338,13 @@ struct PLeg {
     flag_at: Option<RawPoint>,
     bends: Vec<RawPoint>,
     gaps: Vec<(f64, f64)>,
+}
+
+/// The look of a special object that `Special` does not carry.
+enum Style {
+    None,
+    Text(TextStyle),
+    Line(LineAppearance),
 }
 
 struct PSpecial {
@@ -1356,7 +1374,12 @@ impl State {
         gap_key(self.item_scaling, self.map_scale, course.print_scale)
     }
 
-    fn finish(mut self) -> Result<(RawEvent, Variations), CourseError> {
+    fn finish(self) -> Result<(RawEvent, Variations), CourseError> {
+        self.finish_styled()
+            .map(|(event, variations, _)| (event, variations))
+    }
+
+    fn finish_styled(mut self) -> Result<(RawEvent, Variations, SpecialStyles), CourseError> {
         if !self.stack.is_empty() || !self.seen_root {
             return Err(CourseError::Xml("unexpected end of file".into()));
         }
@@ -1596,9 +1619,19 @@ impl State {
         }
 
         let mut specials = Vec::new();
+        let mut styles = SpecialStyles::default();
         for s in std::mem::take(&mut self.specials) {
             spend(&mut budget, s.locations.len())?;
-            if let Some(sp) = self.special(s, &names, &mut text)? {
+            if let Some((sp, style)) = self.special(s, &names, &mut text)? {
+                match style {
+                    Style::Text(t) => {
+                        styles.texts.insert(specials.len(), t);
+                    }
+                    Style::Line(a) => {
+                        styles.lines.insert(specials.len(), a);
+                    }
+                    Style::None => {}
+                }
                 specials.push(sp);
             }
         }
@@ -1619,7 +1652,7 @@ impl State {
             },
             notes: self.notes.into_vec(),
         };
-        Ok((event, variation_courses))
+        Ok((event, variation_courses, styles))
     }
 
     /// One special object, or `None` with a note for kinds the model has no variant for.
@@ -1628,7 +1661,7 @@ impl State {
         s: PSpecial,
         names: &HashMap<i64, String>,
         text: &mut TextBudget,
-    ) -> Result<Option<Special<RawPoint>>, CourseError> {
+    ) -> Result<Option<(Special<RawPoint>, Style)>, CourseError> {
         let Some(first) = s.locations.first().copied() else {
             return Ok(None);
         };
@@ -1653,7 +1686,8 @@ impl State {
             }
             CourseFilter::Only(only)
         };
-        Ok(Some(match s.kind.as_str() {
+        let mut style = Style::None;
+        let special = match s.kind.as_str() {
             "first-aid" => Special::FirstAid {
                 id: s.id,
                 pt: first,
@@ -1674,18 +1708,22 @@ impl State {
                 path: s.locations,
                 courses,
             },
-            "line" => Special::Line {
-                id: s.id,
-                path: s.locations,
-                courses,
-                appearance: s.appearance.map(|a| LineAppearance {
-                    kind: a.line_kind.unwrap_or(LineKind::Single),
-                    color: a.color.unwrap_or(SpecialColor::Purple),
-                    width_mm: a.width.unwrap_or(0.0),
-                    gap_mm: a.gap,
-                    dash_mm: a.dash,
-                }),
-            },
+            "line" => {
+                if let Some(a) = &s.appearance {
+                    style = Style::Line(LineAppearance {
+                        kind: a.line_kind.unwrap_or(LineKind::Single),
+                        color: a.color.unwrap_or(SpecialColor::Purple),
+                        width_mm: a.width.unwrap_or(0.0),
+                        gap_mm: a.gap,
+                        dash_mm: a.dash,
+                    });
+                }
+                Special::Line {
+                    id: s.id,
+                    path: s.locations,
+                    courses,
+                }
+            }
             "out-of-bounds" => Special::OutOfBounds {
                 id: s.id,
                 rings: vec![s.locations],
@@ -1696,11 +1734,15 @@ impl State {
                 rings: vec![s.locations],
                 courses,
             },
-            "white-out" => Special::WhiteOut {
-                id: s.id,
-                rings: vec![s.locations],
-                courses,
-            },
+            "white-out" => {
+                // An information note that print shows; the name is from the time white-outs were not drawn.
+                self.notes.add(CourseNote::WhiteOutLaterInM4);
+                Special::WhiteOut {
+                    id: s.id,
+                    rings: vec![s.locations],
+                    courses,
+                }
+            }
             "registration-mark" => Special::RegistrationMark {
                 id: s.id,
                 pt: first,
@@ -1737,6 +1779,17 @@ impl State {
                 let second = s.locations.get(1).copied().unwrap_or(first);
                 // Without a font height Purple Pen sizes the text, possibly several lines, to fit the box;
                 // the box height is only an approximation of the letter height.
+                style = Style::Text(TextStyle {
+                    font: s.font_name.unwrap_or_else(|| "Arial".into()),
+                    bold: s.bold,
+                    italic: s.italic,
+                    auto_size: s.font_height.is_none(),
+                    box_mm: Some((
+                        (first.x_mm - second.x_mm).abs(),
+                        (first.y_mm - second.y_mm).abs(),
+                    )),
+                    color: s.appearance.and_then(|a| a.color),
+                });
                 Special::Text {
                     id: s.id,
                     pt: RawPoint {
@@ -1748,22 +1801,12 @@ impl State {
                         .font_height
                         .unwrap_or_else(|| (first.y_mm - second.y_mm).abs()),
                     courses,
-                    style: TextStyle {
-                        font: s.font_name.unwrap_or_else(|| "Arial".into()),
-                        bold: s.bold,
-                        italic: s.italic,
-                        auto_size: s.font_height.is_none(),
-                        box_mm: Some((
-                            (first.x_mm - second.x_mm).abs(),
-                            (first.y_mm - second.y_mm).abs(),
-                        )),
-                        color: s.appearance.and_then(|a| a.color),
-                    },
                 }
             }
             // Every other kind returned above with a note.
             _ => return Ok(None),
-        }))
+        };
+        Ok(Some((special, style)))
     }
 }
 

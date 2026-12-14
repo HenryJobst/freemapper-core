@@ -33,7 +33,7 @@ mod base;
 mod out;
 mod patch;
 
-pub use patch::{Deletions, PatchOptions, write_ppen_patch};
+pub use patch::{Deletions, PatchOptions, write_ppen_patch, write_ppen_patch_styled};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -239,8 +239,20 @@ const COMBINATION_SYMBOLS: &[&str] = &[
     "course_length_climb",
 ];
 
-/// Writes `event` as a new `.ppen` file.
+/// Writes `event` as a new `.ppen` file. Text and line special objects get Purple Pen's default look; see
+/// [`write_ppen_styled`] for one of their own.
 pub fn write_ppen(event: &RawEvent, options: &ScratchOptions) -> Result<Written, PpenWriteError> {
+    write_ppen_styled(event, &SpecialStyles::default(), options)
+}
+
+/// Writes `event` as a new `.ppen` file, with the font, box and colour of its texts and the appearance of its
+/// lines from `styles`. An object without an entry gets Purple Pen's default look: Arial, a box worked out
+/// from the text and its size, the line of a new line.
+pub fn write_ppen_styled(
+    event: &RawEvent,
+    styles: &SpecialStyles,
+    options: &ScratchOptions,
+) -> Result<Written, PpenWriteError> {
     check_limits(event)?;
     let map_scale = event
         .source
@@ -321,6 +333,7 @@ pub fn write_ppen(event: &RawEvent, options: &ScratchOptions) -> Result<Written,
             s,
             plan.ids.specials[i],
             &plan.special_courses[i],
+            (styles, i),
         )?));
     }
 
@@ -1320,6 +1333,7 @@ fn special_element(
     s: &Special<RawPoint>,
     id: u32,
     courses: &Option<Vec<u32>>,
+    (styles, index): (&SpecialStyles, usize),
 ) -> Result<Element, PpenWriteError> {
     let unsupported = |m: &str| Err(PpenWriteError::Unsupported(m.to_string()));
     fn one_ring<'r>(
@@ -1369,15 +1383,13 @@ fn special_element(
             ("descriptions", &corners[..])
         }
         Special::Text {
-            pt,
-            text,
-            size_mm,
-            style,
-            ..
+            pt, text, size_mm, ..
         } => {
             // The box runs from the corner to the right and down (the file's y points up).
-            let (w, h) = style
-                .box_mm
+            let (w, h) = styles
+                .texts
+                .get(&index)
+                .and_then(|t| t.box_mm)
                 .unwrap_or_else(|| estimated_box(text, *size_mm));
             corners = [
                 *pt,
@@ -1426,12 +1438,8 @@ fn special_element(
                 attrs.push(("stretch", num(*v, &format!("{what} stretch"))?));
             }
         }
-        Special::Text {
-            text,
-            size_mm,
-            style,
-            ..
-        } => {
+        Special::Text { text, size_mm, .. } => {
+            let style = styles.texts.get(&index).cloned().unwrap_or_default();
             kids.push(text_el("text", text, &format!("{what} text"))?);
             text_ok(&style.font, &format!("{what} font"))?;
             let mut font = vec![
@@ -1471,10 +1479,10 @@ fn special_element(
             vec![("columns", n.to_string())],
             Body::Empty,
         )),
-        Special::Line { appearance, .. } => {
-            // Without `appearance` Purple Pen draws a line of width 0. A line the model gives none gets the
-            // values Purple Pen gives a new line (`NormalCourseAppearance.lineSpecial*`).
-            let a = appearance.unwrap_or_default();
+        Special::Line { .. } => {
+            // Without `appearance` Purple Pen draws a line of width 0. A line with no look of its own gets
+            // the values Purple Pen gives a new line (`NormalCourseAppearance.lineSpecial*`).
+            let a = styles.lines.get(&index).copied().unwrap_or_default();
             let mut v = vec![
                 (
                     "line-kind",

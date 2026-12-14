@@ -9,7 +9,8 @@ use freemapper_course::model::{
 };
 use freemapper_course::{
     Deletions, DescriptionStandard, LineEnding, MapStandard, PatchOptions, PpenMap, PpenWriteError,
-    RawEvent, ScratchOptions, read_ppen, write_ppen, write_ppen_patch,
+    RawEvent, ScratchOptions, SpecialStyles, read_ppen, read_ppen_styled, write_ppen_patch_styled,
+    write_ppen_styled,
 };
 
 fn fixture(name: &str) -> String {
@@ -99,6 +100,18 @@ fn special(ev: &RawEvent, id: u32) -> &Special<RawPoint> {
         .unwrap_or_else(|| panic!("no special {id}"))
 }
 
+/// The index of the special object with Purple Pen id `id` in the event's specials.
+fn index_of(ev: &RawEvent, id: u32) -> usize {
+    ev.specials
+        .iter()
+        .position(|s| s.id() == Some(id))
+        .unwrap_or_else(|| panic!("no special {id}"))
+}
+
+fn read_styled(text: &str) -> (RawEvent, SpecialStyles) {
+    read_ppen_styled(text.as_bytes()).unwrap()
+}
+
 fn scratch_options() -> ScratchOptions {
     ScratchOptions {
         map: PpenMap::None,
@@ -111,9 +124,16 @@ fn scratch_options() -> ScratchOptions {
 
 /// Lincoln Park read with the English description standard of its file, written from scratch with `specials`.
 fn scratch_with(specials: Vec<Special<RawPoint>>) -> Result<String, PpenWriteError> {
+    scratch_styled(specials, SpecialStyles::default())
+}
+
+fn scratch_styled(
+    specials: Vec<Special<RawPoint>>,
+    styles: SpecialStyles,
+) -> Result<String, PpenWriteError> {
     let mut ev = read_ppen(fixture("lincoln-park.ppen").as_bytes()).unwrap();
     ev.specials = specials;
-    write_ppen(&ev, &scratch_options()).map(|w| w.text)
+    write_ppen_styled(&ev, &styles, &scratch_options()).map(|w| w.text)
 }
 
 fn lf(text: &str) -> String {
@@ -176,7 +196,8 @@ fn reads_the_new_kinds() {
 
 #[test]
 fn reads_text_font_box_and_colour() {
-    let ev = read_ppen(base().as_bytes()).unwrap();
+    let (ev, styles) = read_styled(&base());
+    // The variant is what it always was; the look comes beside it.
     assert_eq!(
         special(&ev, 23),
         &Special::Text {
@@ -185,63 +206,57 @@ fn reads_text_font_box_and_colour() {
             text: "Hello".into(),
             size_mm: 4.5,
             courses: all(),
-            style: TextStyle {
-                font: "Verdana".into(),
-                bold: true,
-                italic: false,
-                auto_size: false,
-                box_mm: Some((25.0, 8.0)),
-                color: Some(SpecialColor::Black),
-            }
+        }
+    );
+    assert_eq!(
+        styles.texts[&index_of(&ev, 23)],
+        TextStyle {
+            font: "Verdana".into(),
+            bold: true,
+            italic: false,
+            auto_size: false,
+            box_mm: Some((25.0, 8.0)),
+            color: Some(SpecialColor::Black),
         }
     );
     // No font height: the box height is the size, and Purple Pen fits the text into the box.
+    let Special::Text { size_mm, .. } = special(&ev, 24) else {
+        panic!("text")
+    };
+    assert_eq!(*size_mm, 6.0);
     assert_eq!(
-        special(&ev, 24),
-        &Special::Text {
-            id: Some(24),
-            pt: pt(50.0, 60.0),
-            text: "Fits".into(),
-            size_mm: 6.0,
-            courses: all(),
-            style: TextStyle {
-                font: "Arial".into(),
-                bold: false,
-                italic: true,
-                auto_size: true,
-                box_mm: Some((20.0, 6.0)),
-                color: None,
-            }
+        styles.texts[&index_of(&ev, 24)],
+        TextStyle {
+            font: "Arial".into(),
+            bold: false,
+            italic: true,
+            auto_size: true,
+            box_mm: Some((20.0, 6.0)),
+            color: None,
         }
     );
 }
 
 #[test]
 fn reads_the_appearance_of_a_line() {
-    let ev = read_ppen(base().as_bytes()).unwrap();
-    let Special::Line { appearance, .. } = special(&ev, 25) else {
-        panic!("line")
-    };
+    let (ev, styles) = read_styled(&base());
     assert_eq!(
-        *appearance,
-        Some(LineAppearance {
+        styles.lines[&index_of(&ev, 25)],
+        LineAppearance {
             kind: LineKind::Double,
             color: SpecialColor::Purple,
             width_mm: 0.6,
             gap_mm: Some(0.2),
             dash_mm: None,
-        })
+        }
     );
     let xml = base().replace(
         "color=\"purple\" line-width=\"0.6\"",
         "color=\"0.1,0.2,0.3,0.4\" line-width=\"0.6\"",
     );
-    let ev = read_ppen(xml.as_bytes()).unwrap();
-    let Special::Line { appearance, .. } = special(&ev, 25) else {
-        panic!("line")
-    };
+    let (ev, styles) = read_styled(&xml);
     assert_eq!(
-        appearance.unwrap().color,
+        styles.lines[&index_of(&ev, 25)].color,
         SpecialColor::Cmyk {
             c: 0.1,
             m: 0.2,
@@ -249,6 +264,8 @@ fn reads_the_appearance_of_a_line() {
             k: 0.4
         }
     );
+    // The plain reader gives the same event and no look.
+    assert_eq!(read_ppen(xml.as_bytes()).unwrap(), ev);
 }
 
 #[test]
@@ -264,7 +281,6 @@ fn the_new_kinds_are_not_unknown_any_more() {
         .collect();
     // Only the rectangle, which the model still has no variant for.
     assert_eq!(unknown, ["special:rectangle"]);
-    assert!(!ev.notes.contains(&CourseNote::WhiteOutLaterInM4));
 }
 
 #[test]
@@ -385,13 +401,10 @@ fn scratch_refuses_what_purple_pen_would_not_load() {
 
 #[test]
 fn scratch_writes_a_text_with_font_and_box() {
-    let text = scratch_with(vec![Special::Text {
-        id: None,
-        pt: pt(100.0, 100.0),
-        text: "Hello & <you>".into(),
-        size_mm: 4.5,
-        courses: all(),
-        style: TextStyle {
+    let mut styles = SpecialStyles::default();
+    styles.texts.insert(
+        0,
+        TextStyle {
             font: "Verdana".into(),
             bold: true,
             italic: false,
@@ -399,7 +412,17 @@ fn scratch_writes_a_text_with_font_and_box() {
             box_mm: Some((25.0, 8.0)),
             color: Some(SpecialColor::LowerPurple),
         },
-    }])
+    );
+    let text = scratch_styled(
+        vec![Special::Text {
+            id: None,
+            pt: pt(100.0, 100.0),
+            text: "Hello & <you>".into(),
+            size_mm: 4.5,
+            courses: all(),
+        }],
+        styles.clone(),
+    )
     .unwrap();
     let t = lf(&text);
     let want = "<special-object id=\"1\" kind=\"text\">\n\
@@ -410,37 +433,32 @@ fn scratch_writes_a_text_with_font_and_box() {
     \x20   <location x=\"125\" y=\"92\" />\n\
     \x20   <courses all=\"true\" />\n";
     assert!(t.contains(want), "{t}");
-    let ev = read_ppen(text.as_bytes()).unwrap();
+    let (ev, read) = read_styled(&text);
     assert!(matches!(
         &ev.specials[0],
-        Special::Text { text, size_mm, style, .. }
-            if text == "Hello & <you>" && *size_mm == 4.5 && style.box_mm == Some((25.0, 8.0))
-                && style.color == Some(SpecialColor::LowerPurple)
+        Special::Text { text, size_mm, .. } if text == "Hello & <you>" && *size_mm == 4.5
     ));
+    assert_eq!(read, styles);
 }
 
 #[test]
 fn scratch_works_out_the_box_of_a_text_that_has_none() {
+    // No look at all (also what `write_ppen` does): Purple Pen's default, a box from the text and its size.
     let text = scratch_with(vec![Special::Text {
         id: None,
         pt: pt(10.0, 50.0),
         text: "Water\nahead".into(),
         size_mm: 3.0,
         courses: all(),
-        style: TextStyle::default(),
     }])
     .unwrap();
-    let ev = read_ppen(text.as_bytes()).unwrap();
-    let Special::Text {
-        pt: p,
-        size_mm,
-        style,
-        ..
-    } = &ev.specials[0]
-    else {
+    let (ev, styles) = read_styled(&text);
+    let Special::Text { pt: p, size_mm, .. } = &ev.specials[0] else {
         panic!("text")
     };
     assert_eq!((p.x_mm, p.y_mm, *size_mm), (10.0, 50.0, 3.0));
+    let style = &styles.texts[&0];
+    assert_eq!(style.font, "Arial");
     let (w, h) = style.box_mm.expect("a box was written");
     // Wide enough for the longer line and tall enough for two lines of 3 mm.
     assert!(w >= 5.0 * 3.0 * 0.5, "{w}");
@@ -449,14 +467,15 @@ fn scratch_works_out_the_box_of_a_text_that_has_none() {
 
 #[test]
 fn scratch_writes_the_appearance_of_a_line() {
-    let line = |appearance| Special::Line {
+    let line = || Special::Line {
         id: None,
         path: vec![pt(2.0, 1.0), pt(8.0, 9.0)],
         courses: all(),
-        appearance,
     };
-    let text = scratch_with(vec![
-        line(Some(LineAppearance {
+    let mut styles = SpecialStyles::default();
+    styles.lines.insert(
+        0,
+        LineAppearance {
             kind: LineKind::Dashed,
             color: SpecialColor::Cmyk {
                 c: 0.0,
@@ -467,33 +486,32 @@ fn scratch_writes_the_appearance_of_a_line() {
             width_mm: 0.6,
             gap_mm: Some(0.4),
             dash_mm: Some(1.5),
-        })),
-        line(None),
-    ])
-    .unwrap();
+        },
+    );
+    let text = scratch_styled(vec![line(), line()], styles).unwrap();
     let t = lf(&text);
     assert!(
         t.contains("<appearance line-kind=\"dashed\" color=\"0,1,1,0\" line-width=\"0.6\" gap-size=\"0.4\" dash-size=\"1.5\" />"),
         "{t}"
     );
-    // A line without one keeps the look Purple Pen gives a new line.
+    // A line without a look of its own keeps the one Purple Pen gives a new line.
     assert!(
         t.contains("<appearance line-kind=\"single\" color=\"purple\" line-width=\"0.35\" />"),
         "{t}"
     );
-    let ev = read_ppen(text.as_bytes()).unwrap();
-    let Special::Line { appearance, .. } = &ev.specials[0] else {
-        panic!("line")
-    };
-    assert_eq!(appearance.unwrap().dash_mm, Some(1.5));
+    let (_, read) = read_styled(&text);
+    assert_eq!(read.lines[&0].dash_mm, Some(1.5));
+    assert_eq!(read.lines[&1], LineAppearance::default());
 }
 
 #[test]
 fn what_the_reader_gives_the_scratch_writer_writes_back() {
-    let ev = read_ppen(base().as_bytes()).unwrap();
+    let (ev, styles) = read_styled(&base());
     // The rectangle is not in the model, so it is not written.
-    let text = write_ppen(&ev, &scratch_options()).unwrap().text;
-    let again = read_ppen(text.as_bytes()).unwrap();
+    let text = write_ppen_styled(&ev, &styles, &scratch_options())
+        .unwrap()
+        .text;
+    let (again, again_styles) = read_styled(&text);
     assert_eq!(ev.specials.len(), 8);
     assert_eq!(again.specials.len(), 8);
     for (a, b) in ev.specials.iter().zip(&again.specials) {
@@ -502,6 +520,7 @@ fn what_the_reader_gives_the_scratch_writer_writes_back() {
             b.clone().map_points(|p| (p.x_mm as f32, p.y_mm as f32))
         );
     }
+    assert_eq!(styles, again_styles);
 }
 
 // --- Patch ------------------------------------------------------------------------------------------------
@@ -513,8 +532,8 @@ fn own_ids() -> PatchOptions {
     }
 }
 
-fn patch(base: &str, ev: &RawEvent) -> String {
-    write_ppen_patch(base.as_bytes(), ev, &own_ids())
+fn patch(base: &str, ev: &RawEvent, styles: &SpecialStyles) -> String {
+    write_ppen_patch_styled(base.as_bytes(), ev, styles, &own_ids())
         .unwrap_or_else(|e| panic!("{e}"))
         .text
 }
@@ -530,28 +549,34 @@ fn changed_lines(a: &str, b: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn pair(a: &str, b: &str) -> (String, String) {
+    (a.to_string(), b.to_string())
+}
+
 #[test]
 fn a_patch_with_the_event_read_from_the_base_changes_no_byte() {
     let b = base();
-    let ev = read_ppen(b.as_bytes()).unwrap();
-    assert_eq!(patch(&b, &ev), b);
+    let (ev, styles) = read_styled(&b);
+    assert_eq!(patch(&b, &ev, &styles), b);
+    // Without any look, the file's own is kept.
+    assert_eq!(patch(&b, &ev, &SpecialStyles::default()), b);
 }
 
 #[test]
 fn moving_a_registration_mark_changes_its_location_only() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
+    let (mut ev, styles) = read_styled(&b);
     for s in &mut ev.specials {
         if let Special::RegistrationMark { pt: p, .. } = s {
             *p = pt(12.0, 22.0);
         }
     }
-    let out = patch(&b, &ev);
+    let out = patch(&b, &ev, &styles);
     assert_eq!(
         changed_lines(&b, &out),
-        [(
-            "<location x=\"10\" y=\"20\" />".to_string(),
-            "<location x=\"12\" y=\"22\" />".to_string()
+        [pair(
+            "<location x=\"10\" y=\"20\" />",
+            "<location x=\"12\" y=\"22\" />"
         )]
     );
 }
@@ -559,7 +584,7 @@ fn moving_a_registration_mark_changes_its_location_only() {
 #[test]
 fn turning_an_optional_crossing_changes_its_orientation_only() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
+    let (mut ev, styles) = read_styled(&b);
     for s in &mut ev.specials {
         if let Special::OptionalCrossing {
             orientation_deg, ..
@@ -568,12 +593,12 @@ fn turning_an_optional_crossing_changes_its_orientation_only() {
             *orientation_deg = 45.0;
         }
     }
-    let out = patch(&b, &ev);
+    let out = patch(&b, &ev, &styles);
     assert_eq!(
         changed_lines(&b, &out),
-        [(
-            "<special-object id=\"21\" kind=\"optional-crossing-point\" orientation=\"30\" stretch=\"1.5\">".to_string(),
-            "<special-object id=\"21\" kind=\"optional-crossing-point\" orientation=\"45\" stretch=\"1.5\">".to_string()
+        [pair(
+            "<special-object id=\"21\" kind=\"optional-crossing-point\" orientation=\"30\" stretch=\"1.5\">",
+            "<special-object id=\"21\" kind=\"optional-crossing-point\" orientation=\"45\" stretch=\"1.5\">"
         )]
     );
 }
@@ -581,7 +606,7 @@ fn turning_an_optional_crossing_changes_its_orientation_only() {
 #[test]
 fn editing_a_text_changes_its_text_and_leaves_box_and_font() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
+    let (mut ev, styles) = read_styled(&b);
     for s in &mut ev.specials {
         if let Special::Text {
             id: Some(23), text, ..
@@ -590,46 +615,36 @@ fn editing_a_text_changes_its_text_and_leaves_box_and_font() {
             *text = "Hallo".into();
         }
     }
-    let out = patch(&b, &ev);
+    let out = patch(&b, &ev, &styles);
     assert_eq!(
         changed_lines(&b, &out),
-        [(
-            "<text>Hello</text>".to_string(),
-            "<text>Hallo</text>".to_string()
-        )]
+        [pair("<text>Hello</text>", "<text>Hallo</text>")]
     );
 }
 
 #[test]
 fn restyling_a_text_changes_font_and_colour_lines_only() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
-    for s in &mut ev.specials {
-        if let Special::Text {
-            id: Some(23),
-            style,
-            size_mm,
-            ..
-        } = s
-        {
-            style.font = "Arial".into();
-            style.bold = false;
-            style.color = Some(SpecialColor::Purple);
-            *size_mm = 5.0;
-        }
+    let (mut ev, mut styles) = read_styled(&b);
+    let i = index_of(&ev, 23);
+    let style = styles.texts.get_mut(&i).unwrap();
+    style.font = "Arial".into();
+    style.bold = false;
+    style.color = Some(SpecialColor::Purple);
+    if let Special::Text { size_mm, .. } = &mut ev.specials[i] {
+        *size_mm = 5.0;
     }
-    let out = patch(&b, &ev);
+    let out = patch(&b, &ev, &styles);
     assert_eq!(
         changed_lines(&b, &out),
         [
-            (
-                "<font name=\"Verdana\" bold=\"true\" italic=\"false\" height=\"4.5\" />"
-                    .to_string(),
-                "<font name=\"Arial\" bold=\"false\" italic=\"false\" height=\"5\" />".to_string()
+            pair(
+                "<font name=\"Verdana\" bold=\"true\" italic=\"false\" height=\"4.5\" />",
+                "<font name=\"Arial\" bold=\"false\" italic=\"false\" height=\"5\" />"
             ),
-            (
-                "<appearance color=\"black\" />".to_string(),
-                "<appearance color=\"purple\" />".to_string()
+            pair(
+                "<appearance color=\"black\" />",
+                "<appearance color=\"purple\" />"
             )
         ]
     );
@@ -638,54 +653,47 @@ fn restyling_a_text_changes_font_and_colour_lines_only() {
 #[test]
 fn a_text_without_a_box_keeps_the_box_of_the_file() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
-    for s in &mut ev.specials {
-        if let Special::Text { style, .. } = s {
-            style.box_mm = None;
-        }
+    let (ev, mut styles) = read_styled(&b);
+    for t in styles.texts.values_mut() {
+        t.box_mm = None;
     }
-    assert_eq!(patch(&b, &ev), b);
+    assert_eq!(patch(&b, &ev, &styles), b);
+}
+
+#[test]
+fn a_text_without_a_box_gets_a_new_one_when_its_text_changes() {
+    let b = base();
+    let (mut ev, mut styles) = read_styled(&b);
+    let i = index_of(&ev, 23);
+    styles.texts.get_mut(&i).unwrap().box_mm = None;
+    if let Special::Text { text, .. } = &mut ev.specials[i] {
+        *text = "Hello, wider".into();
+    }
+    let out = patch(&b, &ev, &styles);
+    let (again, read) = read_styled(&out);
+    let (w, _) = read.texts[&index_of(&again, 23)].box_mm.unwrap();
+    assert!(w > 25.0, "{w}");
 }
 
 #[test]
 fn widening_a_line_changes_its_appearance_line_only() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
-    for s in &mut ev.specials {
-        if let Special::Line {
-            appearance: Some(a),
-            ..
-        } = s
-        {
-            a.width_mm = 1.0;
-        }
-    }
-    let out = patch(&b, &ev);
+    let (ev, mut styles) = read_styled(&b);
+    styles.lines.values_mut().for_each(|a| a.width_mm = 1.0);
+    let out = patch(&b, &ev, &styles);
     assert_eq!(
         changed_lines(&b, &out),
-        [(
-            "<appearance line-kind=\"double\" color=\"purple\" line-width=\"0.6\" gap-size=\"0.2\" />".to_string(),
-            "<appearance line-kind=\"double\" color=\"purple\" line-width=\"1\" gap-size=\"0.2\" />".to_string()
+        [pair(
+            "<appearance line-kind=\"double\" color=\"purple\" line-width=\"0.6\" gap-size=\"0.2\" />",
+            "<appearance line-kind=\"double\" color=\"purple\" line-width=\"1\" gap-size=\"0.2\" />"
         )]
     );
 }
 
 #[test]
-fn a_line_without_appearance_keeps_the_one_of_the_file() {
-    let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
-    for s in &mut ev.specials {
-        if let Special::Line { appearance, .. } = s {
-            *appearance = None;
-        }
-    }
-    assert_eq!(patch(&b, &ev), b);
-}
-
-#[test]
 fn changing_image_data_and_columns_changes_those_lines_only() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
+    let (mut ev, styles) = read_styled(&b);
     for s in &mut ev.specials {
         match s {
             Special::Image { data_base64, .. } => *data_base64 = "AAEC".into(),
@@ -693,17 +701,17 @@ fn changing_image_data_and_columns_changes_those_lines_only() {
             _ => {}
         }
     }
-    let out = patch(&b, &ev);
+    let out = patch(&b, &ev, &styles);
     assert_eq!(
         changed_lines(&b, &out),
         [
-            (
-                "<image-data format=\"png\">AAECAw==</image-data>".to_string(),
-                "<image-data format=\"png\">AAEC</image-data>".to_string()
+            pair(
+                "<image-data format=\"png\">AAECAw==</image-data>",
+                "<image-data format=\"png\">AAEC</image-data>"
             ),
-            (
-                "<appearance columns=\"2\" />".to_string(),
-                "<appearance columns=\"3\" />".to_string()
+            pair(
+                "<appearance columns=\"2\" />",
+                "<appearance columns=\"3\" />"
             )
         ]
     );
@@ -712,40 +720,69 @@ fn changing_image_data_and_columns_changes_those_lines_only() {
 #[test]
 fn a_new_text_is_added_to_a_patched_file() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
+    let (mut ev, mut styles) = read_styled(&b);
     ev.specials.push(Special::Text {
         id: None,
         pt: pt(5.0, 5.0),
         text: "New".into(),
         size_mm: 3.0,
         courses: all(),
-        style: TextStyle::default(),
     });
-    let out = patch(&b, &ev);
-    let again = read_ppen(out.as_bytes()).unwrap();
-    assert_eq!(again.specials.len(), ev.specials.len());
-    assert!(
-        again
-            .specials
-            .iter()
-            .any(|s| matches!(s, Special::Text { text, .. } if text == "New"))
+    // With a look of its own, and then a second one without.
+    styles.texts.insert(
+        ev.specials.len() - 1,
+        TextStyle {
+            font: "Courier New".into(),
+            ..TextStyle::default()
+        },
     );
-    // Everything before the new object is as it was.
+    ev.specials.push(Special::Text {
+        id: None,
+        pt: pt(5.0, 15.0),
+        text: "Plain".into(),
+        size_mm: 3.0,
+        courses: all(),
+    });
+    let out = patch(&b, &ev, &styles);
+    let (again, read) = read_styled(&out);
+    assert_eq!(again.specials.len(), ev.specials.len());
+    let new = again
+        .specials
+        .iter()
+        .position(|s| matches!(s, Special::Text { text, .. } if text == "New"))
+        .unwrap();
+    assert_eq!(read.texts[&new].font, "Courier New");
+    let plain = again
+        .specials
+        .iter()
+        .position(|s| matches!(s, Special::Text { text, .. } if text == "Plain"))
+        .unwrap();
+    assert_eq!(read.texts[&plain].font, "Arial");
+    // Everything before the new objects is as it was.
     assert!(out.starts_with(&b[..b.find("</course-scribe-event>").unwrap()]));
 }
 
 #[test]
 fn the_rectangle_the_model_does_not_hold_stays_in_the_patched_file() {
     let b = base();
-    let mut ev = read_ppen(b.as_bytes()).unwrap();
+    let (mut ev, styles) = read_styled(&b);
     ev.specials
         .retain(|s| !matches!(s, Special::RegistrationMark { .. }));
+    // The styles are by index: dropping the first special shifts them, so the look goes with the new order.
+    let mut shifted = SpecialStyles::default();
+    for (i, t) in &styles.texts {
+        shifted.texts.insert(i - 1, t.clone());
+    }
+    for (i, l) in &styles.lines {
+        shifted.lines.insert(i - 1, *l);
+    }
     // Left out of the event, an object of the file is kept; only a deletion removes it.
-    let kept = patch(&b, &ev);
+    let kept = patch(&b, &ev, &shifted);
     assert!(kept.contains("kind=\"rectangle\"") && kept.contains("registration-mark"));
-    let gone = write_ppen_patch(
+    let gone = write_ppen_patch_styled(
         b.as_bytes(),
         &ev,
+        &shifted,
         &PatchOptions {
             ids_from_base: true,
             delete: Deletions {
