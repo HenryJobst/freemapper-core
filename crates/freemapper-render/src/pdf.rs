@@ -1602,6 +1602,30 @@ mod tests {
     }
 
     #[test]
+    fn a_white_out_clip_beside_a_print_mask_keeps_the_layer_order() {
+        // A white-out clip (core ADR 0054) joins the clips of freemapper-print's masks in the one block of each
+        // map run: the nesting depth and the paint order stay those of a page with the print mask alone.
+        let white_out = MapClip::new(clip(), [ring(70.0, 70.0, 90.0, 90.0)], []);
+        let alone = lines(&masked_page(vec![window_clip()]));
+        let both = lines(&masked_page(vec![window_clip(), white_out]));
+        assert_eq!(max_depth(&both), max_depth(&alone));
+        let blocks = mask_blocks(&both);
+        assert_eq!(blocks.len(), 2);
+        for &(open, close) in &blocks {
+            let first = line_of(&both, open, "W");
+            let second = line_of(&both, first + 1, "W");
+            assert!(second < close, "both clips in one block");
+        }
+        let grey = line_of(&both, 0, "0 0 0 0.6 k");
+        let lower = line_of(&both, grey, "0 1 0 0 k");
+        let black = line_of(&both, lower, "0 0 0 1 k");
+        let upper = line_of(&both, black, "0 1 0 0 K");
+        assert!(blocks[0].0 < grey && grey < blocks[0].1 && blocks[0].1 < lower);
+        assert!(lower < blocks[1].0 && blocks[1].0 < black && black < blocks[1].1);
+        assert!(blocks[1].1 < upper, "the overprint is not clipped");
+    }
+
+    #[test]
     fn overlapping_white_outs_hide_the_union() {
         // Two masks (two white-outs of one course): their clips one after the other in one block (ruling R10).
         // Successive clips intersect, so the map is hidden in the union of the two outlines.

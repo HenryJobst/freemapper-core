@@ -61,6 +61,12 @@ hier unverändert, mit denselben Code-Bezeichnern. Eine Bibliothek, die einen Be
 | Abflaggung | flag part | der Teil einer Strecke, den Purple Pen abflaggt: Anfang, Ende oder der Punkt, an dem das Kartenausgabezeichen in der Mitte steht; liegt immer auf einem Knickpunkt; eine ganz abgeflaggte Strecke ist eine Pflichtstrecke | `Leg::flag_part`, `LegFlagPart`, `LegFlagKind` |
 | Belastung | load | wie viele Läufer eine Bahn voraussichtlich läuft (`options/@load`); Purple Pen verlangt die Eingabe von Hand | `Course::load` |
 | Pflichtstrecke | marked route | abgeflaggter Weg, dem der Läufer folgen muss, etwa vom letzten Posten zum Ziel | `Leg::marked_route`, `Special::MarkedRoute` |
+| Passermarke | registration mark | Kreuz, das die Lage der Karte auf dem Blatt markiert (Purple Pen `registration-mark`) | `Special::RegistrationMark` |
+| Optionale Querung | optional crossing point | Querungsstelle, die ein Läufer nutzen darf (`optional-crossing-point`) | `Special::OptionalCrossing` |
+| Temporäre Anlage | temporary construction | zeitweise Anlage oder gesperrte Fläche, als Fläche gezeichnet | `Special::TemporaryConstruction` |
+| Bild | image | Rasterbild in einem Rahmen auf dem Bahnblatt | `Special::Image` |
+| Beschreibungsfeld | descriptions special | Platz, den Purple Pen für die Postenbeschreibungen frei hält | `Special::Descriptions` |
+| Abdeckmaske | white-out mask | Ausschnitt einer Abdeckfläche, der die Karte verdeckt, die Bahn aber nicht | `white_out_clips`, `MapClip` |
 | Sonderobjekt | special object | Element der Bahnlegung außer Posten und Strecken: Sperrgebiet, Gefahrenstelle, verbotene Strecke, Grenze, Erste Hilfe, Wasser, Text, Linie, Abdeckung | `Special` |
 | Postenbeschreibung | control descriptions | IOF-Symbole der Spalten C bis H eines Postens, wie die `.ppen` sie speichert, mit dem Beschreibungsstandard (2004, 2018, 2024); IOF-XML trägt keine | `Description` |
 | Gabelung | forking | Varianten einer Bahn, etwa in Staffeln; in IOF-XML eine eigene Bahn je Variante mit derselben Bahnfamilie. Eine `.ppen`-Bahn mit Gabeln oder Schleifen lässt `read_ppen` aus und meldet sie; `read_ppen_with_variations` liest sie zusätzlich als Variantenbahn | `Course::family`, `CourseNote::Forked`, `CourseNote::Variations`, `VariationCourse::expand` |

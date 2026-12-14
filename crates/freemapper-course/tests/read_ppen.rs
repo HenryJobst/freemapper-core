@@ -111,18 +111,36 @@ fn reads_sample_event() {
     assert_eq!(marked, want);
     assert_eq!(
         ev.specials,
-        vec![Special::Water {
-            id: Some(4),
-            pt: RawPoint {
-                x_mm: 72.67218,
-                y_mm: 10.4624271
+        vec![
+            Special::Descriptions {
+                id: Some(3),
+                from: RawPoint {
+                    x_mm: 118.203964,
+                    y_mm: -1.71685791
+                },
+                to: RawPoint {
+                    x_mm: 124.145767,
+                    y_mm: -1.71685791
+                },
+                columns: None,
+                courses: CourseFilter::All
             },
-            courses: CourseFilter::All
-        }]
+            Special::Water {
+                id: Some(4),
+                pt: RawPoint {
+                    x_mm: 72.67218,
+                    y_mm: 10.4624271
+                },
+                courses: CourseFilter::All
+            }
+        ]
     );
-    assert!(ev.notes.contains(&CourseNote::UnknownElement(
-        "special:descriptions ignored (layout decides)".into()
-    )));
+    // The descriptions special is read now, so nothing is noted about it.
+    assert!(
+        !ev.notes
+            .iter()
+            .any(|n| matches!(n, CourseNote::UnknownElement(s) if s.starts_with("special:")))
+    );
     assert!(!ev.notes.contains(&CourseNote::NoDescriptions));
 }
 
@@ -394,37 +412,60 @@ fn specials_read_with_course_filter() {
                 pt: p(10.0, 20.0),
                 text: "Hello".into(),
                 size_mm: 4.5,
-                courses: CourseFilter::All
+                courses: CourseFilter::All,
             },
             Special::Text {
                 id: Some(8),
                 pt: p(10.0, 20.0),
                 text: "Auto".into(),
                 size_mm: 8.0,
-                courses: CourseFilter::All
+                courses: CourseFilter::All,
             },
             Special::Line {
                 id: Some(9),
                 path: vec![p(0.0, 0.0), p(2.0, 2.0)],
-                courses: CourseFilter::All
+                courses: CourseFilter::All,
             },
             Special::WhiteOut {
                 id: Some(10),
+                rings: ring_pts.clone(),
+                courses: CourseFilter::All
+            },
+            Special::Descriptions {
+                id: Some(11),
+                from: p(0.0, 0.0),
+                to: p(6.0, 0.0),
+                columns: None,
+                courses: CourseFilter::All
+            },
+            Special::RegistrationMark {
+                id: Some(12),
+                pt: p(0.0, 0.0),
+                courses: CourseFilter::All
+            },
+            Special::OptionalCrossing {
+                id: Some(13),
+                pt: p(0.0, 0.0),
+                orientation_deg: 0.0,
+                stretch: None,
+                courses: CourseFilter::All
+            },
+            Special::TemporaryConstruction {
+                id: Some(14),
                 rings: ring_pts,
+                courses: CourseFilter::All
+            },
+            Special::Image {
+                id: Some(17),
+                from: p(0.0, 0.0),
+                to: p(2.0, 2.0),
+                format: "png".into(),
+                data_base64: "AAAA".into(),
                 courses: CourseFilter::All
             },
         ]
     );
-    for n in [
-        "special:descriptions ignored (layout decides)",
-        "special:registration-mark",
-        "special:optional-crossing-point",
-        "special:temporary-construction",
-        "special:rectangle",
-        "special:ellipse",
-        "special:image",
-        "special:hologram",
-    ] {
+    for n in ["special:rectangle", "special:ellipse", "special:hologram"] {
         assert!(
             ev.notes.contains(&CourseNote::UnknownElement(n.into())),
             "{n}"

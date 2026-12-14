@@ -345,6 +345,107 @@ pub enum CourseFilter {
     Only(Vec<String>),
 }
 
+/// A colour of a special object as Purple Pen stores it (`SpecialColor`): one of three named colours or CMYK
+/// values from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SpecialColor {
+    Black,
+    /// The colour of the course overprint.
+    Purple,
+    /// Purple below the map's black, as for the lower layer of an overprint.
+    LowerPurple,
+    Cmyk {
+        c: f64,
+        m: f64,
+        y: f64,
+        k: f64,
+    },
+}
+
+/// How a line special object is drawn (`appearance/@line-kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineKind {
+    Single,
+    Double,
+    Dashed,
+}
+
+/// The appearance of a line special object (`special-object/appearance`). Lengths are mm on the map at the
+/// scale the file is drawn for, as Purple Pen stores them. A value the file leaves out is read as Purple
+/// Pen reads it: kind `Single`, colour `Purple`, width 0, no gap and no dash length.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineAppearance {
+    pub kind: LineKind,
+    pub color: SpecialColor,
+    pub width_mm: f64,
+    /// The gap between the two lines of a double line, or between the dashes of a dashed one.
+    pub gap_mm: Option<f64>,
+    /// The length of a dash.
+    pub dash_mm: Option<f64>,
+}
+
+impl Default for LineAppearance {
+    /// What Purple Pen gives a new line: single, purple, 0.35 mm.
+    fn default() -> Self {
+        LineAppearance {
+            kind: LineKind::Single,
+            color: SpecialColor::Purple,
+            width_mm: 0.35,
+            gap_mm: None,
+            dash_mm: None,
+        }
+    }
+}
+
+/// Font, box and colour of a text special object, beside what [`Special::Text`] names directly.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextStyle {
+    /// The font family (`font/@name`).
+    pub font: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// The file gives no font height: Purple Pen fits the text into the box, and `size_mm` of the text is
+    /// the box height.
+    pub auto_size: bool,
+    /// Width and height of the text box in mm. `None` for a text the file does not hold yet: the writer
+    /// then works the box out from the text and `size_mm`.
+    pub box_mm: Option<(f64, f64)>,
+    /// `appearance/@color`; `None` keeps Purple Pen's default (purple).
+    pub color: Option<SpecialColor>,
+}
+
+impl Default for TextStyle {
+    /// Purple Pen's default text: Arial, plain, a given height.
+    fn default() -> Self {
+        TextStyle {
+            font: "Arial".into(),
+            bold: false,
+            italic: false,
+            auto_size: false,
+            box_mm: None,
+            color: None,
+        }
+    }
+}
+
+/// What a `.ppen` says about the look of text and line special objects, which the variants of [`Special`] do
+/// not carry (core ADR 0054: their fields stay as they were, so that code that builds a `Special::Text` or a
+/// `Special::Line` keeps compiling). The key is the index of the object in the event's `specials`. An object
+/// without an entry has no look of its own: the writer gives a new one Purple Pen's default, and a patch keeps
+/// what the file has.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SpecialStyles {
+    pub texts: std::collections::BTreeMap<usize, TextStyle>,
+    pub lines: std::collections::BTreeMap<usize, LineAppearance>,
+}
+
+impl SpecialStyles {
+    /// No look for any object.
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty() && self.lines.is_empty()
+    }
+}
+
 /// A special object of the course layout. `id` is Purple Pen's id, see [`Special::id`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Special<P> {
@@ -405,6 +506,48 @@ pub enum Special<P> {
         rings: Vec<Vec<P>>,
         courses: CourseFilter,
     },
+    /// A registration mark (`registration-mark`): a cross that marks the map's position on the sheet.
+    RegistrationMark {
+        id: Option<u32>,
+        pt: P,
+        courses: CourseFilter,
+    },
+    /// An optional crossing point (`optional-crossing-point`).
+    OptionalCrossing {
+        id: Option<u32>,
+        pt: P,
+        /// Rotation in degrees as the file gives it (`orientation`).
+        orientation_deg: f64,
+        /// The `stretch` attribute as given.
+        stretch: Option<f64>,
+        courses: CourseFilter,
+    },
+    /// A temporary construction (`temporary-construction`): an area, drawn like a closed area of the map.
+    TemporaryConstruction {
+        id: Option<u32>,
+        rings: Vec<Vec<P>>,
+        courses: CourseFilter,
+    },
+    /// An image (`image`) in a box between two corners. The model keeps the data as the file does, base64
+    /// text, so that a write gives the same bytes.
+    Image {
+        id: Option<u32>,
+        from: P,
+        to: P,
+        /// `image-data/@format`, such as `png`.
+        format: String,
+        data_base64: String,
+        courses: CourseFilter,
+    },
+    /// The space Purple Pen reserves for the control descriptions (`descriptions`), between two corners.
+    Descriptions {
+        id: Option<u32>,
+        from: P,
+        to: P,
+        /// `appearance/@columns`: the number of columns, when the file gives it.
+        columns: Option<u32>,
+        courses: CourseFilter,
+    },
 }
 
 impl<P> Special<P> {
@@ -415,12 +558,18 @@ impl<P> Special<P> {
         match self {
             Special::OutOfBounds { rings, .. }
             | Special::Dangerous { rings, .. }
+            | Special::TemporaryConstruction { rings, .. }
             | Special::WhiteOut { rings, .. } => rings.iter().map(Vec::len).sum(),
             Special::ForbiddenRoute { path, .. }
             | Special::Boundary { path, .. }
             | Special::MarkedRoute { path, .. }
             | Special::Line { path, .. } => path.len(),
-            Special::FirstAid { .. } | Special::Water { .. } | Special::Text { .. } => 1,
+            Special::FirstAid { .. }
+            | Special::Water { .. }
+            | Special::Text { .. }
+            | Special::RegistrationMark { .. }
+            | Special::OptionalCrossing { .. } => 1,
+            Special::Image { .. } | Special::Descriptions { .. } => 2,
         }
     }
 
@@ -437,6 +586,11 @@ impl<P> Special<P> {
             | Special::Water { id, .. }
             | Special::Text { id, .. }
             | Special::Line { id, .. }
+            | Special::RegistrationMark { id, .. }
+            | Special::OptionalCrossing { id, .. }
+            | Special::TemporaryConstruction { id, .. }
+            | Special::Image { id, .. }
+            | Special::Descriptions { id, .. }
             | Special::WhiteOut { id, .. } => *id,
         }
     }
@@ -453,6 +607,11 @@ impl<P> Special<P> {
             | Special::Water { courses, .. }
             | Special::Text { courses, .. }
             | Special::Line { courses, .. }
+            | Special::RegistrationMark { courses, .. }
+            | Special::OptionalCrossing { courses, .. }
+            | Special::TemporaryConstruction { courses, .. }
+            | Special::Image { courses, .. }
+            | Special::Descriptions { courses, .. }
             | Special::WhiteOut { courses, .. } => courses,
         }
     }
@@ -469,6 +628,11 @@ impl<P> Special<P> {
             | Special::Water { courses, .. }
             | Special::Text { courses, .. }
             | Special::Line { courses, .. }
+            | Special::RegistrationMark { courses, .. }
+            | Special::OptionalCrossing { courses, .. }
+            | Special::TemporaryConstruction { courses, .. }
+            | Special::Image { courses, .. }
+            | Special::Descriptions { courses, .. }
             | Special::WhiteOut { courses, .. } => courses,
         }
     }
@@ -556,6 +720,61 @@ impl<P> Special<P> {
             } => Special::Line {
                 id,
                 path: path(p),
+                courses,
+            },
+            Special::RegistrationMark { id, pt, courses } => Special::RegistrationMark {
+                id,
+                pt: f(pt),
+                courses,
+            },
+            Special::OptionalCrossing {
+                id,
+                pt,
+                orientation_deg,
+                stretch,
+                courses,
+            } => Special::OptionalCrossing {
+                id,
+                pt: f(pt),
+                orientation_deg,
+                stretch,
+                courses,
+            },
+            Special::TemporaryConstruction {
+                id,
+                rings: r,
+                courses,
+            } => Special::TemporaryConstruction {
+                id,
+                rings: rings(r),
+                courses,
+            },
+            Special::Image {
+                id,
+                from,
+                to,
+                format,
+                data_base64,
+                courses,
+            } => Special::Image {
+                id,
+                from: f(from),
+                to: f(to),
+                format,
+                data_base64,
+                courses,
+            },
+            Special::Descriptions {
+                id,
+                from,
+                to,
+                columns,
+                courses,
+            } => Special::Descriptions {
+                id,
+                from: f(from),
+                to: f(to),
+                columns,
                 courses,
             },
             Special::WhiteOut {

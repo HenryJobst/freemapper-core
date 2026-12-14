@@ -22,8 +22,8 @@ use super::{
 use crate::CourseError;
 use crate::model::*;
 use crate::ppen::{
-    DEFAULT_PRINT_SCALE, GapRules, KNOWN_SPECIALS, MAX_GAP_SCALES, PControl, PKind, State, gap_key,
-    read_ppen, scale,
+    DEFAULT_PRINT_SCALE, GapRules, MAX_GAP_SCALES, PControl, PKind, State, gap_key,
+    read_ppen_styled, scale, special_read,
 };
 use crate::xml::{drive, xml_err};
 
@@ -80,14 +80,26 @@ pub fn write_ppen_patch(
     event: &RawEvent,
     options: &PatchOptions,
 ) -> Result<Written, PpenWriteError> {
+    write_ppen_patch_styled(base, event, &SpecialStyles::default(), options)
+}
+
+/// Writes `event` into `base` like [`write_ppen_patch`], with the look of its texts and lines from `styles`
+/// (keyed by the index in `event.specials`). A part of the look the object has no entry for is left as the
+/// file has it; a new object gets Purple Pen's default.
+pub fn write_ppen_patch_styled(
+    base: &[u8],
+    event: &RawEvent,
+    styles: &SpecialStyles,
+    options: &PatchOptions,
+) -> Result<Written, PpenWriteError> {
     let text = base_text(base)?;
     let parsed = parse_base(text)?;
-    let reader = read_ppen(base)?;
+    let (reader, reader_styles) = read_ppen_styled(base)?;
     let mut st = State::default();
     drive(base, &mut st)?;
     check_limits(event)?;
-    let view = View::new(text, &parsed, &st, &reader)?;
-    Patch::new(event, &view, options)?.write()
+    let view = View::new(text, &parsed, &st, &reader, &reader_styles)?;
+    Patch::new(event, styles, &view, options)?.write()
 }
 
 fn mismatch() -> PpenWriteError {
@@ -100,6 +112,7 @@ struct View<'a> {
     base: &'a Base<'a>,
     st: &'a State,
     reader: &'a RawEvent,
+    reader_styles: &'a SpecialStyles,
     rules: GapRules,
     standard: String,
     /// Indices into `base.objects`, parallel to `st.controls`, `st.courses` and `st.specials`.
@@ -133,8 +146,10 @@ impl<'a> View<'a> {
         base: &'a Base<'a>,
         st: &'a State,
         reader: &'a RawEvent,
+        reader_styles: &'a SpecialStyles,
     ) -> Result<View<'a>, PpenWriteError> {
         let mut v = View {
+            reader_styles,
             text,
             base,
             st,
@@ -205,8 +220,7 @@ impl<'a> View<'a> {
         }
         let mut next = 0;
         for ps in &st.specials {
-            let read = KNOWN_SPECIALS.contains(&ps.kind.as_str())
-                && (ps.kind != "text" || ps.locations.len() >= 2);
+            let read = special_read(&ps.kind, ps.locations.len());
             v.read_specials.push(read.then(|| {
                 next += 1;
                 next - 1
@@ -307,6 +321,19 @@ fn geometry(s: &Special<RawPoint>) -> Geometry {
         Special::OutOfBounds { rings: r, .. } => ("out-of-bounds", rings(r), None),
         Special::Dangerous { rings: r, .. } => ("dangerous-area", rings(r), None),
         Special::WhiteOut { rings: r, .. } => ("white-out", rings(r), None),
+        Special::RegistrationMark { pt, .. } => {
+            ("registration-mark", pts(std::slice::from_ref(pt)), None)
+        }
+        Special::OptionalCrossing { pt, .. } => (
+            "optional-crossing-point",
+            pts(std::slice::from_ref(pt)),
+            None,
+        ),
+        Special::TemporaryConstruction { rings: r, .. } => {
+            ("temporary-construction", rings(r), None)
+        }
+        Special::Image { from, to, .. } => ("image", pts(&[*from, *to]), None),
+        Special::Descriptions { from, to, .. } => ("descriptions", pts(&[*from, *to]), None),
         Special::Text {
             pt, text, size_mm, ..
         } => (
@@ -315,6 +342,86 @@ fn geometry(s: &Special<RawPoint>) -> Geometry {
             Some((text.clone(), bits(*size_mm))),
         ),
     }
+}
+
+/// The parts of a special object beyond kind and points, each as a key and a canonical text that compares as
+/// Purple Pen stores it (`f32`). An optional part the object leaves out is not listed: the patch then keeps
+/// what the file has.
+fn parts(
+    s: &Special<RawPoint>,
+    styles: &SpecialStyles,
+    index: usize,
+) -> Vec<(&'static str, String)> {
+    fn colour(c: &SpecialColor) -> String {
+        match c {
+            SpecialColor::Black => "black".into(),
+            SpecialColor::Purple => "purple".into(),
+            SpecialColor::LowerPurple => "lower-purple".into(),
+            SpecialColor::Cmyk { c, m, y, k } => {
+                format!("{},{},{},{}", bits(*c), bits(*m), bits(*y), bits(*k))
+            }
+        }
+    }
+    let mut out = Vec::new();
+    match s {
+        Special::Text { text, size_mm, .. } => {
+            out.push(("text", text.clone()));
+            out.push(("size", bits(*size_mm).to_string()));
+            if let Some(style) = styles.texts.get(&index) {
+                out.push((
+                    "font",
+                    format!(
+                        "{}|{}|{}|{}",
+                        style.font, style.bold, style.italic, style.auto_size
+                    ),
+                ));
+                if let Some((w, h)) = style.box_mm {
+                    out.push(("box", format!("{},{}", bits(w), bits(h))));
+                }
+                if let Some(c) = &style.color {
+                    out.push(("color", colour(c)));
+                }
+            }
+        }
+        Special::Line { .. } => {
+            if let Some(a) = styles.lines.get(&index) {
+                out.push((
+                    "appearance",
+                    format!(
+                        "{:?}|{}|{}|{:?}|{:?}",
+                        a.kind,
+                        colour(&a.color),
+                        bits(a.width_mm),
+                        f32o(a.gap_mm),
+                        f32o(a.dash_mm)
+                    ),
+                ));
+            }
+        }
+        Special::OptionalCrossing {
+            orientation_deg,
+            stretch,
+            ..
+        } => {
+            out.push(("orientation", bits(*orientation_deg).to_string()));
+            if let Some(v) = stretch {
+                out.push(("stretch", bits(*v).to_string()));
+            }
+        }
+        Special::Image {
+            format,
+            data_base64,
+            ..
+        } => {
+            out.push(("format", format.clone()));
+            out.push(("data", data_base64.clone()));
+        }
+        Special::Descriptions {
+            columns: Some(n), ..
+        } => out.push(("columns", n.to_string())),
+        _ => {}
+    }
+    out
 }
 
 /// For each event object, the index of its base object (into `st.controls`, `st.courses`, `st.specials`).
@@ -1027,6 +1134,7 @@ enum Edit {
 
 struct Patch<'a> {
     ev: &'a RawEvent,
+    styles: &'a SpecialStyles,
     v: &'a View<'a>,
     m: Matches,
     plan: Plan<'a>,
@@ -1061,6 +1169,7 @@ struct Patch<'a> {
 impl<'a> Patch<'a> {
     fn new(
         ev: &'a RawEvent,
+        styles: &'a SpecialStyles,
         v: &'a View<'a>,
         options: &PatchOptions,
     ) -> Result<Patch<'a>, PpenWriteError> {
@@ -1322,6 +1431,7 @@ impl<'a> Patch<'a> {
             }
         }
         Ok(Patch {
+            styles,
             ev,
             v,
             m,
@@ -1846,7 +1956,7 @@ impl<'a> Patch<'a> {
             let id = self.plan.ids.specials[si];
             let courses = &self.plan.special_courses[si];
             let Some(bi) = self.m.specials[si] else {
-                let e = special_element(s, id, courses)?;
+                let e = special_element(s, id, courses, (self.styles, si))?;
                 self.insert(Store::Special, &e)?;
                 continue;
             };
@@ -1856,7 +1966,23 @@ impl<'a> Patch<'a> {
             };
             let (kind, ..) = geometry(s);
             let same_kind = ps.kind == kind;
-            let same_points = geometry(s) == geometry(&v.reader.specials[ri]);
+            let (mine, theirs) = (geometry(s), geometry(&v.reader.specials[ri]));
+            let same_points = same_kind && mine.1 == theirs.1;
+            let (ev_parts, base_parts) = (
+                parts(s, self.styles, si),
+                parts(&v.reader.specials[ri], v.reader_styles, ri),
+            );
+            // A part differs when the object gives it and the file has another value or none. A kind change
+            // rebuilds every part.
+            let differs = |keys: &[&str]| {
+                !same_kind
+                    || ev_parts.iter().any(|(k, val)| {
+                        keys.contains(k) && !base_parts.iter().any(|(bk, bv)| bk == k && bv == val)
+                    })
+            };
+            // A text without a box gets a new one when its text, size or font change.
+            let has_box = ev_parts.iter().any(|(k, _)| *k == "box");
+            let box_changed = differs(&["box"]) || (!has_box && differs(&["text", "size", "font"]));
             let base_courses = (!ps.all).then(|| {
                 ps.courses
                     .iter()
@@ -1868,25 +1994,38 @@ impl<'a> Patch<'a> {
                 == courses
                     .as_ref()
                     .map(|c| c.iter().map(|&i| i64::from(i)).collect());
-            if same_kind && same_points && same_courses {
+            let (d_text, d_font, d_look, d_image, d_attrs) = (
+                differs(&["text"]),
+                differs(&["size", "font"]),
+                differs(&["appearance", "color", "columns"]),
+                differs(&["format", "data"]),
+                differs(&["orientation", "stretch"]),
+            );
+            if same_kind
+                && same_points
+                && same_courses
+                && !(box_changed || d_text || d_font || d_look || d_image || d_attrs)
+            {
                 continue;
             }
             let obj = v.special_objs[bi];
             let mut m = Merge::object(v.text, v.object(obj));
+            let full = special_element(s, id, courses, (self.styles, si))?;
+            let mut kids = Kids::of(full.clone());
             m.attr("id", true, None);
-            if same_kind && same_points {
-                m.attr("kind", true, None);
-                m.kids(&["location"], true, Vec::new());
-            } else {
-                let full = special_element(s, id, courses)?;
-                m.attr("kind", same_kind, attr_of(&full, "kind"));
-                let mut kids = Kids::of(full);
-                if !same_kind {
-                    // A line needs its `appearance`; other kinds the writer builds have none.
-                    m.kids(&["appearance"], false, kids.take("appearance"));
-                }
-                m.kids(&["location"], false, kids.take("location"));
-            }
+            m.attr("kind", same_kind, attr_of(&full, "kind"));
+            m.attr("orientation", !d_attrs, attr_of(&full, "orientation"));
+            m.attr(
+                "stretch",
+                !d_attrs || attr_of(&full, "stretch").is_none(),
+                attr_of(&full, "stretch"),
+            );
+            m.kids(&["text"], !d_text, kids.take("text"));
+            m.kids(&["image-data"], !d_image, kids.take("image-data"));
+            m.kids(&["font"], !d_font, kids.take("font"));
+            m.kids(&["appearance"], !d_look, kids.take("appearance"));
+            let same_locations = same_points && !box_changed;
+            m.kids(&["location"], same_locations, kids.take("location"));
             m.kids(&["courses"], same_courses, vec![courses_element(courses)]);
             let merged = m.finish(Store::Special.element(), 1, self.style);
             self.replace(obj, merged)?;

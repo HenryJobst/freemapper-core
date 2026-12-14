@@ -38,11 +38,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use freemapper_course::model::{CourseFilter, Description, RawPoint, Special, Stop};
+use freemapper_course::model::{
+    CourseFilter, Description, LineAppearance, LineKind, RawPoint, Special, SpecialColor, Stop,
+    TextStyle,
+};
 use freemapper_course::{
     Control, ControlKind, Course, CourseEvent, CourseKind, CourseSource, Deletions,
     DescriptionStandard, Leg, LineEnding, MapStandard, PatchOptions, PpenMap, RawEvent,
-    ScratchOptions, SourceFormat, read_ppen, write_ppen, write_ppen_patch,
+    ScratchOptions, SourceFormat, SpecialStyles, read_ppen, write_ppen, write_ppen_patch,
+    write_ppen_patch_styled, write_ppen_styled,
 };
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -1315,8 +1319,52 @@ fn options_for(name: &str) -> ScratchOptions {
     }
 }
 
+/// The look of the texts and lines of [`every_special`], by index in the event's specials: a styled text with a
+/// box and a CMYK colour, a text without a look of its own, a dashed line with its own appearance.
+fn styles_of(ev: &RawEvent) -> SpecialStyles {
+    let mut styles = SpecialStyles::default();
+    for (i, s) in ev.specials.iter().enumerate() {
+        match s {
+            Special::Text { text, .. } if text.starts_with("Water") => {
+                styles.texts.insert(
+                    i,
+                    TextStyle {
+                        font: "Verdana".into(),
+                        bold: true,
+                        italic: true,
+                        auto_size: false,
+                        box_mm: Some((20.0, 5.0)),
+                        color: Some(SpecialColor::Cmyk {
+                            c: 0.0,
+                            m: 1.0,
+                            y: 1.0,
+                            k: 0.0,
+                        }),
+                    },
+                );
+            }
+            Special::Line { path, .. } if path.len() == 2 && path[0].y_mm == 3.0 => {
+                styles.lines.insert(
+                    i,
+                    LineAppearance {
+                        kind: LineKind::Dashed,
+                        color: SpecialColor::LowerPurple,
+                        width_mm: 0.5,
+                        gap_mm: Some(0.4),
+                        dash_mm: Some(1.2),
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+    styles
+}
+
 fn scratch(ev: &RawEvent, o: &ScratchOptions) -> String {
-    write_ppen(ev, o).unwrap_or_else(|e| panic!("{e}")).text
+    write_ppen_styled(ev, &styles_of(ev), o)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .text
 }
 
 fn pt(x: f64, y: f64) -> RawPoint {
@@ -1412,7 +1460,60 @@ fn every_special(only: &str) -> Vec<Special<RawPoint>> {
         },
         Special::WhiteOut {
             id: None,
+            rings: vec![ring.clone()],
+            courses: any.clone(),
+        },
+        // S3b (core ADR 0054): the kinds that were only notes, the text with its font and box and a line
+        // with its own appearance.
+        Special::RegistrationMark {
+            id: None,
+            pt: pt(12.0, 12.0),
+            courses: any.clone(),
+        },
+        Special::OptionalCrossing {
+            id: None,
+            pt: pt(14.0, 12.0),
+            orientation_deg: 30.0,
+            stretch: Some(1.5),
+            courses: some.clone(),
+        },
+        Special::TemporaryConstruction {
+            id: None,
             rings: vec![ring],
+            courses: any.clone(),
+        },
+        Special::Image {
+            id: None,
+            from: pt(1.0, 9.0),
+            to: pt(9.0, 1.0),
+            format: "png".into(),
+            data_base64: "AAECAw==".into(),
+            courses: any.clone(),
+        },
+        Special::Descriptions {
+            id: None,
+            from: pt(30.0, 5.0),
+            to: pt(36.0, 5.0),
+            columns: Some(2),
+            courses: any.clone(),
+        },
+        Special::Text {
+            id: None,
+            pt: pt(40.0, 40.0),
+            text: "Water & <more>".into(),
+            size_mm: 4.0,
+            courses: any.clone(),
+        },
+        Special::Text {
+            id: None,
+            pt: pt(40.0, 30.0),
+            text: "No box".into(),
+            size_mm: 3.0,
+            courses: any.clone(),
+        },
+        Special::Line {
+            id: None,
+            path: vec![pt(2.0, 3.0), pt(8.0, 3.0)],
             courses: any,
         },
     ]
@@ -1501,9 +1602,14 @@ fn empty_event() -> RawEvent {
 }
 
 fn patch(base: &str, ev: &RawEvent) -> String {
-    write_ppen_patch(base.as_bytes(), ev, &PatchOptions::default())
-        .unwrap_or_else(|e| panic!("{e}"))
-        .text
+    write_ppen_patch_styled(
+        base.as_bytes(),
+        ev,
+        &styles_of(ev),
+        &PatchOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+    .text
 }
 
 // ---------------------------------------------------------------------------------------------------------

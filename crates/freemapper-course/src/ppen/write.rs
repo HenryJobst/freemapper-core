@@ -33,7 +33,7 @@ mod base;
 mod out;
 mod patch;
 
-pub use patch::{Deletions, PatchOptions, write_ppen_patch};
+pub use patch::{Deletions, PatchOptions, write_ppen_patch, write_ppen_patch_styled};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -239,8 +239,20 @@ const COMBINATION_SYMBOLS: &[&str] = &[
     "course_length_climb",
 ];
 
-/// Writes `event` as a new `.ppen` file.
+/// Writes `event` as a new `.ppen` file. Text and line special objects get Purple Pen's default look; see
+/// [`write_ppen_styled`] for one of their own.
 pub fn write_ppen(event: &RawEvent, options: &ScratchOptions) -> Result<Written, PpenWriteError> {
+    write_ppen_styled(event, &SpecialStyles::default(), options)
+}
+
+/// Writes `event` as a new `.ppen` file, with the font, box and colour of its texts and the appearance of its
+/// lines from `styles`. An object without an entry gets Purple Pen's default look: Arial, a box worked out
+/// from the text and its size, the line of a new line.
+pub fn write_ppen_styled(
+    event: &RawEvent,
+    styles: &SpecialStyles,
+    options: &ScratchOptions,
+) -> Result<Written, PpenWriteError> {
     check_limits(event)?;
     let map_scale = event
         .source
@@ -321,6 +333,7 @@ pub fn write_ppen(event: &RawEvent, options: &ScratchOptions) -> Result<Written,
             s,
             plan.ids.specials[i],
             &plan.special_courses[i],
+            (styles, i),
         )?));
     }
 
@@ -428,6 +441,12 @@ fn check_limits(ev: &RawEvent) -> Result<(), PpenWriteError> {
         let n = special_points(s);
         path(n)?;
         points = points.saturating_add(n);
+        match s {
+            Special::Image { data_base64: t, .. } | Special::Text { text: t, .. } => {
+                text = text.saturating_add(t.len());
+            }
+            _ => {}
+        }
         if let CourseFilter::Only(names) = s.courses() {
             if names.len() > MAX_COURSES {
                 return limit(format!(
@@ -458,12 +477,18 @@ fn special_points(s: &Special<RawPoint>) -> usize {
     match s {
         Special::OutOfBounds { rings, .. }
         | Special::Dangerous { rings, .. }
+        | Special::TemporaryConstruction { rings, .. }
         | Special::WhiteOut { rings, .. } => rings.iter().map(Vec::len).sum(),
         Special::ForbiddenRoute { path, .. }
         | Special::Boundary { path, .. }
         | Special::MarkedRoute { path, .. }
         | Special::Line { path, .. } => path.len(),
-        Special::FirstAid { .. } | Special::Water { .. } | Special::Text { .. } => 1,
+        Special::FirstAid { .. }
+        | Special::Water { .. }
+        | Special::Text { .. }
+        | Special::RegistrationMark { .. }
+        | Special::OptionalCrossing { .. } => 1,
+        Special::Image { .. } | Special::Descriptions { .. } => 2,
     }
 }
 
@@ -1302,11 +1327,13 @@ fn leg_element(
     ))
 }
 
-/// `<special-object>`: id and kind; the locations and the courses (`all`, or the ids in `courses`).
+/// `<special-object>`: id and kind; for a text its font and box, for a line its appearance; the locations and
+/// the courses (`all`, or the ids in `courses`).
 fn special_element(
     s: &Special<RawPoint>,
     id: u32,
     courses: &Option<Vec<u32>>,
+    (styles, index): (&SpecialStyles, usize),
 ) -> Result<Element, PpenWriteError> {
     let unsupported = |m: &str| Err(PpenWriteError::Unsupported(m.to_string()));
     fn one_ring<'r>(
@@ -1321,9 +1348,14 @@ fn special_element(
             ))),
         }
     }
+    let corners: [RawPoint; 2];
     let (kind, points): (&str, &[RawPoint]) = match s {
         Special::FirstAid { pt, .. } => ("first-aid", std::slice::from_ref(pt)),
         Special::Water { pt, .. } => ("water", std::slice::from_ref(pt)),
+        Special::RegistrationMark { pt, .. } => ("registration-mark", std::slice::from_ref(pt)),
+        Special::OptionalCrossing { pt, .. } => {
+            ("optional-crossing-point", std::slice::from_ref(pt))
+        }
         Special::ForbiddenRoute { path, .. } => match path.as_slice() {
             [_] => ("forbidden-route", path.as_slice()),
             _ => {
@@ -1338,8 +1370,35 @@ fn special_element(
         Special::OutOfBounds { rings, .. } => ("out-of-bounds", one_ring(rings, "out-of-bounds")?),
         Special::Dangerous { rings, .. } => ("dangerous-area", one_ring(rings, "dangerous-area")?),
         Special::WhiteOut { rings, .. } => ("white-out", one_ring(rings, "white-out")?),
-        Special::Text { .. } => {
-            return unsupported("a text special object; the model keeps no text box width");
+        Special::TemporaryConstruction { rings, .. } => (
+            "temporary-construction",
+            one_ring(rings, "temporary-construction")?,
+        ),
+        Special::Image { from, to, .. } => {
+            corners = [*from, *to];
+            ("image", &corners[..])
+        }
+        Special::Descriptions { from, to, .. } => {
+            corners = [*from, *to];
+            ("descriptions", &corners[..])
+        }
+        Special::Text {
+            pt, text, size_mm, ..
+        } => {
+            // The box runs from the corner to the right and down (the file's y points up).
+            let (w, h) = styles
+                .texts
+                .get(&index)
+                .and_then(|t| t.box_mm)
+                .unwrap_or_else(|| estimated_box(text, *size_mm));
+            corners = [
+                *pt,
+                RawPoint {
+                    x_mm: pt.x_mm + w,
+                    y_mm: pt.y_mm - h,
+                },
+            ];
+            ("text", &corners[..])
         }
         Special::MarkedRoute { .. } => {
             return unsupported("a marked route special object, which Purple Pen does not have");
@@ -1352,6 +1411,7 @@ fn special_element(
             | Special::Line { .. }
             | Special::OutOfBounds { .. }
             | Special::Dangerous { .. }
+            | Special::TemporaryConstruction { .. }
             | Special::WhiteOut { .. }
     );
     if points.is_empty() || (lines && points.len() < 2) {
@@ -1362,29 +1422,153 @@ fn special_element(
         )));
     }
     let what = format!("special object {id}");
+    let mut attrs = vec![("id", id.to_string()), ("kind", kind.to_string())];
     let mut kids = Vec::new();
-    if kind == "line" {
-        // Without `appearance` Purple Pen draws a line of width 0. These are the values it gives a new line
-        // (`NormalCourseAppearance.lineSpecial*`, `SpecialColor.ToString`); the model keeps no line style.
-        kids.push(el(
+    match s {
+        Special::OptionalCrossing {
+            orientation_deg,
+            stretch,
+            ..
+        } => {
+            attrs.push((
+                "orientation",
+                num(*orientation_deg, &format!("{what} orientation"))?,
+            ));
+            if let Some(v) = stretch {
+                attrs.push(("stretch", num(*v, &format!("{what} stretch"))?));
+            }
+        }
+        Special::Text { text, size_mm, .. } => {
+            let style = styles.texts.get(&index).cloned().unwrap_or_default();
+            kids.push(text_el("text", text, &format!("{what} text"))?);
+            text_ok(&style.font, &format!("{what} font"))?;
+            let mut font = vec![
+                ("name", style.font.clone()),
+                ("bold", style.bold.to_string()),
+                ("italic", style.italic.to_string()),
+            ];
+            if !style.auto_size {
+                font.push(("height", num(*size_mm, &format!("{what} font height"))?));
+            }
+            kids.push(el("font", font, Body::Empty));
+            if let Some(c) = &style.color {
+                kids.push(el(
+                    "appearance",
+                    vec![("color", color_text(c, &what)?)],
+                    Body::Empty,
+                ));
+            }
+        }
+        Special::Image {
+            format,
+            data_base64,
+            ..
+        } => {
+            base64_ok(data_base64, &what)?;
+            text_ok(format, &format!("{what} image format"))?;
+            let mut a = Vec::new();
+            if !format.is_empty() {
+                a.push(("format", format.clone()));
+            }
+            kids.push(el("image-data", a, Body::Text(data_base64.clone())));
+        }
+        Special::Descriptions {
+            columns: Some(n), ..
+        } => kids.push(el(
             "appearance",
-            vec![
-                ("line-kind", "single".into()),
-                ("color", "purple".into()),
-                ("line-width", "0.35".into()),
-            ],
+            vec![("columns", n.to_string())],
             Body::Empty,
-        ));
+        )),
+        Special::Line { .. } => {
+            // Without `appearance` Purple Pen draws a line of width 0. A line with no look of its own gets
+            // the values Purple Pen gives a new line (`NormalCourseAppearance.lineSpecial*`).
+            let a = styles.lines.get(&index).copied().unwrap_or_default();
+            let mut v = vec![
+                (
+                    "line-kind",
+                    match a.kind {
+                        LineKind::Single => "single",
+                        LineKind::Double => "double",
+                        LineKind::Dashed => "dashed",
+                    }
+                    .to_string(),
+                ),
+                ("color", color_text(&a.color, &what)?),
+                (
+                    "line-width",
+                    num(a.width_mm, &format!("{what} line width"))?,
+                ),
+            ];
+            if let Some(g) = a.gap_mm {
+                v.push(("gap-size", num(g, &format!("{what} gap size"))?));
+            }
+            if let Some(d) = a.dash_mm {
+                v.push(("dash-size", num(d, &format!("{what} dash size"))?));
+            }
+            kids.push(el("appearance", v, Body::Empty));
+        }
+        _ => {}
     }
     for p in points {
         kids.push(point_el("location", p, &what)?);
     }
     kids.push(courses_element(courses));
-    Ok(el(
-        "special-object",
-        vec![("id", id.to_string()), ("kind", kind.into())],
-        children(kids),
-    ))
+    Ok(el("special-object", attrs, children(kids)))
+}
+
+/// The box of a text the file does not hold yet, in mm: wide enough for its longest line at about half the
+/// font height per character, and one and a fifth font heights per line.
+fn estimated_box(text: &str, size_mm: f64) -> (f64, f64) {
+    let lines = text.split('\n').count().max(1);
+    let longest = text
+        .split('\n')
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    (
+        longest as f64 * size_mm * 0.55,
+        lines as f64 * size_mm * 1.2,
+    )
+}
+
+/// `SpecialColor.ToString`: a name, or four CMYK values separated by commas.
+fn color_text(c: &SpecialColor, what: &str) -> Result<String, PpenWriteError> {
+    Ok(match c {
+        SpecialColor::Black => "black".into(),
+        SpecialColor::Purple => "purple".into(),
+        SpecialColor::LowerPurple => "lower-purple".into(),
+        SpecialColor::Cmyk { c, m, y, k } => {
+            if ![c, m, y, k].iter().all(|v| (0.0..=1.0).contains(*v)) {
+                return Err(PpenWriteError::Invalid(format!(
+                    "{what} has a CMYK colour outside 0 to 1"
+                )));
+            }
+            [c, m, y, k]
+                .iter()
+                .map(|v| num(**v, &format!("{what} colour")))
+                .collect::<Result<Vec<_>, _>>()?
+                .join(",")
+        }
+    })
+}
+
+/// Purple Pen decodes `image-data` with `Convert.FromBase64String`: the alphabet, padding only at the end, and
+/// a length that is a multiple of 4.
+fn base64_ok(data: &str, what: &str) -> Result<(), PpenWriteError> {
+    let body = data.trim_end_matches('=');
+    let ok = data.len() & 3 == 0
+        && data.len() - body.len() <= 2
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/');
+    if ok {
+        Ok(())
+    } else {
+        Err(PpenWriteError::Invalid(format!(
+            "{what} holds image data that is not base64"
+        )))
+    }
 }
 
 /// `<courses>` of a special object: `all`, or one `course` per id.

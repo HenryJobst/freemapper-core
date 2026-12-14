@@ -115,6 +115,14 @@ fn special_key(s: &Special<RawPoint>) -> (String, Option<u32>, Vec<(f32, f32)>, 
         Special::FirstAid { pt, .. } => ("first-aid", vec![pt]),
         Special::Water { pt, .. } => ("water", vec![pt]),
         Special::Text { pt, .. } => ("text", vec![pt]),
+        Special::RegistrationMark { pt, .. } => ("registration-mark", vec![pt]),
+        Special::OptionalCrossing { pt, .. } => ("optional-crossing", vec![pt]),
+        Special::TemporaryConstruction { rings, .. } => {
+            ("temporary-construction", rings.iter().flatten().collect())
+        }
+        Special::Image { from, to, .. } | Special::Descriptions { from, to, .. } => {
+            ("two-corners", vec![from, to])
+        }
     };
     (
         kind.into(),
@@ -676,8 +684,8 @@ fn shape_of_the_fixtures_written_from_scratch() {
         // `punch-pattern`: the punch of the control; optional.
         ("control", "", "punch-pattern"),
     ];
-    // The descriptions special (sampleevent8 id 3) is a box the reader does not read, so it is not written.
-    const NOT_READ: &[&str] = &["special-object 3"];
+    // Every special object of the fixtures is read and written now (S3b, the descriptions special too).
+    const NOT_READ: &[&str] = &[];
     for name in FIXTURES {
         let fixture = fixture(name);
         let fixture = String::from_utf8(fixture).unwrap();
@@ -748,15 +756,6 @@ fn unsupported_content_is_refused() {
     let mut ev = base();
     ev.controls[1].kind = ControlKind::EndOfMarkedRoute;
     cases.push(("end of marked route", ev));
-    let mut ev = base();
-    ev.specials.push(Special::Text {
-        id: None,
-        pt: p,
-        text: "x".into(),
-        size_mm: 3.0,
-        courses: any.clone(),
-    });
-    cases.push(("text", ev));
     let mut ev = base();
     ev.specials.push(Special::MarkedRoute {
         id: None,

@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::PI;
 
 pub use crate::page::Overprint;
-use crate::page::{DirectColour, Primitive, Pt, RenderColour};
+use crate::page::{DirectColour, MapClip, PaperBox, Primitive, Pt, RenderColour};
 use freemapper_course::{
     Control, ControlKind, Course, CourseFilter, CourseKind, FittedEvent, Special, Stop,
 };
@@ -544,6 +544,54 @@ pub fn overprint(
     o
 }
 
+/// Most white-out masks of one course that [`white_out_clips`] makes.
+pub const MAX_WHITE_OUTS: usize = 256;
+
+/// The masks of the Purple Pen white-outs of a course, see [`white_out_clips`].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WhiteOutClips {
+    /// One clip per ring of a white-out that applies to the course, in the order of the event.
+    pub clips: Vec<MapClip>,
+    /// More than [`MAX_WHITE_OUTS`] rings applied, and the rest were left out.
+    pub cut: bool,
+}
+
+/// The masks of the white-outs (`Special::WhiteOut`) that apply to `course`, in the frame `frame` (the page's
+/// `clip`): one clip for each ring, so that overlapping areas hide the union, in the order of the event.
+/// `to_page` maps a map coordinate to page mm, as for [`overprint`]. A ring of fewer than 3 points has no area
+/// and gives no clip. At most [`MAX_WHITE_OUTS`] clips are made; [`WhiteOutClips::cut`] says when more applied.
+///
+/// A white-out hides the map and nothing else: the caller adds the clips to [`crate::page::RenderedPage::map_clips`],
+/// which the backends apply to the map primitives only, never to the overprint or the sheet layer, so the layer
+/// order is the one of a page without white-outs (core ADR 0054). [`overprint`] itself does not call this and
+/// draws nothing for a white-out, because freemapper-print masks white-outs by its own assignment and a
+/// second mask would hide what that assignment shows. An app that does not mask them on its own calls this.
+pub fn white_out_clips(
+    course: &str,
+    event: &FittedEvent,
+    to_page: impl Fn(MapCoord) -> Pt,
+    frame: PaperBox,
+) -> WhiteOutClips {
+    let mut out = WhiteOutClips::default();
+    for special in &event.specials {
+        let Special::WhiteOut { rings, courses, .. } = special else {
+            continue;
+        };
+        if !applies(courses, course) {
+            continue;
+        }
+        for ring in rings.iter().filter(|r| r.len() >= 3) {
+            if out.clips.len() >= MAX_WHITE_OUTS {
+                out.cut = true;
+                return out;
+            }
+            let points: Vec<Pt> = ring.iter().map(|c| to_page(*c)).collect();
+            out.clips.push(MapClip::new(frame, [points], []));
+        }
+    }
+    out
+}
+
 /// Adds the shapes of `special` to `o` when it applies to `course`.
 fn special_shapes(
     special: &Special<MapCoord>,
@@ -647,7 +695,7 @@ fn special_shapes(
         } if applies(courses, course) && p.len() > 1 => {
             o.lower.push(symbols::line(path(p), s.line));
         }
-        // White-out becomes a mask in M4.
+        // A white-out is a mask, see [`white_out_clips`]; the kinds that follow have no overprint shape yet.
         _ => {}
     }
 }
@@ -1583,16 +1631,6 @@ mod tests {
     }
 
     #[test]
-    fn a_white_out_is_not_drawn_yet() {
-        let o = with_specials(vec![Special::WhiteOut {
-            id: None,
-            rings: square_ring(),
-            courses: all(),
-        }]);
-        assert_eq!(o, with_specials(Vec::new()));
-    }
-
-    #[test]
     fn a_hostile_hatch_stops_at_the_repeat_limit_and_says_so() {
         // 1000 mm square hatched every 0.002 mm would be 500 000 lines.
         let mut sz = sizes();
@@ -1622,5 +1660,121 @@ mod tests {
         assert!(o.cut);
         assert_eq!(o.upper.len(), MAX_REPEATS);
         assert!(!with_specials(Vec::new()).cut);
+    }
+
+    // --- White-out masks (core ADR 0054) ---
+
+    fn white_out(courses: CourseFilter, rings: Vec<Vec<MapCoord>>) -> Special<MapCoord> {
+        Special::WhiteOut {
+            id: None,
+            rings,
+            courses,
+        }
+    }
+
+    /// The frame of the white-out tests: the page from (-10, -10) to (100, 100) mm.
+    fn frame() -> PaperBox {
+        PaperBox {
+            min: (-10.0, -10.0),
+            max: (100.0, 100.0),
+        }
+    }
+
+    /// Whether the map shows at `p` (page mm) under `clips`: the nonzero winding of every clip's rings.
+    fn shows(clips: &[MapClip], (px, py): Pt) -> bool {
+        clips.iter().all(|c| {
+            let mut winding = 0;
+            for r in c.rings() {
+                for i in 0..r.len() {
+                    let (a, b) = (r[i], r[(i + 1) % r.len()]);
+                    let left = (b.0 - a.0) * (py - a.1) - (px - a.0) * (b.1 - a.1);
+                    if a.1 <= py && b.1 > py && left > 0.0 {
+                        winding += 1;
+                    } else if a.1 > py && b.1 <= py && left < 0.0 {
+                        winding -= 1;
+                    }
+                }
+            }
+            winding != 0
+        })
+    }
+
+    fn clips_of(course: &str, specials: Vec<Special<MapCoord>>) -> WhiteOutClips {
+        white_out_clips(course, &event(Vec::new(), specials), page, frame())
+    }
+
+    #[test]
+    fn a_white_out_hides_the_map_under_its_ring_and_only_there() {
+        let w = clips_of("Course A", vec![white_out(all(), square_ring())]);
+        assert!(!w.cut);
+        assert_eq!(w.clips.len(), 1);
+        // The ring runs from (0, 0) to (10, 10) mm on the page.
+        assert!(!shows(&w.clips, (5.0, 5.0)), "hidden inside");
+        assert!(shows(&w.clips, (15.0, 5.0)), "shown outside");
+        assert!(shows(&w.clips, (-5.0, -5.0)), "shown in the frame outside");
+    }
+
+    #[test]
+    fn a_white_out_belongs_only_to_the_courses_it_names() {
+        let only_b = || white_out(CourseFilter::Only(vec!["B".into()]), square_ring());
+        assert!(clips_of("Course A", vec![only_b()]).clips.is_empty());
+        assert_eq!(clips_of("B", vec![only_b()]).clips.len(), 1);
+        // A white-out that lists no course applies to none.
+        let none = white_out(CourseFilter::Only(Vec::new()), square_ring());
+        assert!(clips_of("B", vec![none]).clips.is_empty());
+    }
+
+    #[test]
+    fn every_white_out_and_every_ring_is_a_clip_of_its_own() {
+        // Two overlapping outlines in one clip would cancel each other where they cross; as two clips they
+        // hide the union.
+        let a = white_out(all(), square_ring());
+        let b = white_out(
+            all(),
+            vec![vec![
+                MapCoord::new(5_000, 5_000),
+                MapCoord::new(15_000, 5_000),
+                MapCoord::new(15_000, 15_000),
+                MapCoord::new(5_000, 15_000),
+            ]],
+        );
+        let w = clips_of("Course A", vec![a, b]);
+        assert_eq!(w.clips.len(), 2);
+        assert!(!shows(&w.clips, (7.0, 7.0)), "where they overlap");
+        assert!(!shows(&w.clips, (2.0, 2.0)) && !shows(&w.clips, (12.0, 12.0)));
+        // A ring of fewer than 3 points has no area.
+        let thin = white_out(
+            all(),
+            vec![vec![MapCoord::new(0, 0), MapCoord::new(1_000, 1_000)]],
+        );
+        assert!(clips_of("Course A", vec![thin]).clips.is_empty());
+    }
+
+    #[test]
+    fn the_clips_follow_the_page_transform() {
+        let event = event(Vec::new(), vec![white_out(all(), square_ring())]);
+        let w = white_out_clips("Course A", &event, half, frame());
+        // At half size the ring covers (0, 0) to (5, 5) mm.
+        assert!(!shows(&w.clips, (2.0, 2.0)));
+        assert!(shows(&w.clips, (7.0, 7.0)));
+    }
+
+    #[test]
+    fn white_outs_beyond_the_limit_are_left_out_and_reported() {
+        let many = (0..MAX_WHITE_OUTS + 3)
+            .map(|_| white_out(all(), square_ring()))
+            .collect();
+        let w = clips_of("Course A", many);
+        assert_eq!(w.clips.len(), MAX_WHITE_OUTS);
+        assert!(w.cut);
+    }
+
+    #[test]
+    fn the_overprint_itself_still_leaves_white_outs_alone() {
+        // freemapper-print masks white-outs itself, by its own assignment (`whiteout-<n>`); `overprint` must
+        // not hide anything a second time, so a white-out changes nothing in its result.
+        let plain = with_specials(Vec::new());
+        let with = with_specials(vec![white_out(all(), square_ring())]);
+        assert_eq!(plain, with);
     }
 }
