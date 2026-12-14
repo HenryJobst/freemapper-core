@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-14
+
 ### Added
 
 - `freemapper-web`: the signage look as an opt-in layer (ADR 0055). `suite/suite-signage.css` and `suite/icons/*.svg` are served below `/{token}/suite/`. Every rule applies only with `class="frame signage"` on `<body>`; without the class every page stays as it was, and so do `suite.css`, the token names and the blue. With the class, frame, controls, tree, dialogs and notices get the flat look with an orange accent and pictograms, light and dark.

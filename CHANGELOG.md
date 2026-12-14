@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.43.0] - 2026-12-14
+
 ### Hinzugefügt
 
 - `freemapper-web`: der Signage-Look als zuschaltbare Schicht (ADR 0055). `suite/suite-signage.css` und `suite/icons/*.svg` werden unter `/{token}/suite/` ausgeliefert. Alle Regeln gelten nur mit `class="frame signage"` am `<body>`; ohne die Klasse bleibt jede Seite wie bisher, auch `suite.css`, die Token-Namen und das Blau. Mit der Klasse bekommen Rahmen, Bedienelemente, Baum, Dialoge und Hinweise den flachen Look mit orangem Akzent und Piktogrammen, hell und dunkel.
