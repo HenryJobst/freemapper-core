@@ -7,6 +7,18 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-course`: `Special::RegistrationMark`, `OptionalCrossing`, `TemporaryConstruction`, `Image` and `Descriptions` are read and written from scratch and by patch; the reader no longer notes them (ADR 0054).
+- `freemapper-course`: `SpecialStyles` with `TextStyle`, `LineAppearance`, `LineKind` and `SpecialColor` hold font, box and colour of a text and the appearance of a line. `read_ppen_styled`, `write_ppen_styled` and `write_ppen_patch_styled` read and write them.
+- `freemapper-course`: a text special object can be written, from scratch and by patch.
+- `freemapper-render`: `overprint::white_out_clips`, `WhiteOutClips` and `MAX_WHITE_OUTS` make the masks of a course's white-outs. The caller adds them to `RenderedPage::map_clips`; `overprint` itself still draws nothing for a white-out.
+
+### Changed
+
+- `freemapper-course`: `Special` has five more variants. A program that matches it exhaustively needs a branch for each. `Special::Text` and `Special::Line` keep their fields.
+- `freemapper-course`: `read_ppen` returns the descriptions special as `Special::Descriptions` and no longer gives the note `special:descriptions ignored (layout decides)`; registration mark, optional crossing point, temporary construction and image no longer give `UnknownElement` notes either. `rectangle` and `ellipse` still do.
+
 ## [0.41.1] - 2026-12-09
 
 ### Changed

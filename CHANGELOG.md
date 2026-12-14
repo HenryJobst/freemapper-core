@@ -7,6 +7,18 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-course`: `Special::RegistrationMark`, `OptionalCrossing`, `TemporaryConstruction`, `Image` und `Descriptions` werden gelesen und geschrieben, neu und als Patch; der Leser meldet sie nicht mehr als unbekannt (ADR 0054).
+- `freemapper-course`: `SpecialStyles` mit `TextStyle`, `LineAppearance`, `LineKind` und `SpecialColor` hält Schrift, Rahmen und Farbe eines Textes und das Aussehen einer Linie. `read_ppen_styled`, `write_ppen_styled` und `write_ppen_patch_styled` lesen und schreiben sie.
+- `freemapper-course`: Ein Text als Sonderobjekt lässt sich schreiben, neu und als Patch.
+- `freemapper-render`: `overprint::white_out_clips`, `WhiteOutClips` und `MAX_WHITE_OUTS` bilden die Masken der Abdeckflächen einer Bahn. Der Aufrufer hängt sie an `RenderedPage::map_clips`; `overprint` selbst zeichnet für eine Abdeckfläche weiterhin nichts.
+
+### Geändert
+
+- `freemapper-course`: `Special` hat fünf Varianten mehr. Ein Programm, das es vollständig mit `match` abdeckt, braucht für jede einen Zweig. `Special::Text` und `Special::Line` behalten ihre Felder.
+- `freemapper-course`: `read_ppen` gibt das Beschreibungsfeld als `Special::Descriptions` zurück und meldet `special:descriptions ignored (layout decides)` nicht mehr; Passermarke, optionale Querung, temporäre Anlage und Bild erzeugen ebenfalls keine `UnknownElement`-Notiz mehr. `rectangle` und `ellipse` werden weiter gemeldet.
+
 ## [0.41.1] - 2026-12-09
 
 ### Geändert
