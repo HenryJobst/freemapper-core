@@ -557,15 +557,39 @@ pub struct WhiteOutClips {
 }
 
 /// The masks of the white-outs (`Special::WhiteOut`) that apply to `course`, in the frame `frame` (the page's
-/// `clip`). Not implemented yet.
+/// `clip`): one clip for each ring, so that overlapping areas hide the union, in the order of the event.
+/// `to_page` maps a map coordinate to page mm, as for [`overprint`]. A ring of fewer than 3 points has no area
+/// and gives no clip. At most [`MAX_WHITE_OUTS`] clips are made; [`WhiteOutClips::cut`] says when more applied.
+///
+/// A white-out hides the map and nothing else: the caller adds the clips to [`crate::page::RenderedPage::map_clips`],
+/// which the backends apply to the map primitives only, never to the overprint or the sheet layer, so the layer
+/// order is the one of a page without white-outs (core ADR 0054). [`overprint`] itself does not call this and
+/// draws nothing for a white-out, because freemapper-print masks white-outs by its own assignment and a
+/// second mask would hide what that assignment shows. An app that does not mask them on its own calls this.
 pub fn white_out_clips(
     course: &str,
     event: &FittedEvent,
     to_page: impl Fn(MapCoord) -> Pt,
     frame: PaperBox,
 ) -> WhiteOutClips {
-    let _ = (course, event, &to_page, frame);
-    WhiteOutClips::default()
+    let mut out = WhiteOutClips::default();
+    for special in &event.specials {
+        let Special::WhiteOut { rings, courses, .. } = special else {
+            continue;
+        };
+        if !applies(courses, course) {
+            continue;
+        }
+        for ring in rings.iter().filter(|r| r.len() >= 3) {
+            if out.clips.len() >= MAX_WHITE_OUTS {
+                out.cut = true;
+                return out;
+            }
+            let points: Vec<Pt> = ring.iter().map(|c| to_page(*c)).collect();
+            out.clips.push(MapClip::new(frame, [points], []));
+        }
+    }
+    out
 }
 
 /// Adds the shapes of `special` to `o` when it applies to `course`.
@@ -671,7 +695,7 @@ fn special_shapes(
         } if applies(courses, course) && p.len() > 1 => {
             o.lower.push(symbols::line(path(p), s.line));
         }
-        // White-out becomes a mask in M4.
+        // A white-out is a mask, see [`white_out_clips`]; the kinds that follow have no overprint shape yet.
         _ => {}
     }
 }
@@ -1607,16 +1631,6 @@ mod tests {
         };
         assert!(near(*size, 1.5));
         assert!(text("Water").lower.len() == base.lower.len());
-    }
-
-    #[test]
-    fn a_white_out_is_not_drawn_yet() {
-        let o = with_specials(vec![Special::WhiteOut {
-            id: None,
-            rings: square_ring(),
-            courses: all(),
-        }]);
-        assert_eq!(o, with_specials(Vec::new()));
     }
 
     #[test]
