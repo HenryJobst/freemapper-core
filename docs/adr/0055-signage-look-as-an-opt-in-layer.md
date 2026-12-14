@@ -17,6 +17,9 @@ through new core tags; the suite accent is freemapper's blue.
 - Every rule is scoped to `body.frame.signage` (tokens) or `.signage ...` (elements). A page without the class
   is unchanged. `suite.css`, its token names and its values (the blue accent) stay as they are. A test
   checks that every selector in the file starts with the class.
+- Setting the class takes the accent with it: `--accent`, `--on-accent`, `--sel` and `--bg` (and the other suite
+  tokens) get the orange and silver values. An app that sets the class and wants another accent, freemapper with
+  its blue for example, overrides those tokens in its own CSS, which loads after this file.
 - With the class, the file gives new values for the suite's tokens, adds the tokens `--surface --head --on-head
   --tile-warning --tile-info --tile-error --pick --field --radius` (only in this file), and styles the menu bar,
   status line, buttons, inputs, selects, toolbar, banner, tree and dialogs. `--app-name: "name"` puts the app's
