@@ -1557,7 +1557,7 @@ fn color_text(c: &SpecialColor, what: &str) -> Result<String, PpenWriteError> {
 /// a length that is a multiple of 4.
 fn base64_ok(data: &str, what: &str) -> Result<(), PpenWriteError> {
     let body = data.trim_end_matches('=');
-    let ok = data.len().is_multiple_of(4)
+    let ok = data.len() & 3 == 0
         && data.len() - body.len() <= 2
         && body
             .bytes()
