@@ -1612,7 +1612,16 @@ fn patch_changes_adds_and_removes_the_score_column() {
     let base = fixture("score-points.ppen");
     let mut ev = read(&base);
     // The same event patches to the same text: column A is the default and writes nothing.
-    assert!(!patch(&base, &ev).text.contains("score-column"));
+    assert_eq!(
+        patch(&base, &ev).text,
+        base,
+        "an unchanged score course is left alone"
+    );
+    // The model's column of a normal course means nothing, so it does not rewrite the course either.
+    let normal = base.replace("kind=\"score\"", "kind=\"normal\"");
+    let mut other = read(&normal);
+    other.courses[0].score_column = ScoreColumn::B;
+    assert_eq!(patch(&normal, &other).text, normal);
     ev.courses[0].score_column = ScoreColumn::H;
     let w = patch(&base, &ev);
     assert!(w.text.contains("score-column=\"H\""), "{}", w.text);
