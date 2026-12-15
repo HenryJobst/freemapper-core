@@ -65,3 +65,4 @@ status to `Superseded by NNNN`.
 | [0054](0054-special-objects-of-the-purple-pen-parity-s3b.md) | More special objects, the look of texts and lines, and white-out masks | Accepted | 2026-12-14 |
 | [0055](0055-signage-look-as-an-opt-in-layer.md) | The signage look as an opt-in layer of the suite frame | Accepted | 2026-12-14 |
 | [0056](0056-score-points-of-a-stop.md) | Score points of a stop | Accepted | 2026-12-15 |
+| [0057](0057-leg-flagged-in-part-in-the-overprint.md) | The course overprint draws a leg flagged in part | Accepted | 2026-12-15 |

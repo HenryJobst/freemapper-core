@@ -7,6 +7,10 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-render`: Die Bahnüberdruckung zeichnet eine teilweise ausgeflaggte Strecke (`Leg::flag_part`, `beginning-part` oder `end-part`): der geflaggte Teil gestrichelt wie eine Pflichtstrecke, der Rest als durchgezogene Linie (ADR 0057). Der Kartenwechselpunkt in der Streckenmitte wird noch nicht gezeichnet.
+
 ## [0.44.0] - 2026-12-15
 
 ### Hinzugefügt
