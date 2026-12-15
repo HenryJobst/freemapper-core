@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-15
+
 ### Added
 
 - `freemapper-course`: `Stop::points` holds the score of a control in a score course (Purple Pen `course-control/@points`). The `.ppen` reader fills it, and the writer and the patch write it, only when it is set (ADR 0055). `Stop` derives `Default`.
