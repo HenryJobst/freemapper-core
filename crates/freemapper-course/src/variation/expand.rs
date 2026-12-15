@@ -87,6 +87,7 @@ impl VariationCourse {
             load: self.load,
             hide_from_reports: self.hide_from_reports,
             first_control_number: self.first_control_number,
+            score_column: self.score_column,
         })
     }
 

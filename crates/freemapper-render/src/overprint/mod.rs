@@ -162,11 +162,33 @@ fn numbered(kind: ControlKind, control: &Control<MapCoord>) -> bool {
         || (kind == ControlKind::MapExchange && control.kind == ControlKind::Control)
 }
 
+/// How the number of a score control reads on the map: its code, or the code with the control's points behind it.
+/// A control without points (`Stop::points` none or 0) always shows its code alone; a normal course ignores it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScoreLabelStyle {
+    /// `33`, as Purple Pen labels a score course by code.
+    #[default]
+    Code,
+    /// `33-5`.
+    CodeDashPoints,
+    /// `33(5)`.
+    CodeParenthesesPoints,
+}
+
 /// The numbered stops of `course` with their control and text: a normal course counts its controls from
 /// `Course::first_control_number` (1 unless the file says otherwise), a score course shows the control codes.
 pub fn labels<'a>(
     course: &'a Course<MapCoord>,
     event: &'a FittedEvent,
+) -> Vec<(usize, &'a Control<MapCoord>, String)> {
+    labels_styled(course, event, ScoreLabelStyle::Code)
+}
+
+/// [`labels`] with the points of a score control behind its code as `style` says.
+pub fn labels_styled<'a>(
+    course: &'a Course<MapCoord>,
+    event: &'a FittedEvent,
+    style: ScoreLabelStyle,
 ) -> Vec<(usize, &'a Control<MapCoord>, String)> {
     let controls: HashMap<&str, &Control<MapCoord>> = event
         .controls
@@ -183,7 +205,13 @@ pub fn labels<'a>(
         }
         let text = match course.kind {
             CourseKind::Normal => (out.len() + course.first_control_number as usize).to_string(),
-            CourseKind::Score => control.code.clone(),
+            CourseKind::Score => match (style, stop.points.filter(|p| *p > 0)) {
+                (ScoreLabelStyle::CodeDashPoints, Some(p)) => format!("{}-{p}", control.code),
+                (ScoreLabelStyle::CodeParenthesesPoints, Some(p)) => {
+                    format!("{}({p})", control.code)
+                }
+                _ => control.code.clone(),
+            },
         };
         out.push((i, *control, text));
     }
@@ -405,6 +433,27 @@ pub fn overprint(
     sizes: &CourseSymbolSizes,
     course_factor: f64,
 ) -> Overprint {
+    overprint_styled(
+        course,
+        event,
+        numbers,
+        to_page,
+        sizes,
+        course_factor,
+        ScoreLabelStyle::Code,
+    )
+}
+
+/// [`overprint`] with the numbers of a score course written as `style` says. `numbers` still match by control code.
+pub fn overprint_styled(
+    course: &Course<MapCoord>,
+    event: &FittedEvent,
+    numbers: &[(String, Pt)],
+    to_page: impl Fn(MapCoord) -> Pt,
+    sizes: &CourseSymbolSizes,
+    course_factor: f64,
+    style: ScoreLabelStyle,
+) -> Overprint {
     let s = Scaled::new(sizes, course_factor);
     // The geometry factor, from the transform itself: page mm per map mm.
     let geometry = symbols::dist(
@@ -554,7 +603,7 @@ pub fn overprint(
     }
 
     let mut used = vec![false; numbers.len()];
-    for (_, control, text) in labels(course, event) {
+    for (_, control, text) in labels_styled(course, event, style) {
         let found = numbers
             .iter()
             .enumerate()
@@ -813,6 +862,7 @@ mod tests {
             load: None,
             hide_from_reports: false,
             first_control_number: 1,
+            score_column: freemapper_course::ScoreColumn::A,
         }
     }
 
@@ -1054,6 +1104,50 @@ mod tests {
         let mut score = course(CourseKind::Score, &["31", "32"]);
         score.first_control_number = 5;
         assert_eq!(texts(&score), ["31", "32"]);
+    }
+
+    #[test]
+    fn a_score_control_with_points_shows_them_behind_its_code_as_the_style_says() {
+        let event = square();
+        let mut c = course(CourseKind::Score, &["31", "32", "99", "31"]);
+        c.stops[0].points = Some(5);
+        c.stops[1].points = Some(0);
+        let text = |c: &Course<MapCoord>, style| -> Vec<String> {
+            labels_styled(c, &event, style)
+                .into_iter()
+                .map(|l| l.2)
+                .collect()
+        };
+        assert_eq!(text(&c, ScoreLabelStyle::Code), ["31", "32", "31"]);
+        assert_eq!(
+            text(&c, ScoreLabelStyle::CodeDashPoints),
+            ["31-5", "32", "31"],
+            "no points and 0 points keep the code"
+        );
+        assert_eq!(
+            text(&c, ScoreLabelStyle::CodeParenthesesPoints),
+            ["31(5)", "32", "31"]
+        );
+        // A normal course ignores the style.
+        let mut normal = course(CourseKind::Normal, &["31", "32"]);
+        normal.stops[0].points = Some(5);
+        assert_eq!(text(&normal, ScoreLabelStyle::CodeDashPoints), ["1", "2"]);
+        // The overprint puts the longer text where `numbers` says.
+        let numbers = [("31".to_string(), (10.0, 20.0))];
+        let o = overprint_styled(
+            &c,
+            &event,
+            &numbers,
+            page,
+            &sizes(),
+            1.0,
+            ScoreLabelStyle::CodeDashPoints,
+        );
+        assert!(
+            texts(&o.upper).iter().any(|t| t.0 == "31-5"),
+            "{:?}",
+            texts(&o.upper)
+        );
     }
 
     #[test]

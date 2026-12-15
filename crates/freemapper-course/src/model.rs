@@ -139,6 +139,7 @@ impl<P> CourseEvent<P> {
                     load: c.load,
                     hide_from_reports: c.hide_from_reports,
                     first_control_number: c.first_control_number,
+                    score_column: c.score_column,
                 })
                 .collect(),
             specials: self
@@ -224,8 +225,9 @@ pub struct Control<P> {
     pub description: Option<Description>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CourseKind {
+    #[default]
     Normal,
     Score,
 }
@@ -260,6 +262,49 @@ pub struct Course<P> {
     /// The number the course's first control carries (`first/@control-number`); 1 for a normal course. The
     /// numbers of the following controls count on from it.
     pub first_control_number: u32,
+    /// The description column that shows the points of a score course's controls (`options/@score-column`).
+    /// [`ScoreColumn::A`] for a normal course and for a file that names none.
+    pub score_column: ScoreColumn,
+}
+
+/// The description column that holds the points of a control in a score course, as Purple Pen's
+/// `options/@score-column` names it. Purple Pen puts the points as text in that box of the control's row, in place
+/// of what the box held: column B replaces the code, column H the extra text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScoreColumn {
+    /// Column A (box 0), where Purple Pen shows the points unless the course says otherwise.
+    #[default]
+    A,
+    /// Column B (box 1), the control code's box.
+    B,
+    /// Column H (box 7).
+    H,
+    /// No points in the description.
+    None,
+}
+
+impl<P> Default for Course<P> {
+    /// An empty normal course that counts its controls from 1. Build a course as `Course { name, ..Default::default() }`
+    /// so that a field added later does not break the literal.
+    fn default() -> Self {
+        Course {
+            id: None,
+            name: String::new(),
+            family: None,
+            kind: CourseKind::Normal,
+            legs: Vec::new(),
+            stops: Vec::new(),
+            climb_m: None,
+            length_m: None,
+            print_scale_hint: None,
+            course_obj_ratio: None,
+            secondary_title: None,
+            load: None,
+            hide_from_reports: false,
+            first_control_number: 1,
+            score_column: ScoreColumn::A,
+        }
+    }
 }
 
 /// One visit of a control in a course.
@@ -1049,6 +1094,7 @@ mod tests {
                 load: Some(120),
                 hide_from_reports: true,
                 first_control_number: 5,
+                score_column: ScoreColumn::A,
             }],
             specials: every_special(),
             source: CourseSource {

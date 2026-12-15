@@ -100,6 +100,7 @@ fn course(name: &str, stops: &[&str], print_scale: Option<u32>) -> Course<RawPoi
         load: None,
         hide_from_reports: false,
         first_control_number: 1,
+        score_column: freemapper_course::ScoreColumn::A,
     }
 }
 
@@ -1603,4 +1604,31 @@ fn patch_changes_adds_and_removes_score_points() {
         w.text
             .contains("<course-control id=\"4\" control=\"4\" points=\"30\">")
     );
+}
+
+#[test]
+fn patch_changes_adds_and_removes_the_score_column() {
+    use freemapper_course::ScoreColumn;
+    let base = fixture("score-points.ppen");
+    let mut ev = read(&base);
+    // The same event patches to the same text: column A is the default and writes nothing.
+    assert_eq!(
+        patch(&base, &ev).text,
+        base,
+        "an unchanged score course is left alone"
+    );
+    // The model's column of a normal course means nothing, so it does not rewrite the course either.
+    let normal = base.replace("kind=\"score\"", "kind=\"normal\"");
+    let mut other = read(&normal);
+    other.courses[0].score_column = ScoreColumn::B;
+    assert_eq!(patch(&normal, &other).text, normal);
+    ev.courses[0].score_column = ScoreColumn::H;
+    let w = patch(&base, &ev);
+    assert!(w.text.contains("score-column=\"H\""), "{}", w.text);
+    assert_eq!(read(&w.text).courses[0].score_column, ScoreColumn::H);
+    // Back to A takes the attribute out again.
+    let mut back = read(&w.text);
+    back.courses[0].score_column = ScoreColumn::A;
+    let w2 = patch(&w.text, &back);
+    assert!(!w2.text.contains("score-column"), "{}", w2.text);
 }

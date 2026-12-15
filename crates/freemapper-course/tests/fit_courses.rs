@@ -115,6 +115,7 @@ fn event(controls: Vec<Control<RawPoint>>) -> RawEvent {
             load: None,
             hide_from_reports: false,
             first_control_number: 1,
+            score_column: freemapper_course::ScoreColumn::A,
         }],
         controls,
         specials: Vec::new(),
