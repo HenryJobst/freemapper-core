@@ -7,6 +7,15 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-course`: `Course::score_column` (`ScoreColumn`: `A`, `B`, `H`, `None`) hält Purple Pens `options/@score-column`, die Spalte der Beschreibung, in der die Punkte einer Score-Bahn stehen. Der `.ppen`-Leser füllt es, Schreiber und Patch schreiben es nur, wenn es nicht `A` ist (ADR 0058). `Course` und `CourseKind` haben `Default`.
+- `freemapper-render`: `overprint::ScoreLabelStyle`, `labels_styled` und `overprint_styled` schreiben die Nummer eines Score-Postens als `33-5` oder `33(5)`; `labels` und `overprint` bleiben unverändert.
+
+### Geändert
+
+- Bruch: Ein Struct-Literal von `Course` nennt `score_column` oder endet mit `..Default::default()`.
+
 ## [0.45.0] - 2026-12-15
 
 ### Hinzugefügt

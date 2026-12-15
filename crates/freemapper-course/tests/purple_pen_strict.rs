@@ -1411,6 +1411,7 @@ fn course(name: &str, kind: CourseKind, stops: &[&str]) -> Course<RawPoint> {
         load: None,
         hide_from_reports: false,
         first_control_number: 1,
+        score_column: freemapper_course::ScoreColumn::A,
     }
 }
 

@@ -305,6 +305,7 @@ struct PCourse {
     load: Option<u32>,
     hide_from_reports: bool,
     first_number: u32,
+    score_column: ScoreColumn,
 }
 
 struct PCc {
@@ -773,6 +774,7 @@ fn build_variation_course(
         load: pc.load,
         hide_from_reports: pc.hide_from_reports,
         first_control_number: pc.first_number,
+        score_column: pc.score_column,
         course_obj_ratio: Some(ratio),
         nodes,
         splits,
@@ -951,6 +953,7 @@ impl State {
                     load: None,
                     hide_from_reports: false,
                     first_number: 1,
+                    score_column: ScoreColumn::A,
                 });
             }
             ("course", "first") => {
@@ -991,7 +994,17 @@ impl State {
                 // A negative load means none set (`Course.load` is -1 then); a load past `u32` is no load.
                 let load = int(e, "load", "options")?.and_then(|n| u32::try_from(n).ok());
                 let hide = boolean(e, "hide-from-reports", "options")?;
+                // Score courses only; anything but A, B, H or none is column A (`ReadScoreColumnAttribute`).
+                let score_column = match attr(e, "score-column")?.as_deref().map(str::trim) {
+                    Some(t) if t.eq_ignore_ascii_case("b") => ScoreColumn::B,
+                    Some(t) if t.eq_ignore_ascii_case("h") => ScoreColumn::H,
+                    Some(t) if t.eq_ignore_ascii_case("none") => ScoreColumn::None,
+                    _ => ScoreColumn::A,
+                };
                 if let Some(c) = self.course.as_mut() {
+                    if c.kind == CourseKind::Score {
+                        c.score_column = score_column;
+                    }
                     c.print_scale = print_scale;
                     c.climb = climb;
                     c.length = length;
@@ -1582,6 +1595,7 @@ impl State {
                 load: pc.load,
                 hide_from_reports: pc.hide_from_reports,
                 first_control_number: pc.first_number,
+                score_column: pc.score_column,
             });
         }
 

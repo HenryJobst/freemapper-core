@@ -1707,6 +1707,8 @@ impl<'a> Patch<'a> {
             let same_first = same_first_id && same_number;
             let same_load = pc.load == ec.load;
             let same_hide = pc.hide_from_reports == ec.hide_from_reports;
+            let same_score_column =
+                ec.kind != CourseKind::Score || pc.score_column == ec.score_column;
             // Without `options/@print-scale` (or a hint) the scale is Purple Pen's default.
             let default_scale = DEFAULT_PRINT_SCALE as u32;
             let same_scale = pc.print_scale.map_or(Some(default_scale), scale)
@@ -1717,8 +1719,13 @@ impl<'a> Patch<'a> {
             // A base `<options>` without `description-kind` (as the 0.4.0 writer wrote it) does not load in
             // Purple Pen, so it is repaired even when nothing else changed.
             let repair = options_lack_description_kind(v.text, v.object(obj))?;
-            let same_options =
-                same_scale && same_climb && same_length && same_load && same_hide && !repair;
+            let same_options = same_scale
+                && same_climb
+                && same_length
+                && same_load
+                && same_hide
+                && same_score_column
+                && !repair;
             if !(same_kind && same_name && same_title && same_first && same_order && same_options) {
                 let full = course_element(ec, id, order, first)?;
                 let mut m = Merge::object(v.text, v.object(obj));
@@ -1775,6 +1782,7 @@ impl<'a> Patch<'a> {
                         s.attr("load", same_load, get("load"));
                         s.attr("course-length", same_length, get("course-length"));
                         s.attr("hide-from-reports", same_hide, get("hide-from-reports"));
+                        s.attr("score-column", same_score_column, get("score-column"));
                         // `description-kind` is required as well: the base's value stays, and one is
                         // added where the base lacks it (Purple Pen reads an empty value as missing).
                         let has_kind = s

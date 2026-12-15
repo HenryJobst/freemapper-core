@@ -240,6 +240,7 @@ impl State {
                         load: None,
                         hide_from_reports: false,
                         first_control_number: 1,
+                        score_column: ScoreColumn::A,
                     },
                     alternatives: false,
                 });

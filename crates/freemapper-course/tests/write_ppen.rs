@@ -945,6 +945,7 @@ fn limits_are_checked_first() {
             load: None,
             hide_from_reports: false,
             first_control_number: 1,
+            score_column: freemapper_course::ScoreColumn::A,
         })
         .collect();
     let ev: RawEvent = CourseEvent {
@@ -1154,4 +1155,32 @@ fn a_course_without_points_writes_no_points_attribute() {
         let text = write(name, &ev).unwrap();
         assert!(!text.contains("points="), "{name}");
     }
+}
+
+#[test]
+fn a_score_course_writes_its_score_column_only_when_it_is_not_a() {
+    use freemapper_course::ScoreColumn;
+    let mut ev = read("score-points.ppen");
+    let text = write("score-points.ppen", &ev).unwrap();
+    assert!(!text.contains("score-column"), "{text}");
+    for (column, word) in [
+        (ScoreColumn::B, "B"),
+        (ScoreColumn::H, "H"),
+        (ScoreColumn::None, "none"),
+    ] {
+        ev.courses[0].score_column = column;
+        let text = write("score-points.ppen", &ev).unwrap();
+        assert!(text.contains(&format!("score-column=\"{word}\"")), "{text}");
+        assert_eq!(
+            freemapper_course::read_ppen(text.as_bytes())
+                .unwrap()
+                .courses[0]
+                .score_column,
+            column
+        );
+    }
+    // A normal course has no score column to write.
+    ev.courses[0].kind = freemapper_course::CourseKind::Normal;
+    let text = write("score-points.ppen", &ev).unwrap();
+    assert!(!text.contains("score-column"), "{text}");
 }

@@ -171,6 +171,7 @@ pub struct VariationCourse {
     pub(crate) load: Option<u32>,
     pub(crate) hide_from_reports: bool,
     pub(crate) first_control_number: u32,
+    pub(crate) score_column: crate::ScoreColumn,
     pub(crate) course_obj_ratio: Option<f64>,
     /// Node 0 is the first course-control of the course.
     pub(crate) nodes: Vec<Node>,

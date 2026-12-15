@@ -43,8 +43,8 @@ pub use model::FittedEvent;
 pub use model::{
     Control, ControlKind, Course, CourseEvent, CourseFilter, CourseKind, CourseNote, CourseSource,
     Description, ItemScaling, Leg, LegFlagKind, LegFlagPart, LineAppearance, LineKind,
-    NumberPlacement, RawEvent, RawPoint, SourceFormat, Special, SpecialColor, SpecialStyles, Stop,
-    TextStyle,
+    NumberPlacement, RawEvent, RawPoint, ScoreColumn, SourceFormat, Special, SpecialColor,
+    SpecialStyles, Stop, TextStyle,
 };
 pub use number_offset::{offset_from_placement, placement_from_offset};
 pub use ppen::write::{

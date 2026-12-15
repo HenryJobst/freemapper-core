@@ -1207,6 +1207,15 @@ fn course_element(
     if c.hide_from_reports {
         options.push(("hide-from-reports", "true".into()));
     }
+    // Only a score course has the attribute, and column A is what a file without it means.
+    if c.kind == CourseKind::Score {
+        match c.score_column {
+            ScoreColumn::A => {}
+            ScoreColumn::B => options.push(("score-column", "B".into())),
+            ScoreColumn::H => options.push(("score-column", "H".into())),
+            ScoreColumn::None => options.push(("score-column", "none".into())),
+        }
+    }
     if c.print_scale_hint.is_some() || options.len() > 1 {
         // Required too (`EventDBUtil.ReadDescriptionKindAttribute` has no default); the model keeps no
         // description kind, and symbols is what Purple Pen gives a new course.

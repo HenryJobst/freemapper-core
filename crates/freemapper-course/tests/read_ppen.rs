@@ -1539,3 +1539,41 @@ fn score_points_are_read_into_the_stops() {
         );
     }
 }
+
+#[test]
+fn the_score_column_is_read_for_score_courses_only() {
+    use freemapper_course::ScoreColumn;
+    let path = format!(
+        "{}/tests/fixtures/courses/ppen/score-points.ppen",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let base = String::from_utf8(std::fs::read(path).unwrap()).unwrap();
+    let plain = "<options print-scale=\"10000\" description-kind=\"symbols\" />";
+    assert!(base.contains(plain));
+    let column = |attr: &str| {
+        let text = base.replace(
+            plain,
+            &format!("<options print-scale=\"10000\" {attr} description-kind=\"symbols\" />"),
+        );
+        read_ppen(text.as_bytes()).unwrap().courses[0].score_column
+    };
+    // No attribute and an unknown value are column A, as `ReadScoreColumnAttribute` says.
+    assert_eq!(
+        read_ppen(base.as_bytes()).unwrap().courses[0].score_column,
+        ScoreColumn::A
+    );
+    assert_eq!(column("score-column=\"A\""), ScoreColumn::A);
+    assert_eq!(column("score-column=\"B\""), ScoreColumn::B);
+    assert_eq!(column("score-column=\"h\""), ScoreColumn::H);
+    assert_eq!(column("score-column=\"none\""), ScoreColumn::None);
+    assert_eq!(column("score-column=\"Z\""), ScoreColumn::A);
+    // A normal course keeps column A whatever the attribute says.
+    let normal = base.replace("kind=\"score\"", "kind=\"normal\"").replace(
+        plain,
+        "<options print-scale=\"10000\" score-column=\"B\" description-kind=\"symbols\" />",
+    );
+    assert_eq!(
+        read_ppen(normal.as_bytes()).unwrap().courses[0].score_column,
+        ScoreColumn::A
+    );
+}
