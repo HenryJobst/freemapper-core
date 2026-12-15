@@ -1273,11 +1273,12 @@ fn assert_refused(what: &str, text: &str, needle: &str) {
 // Inputs.
 // ---------------------------------------------------------------------------------------------------------
 
-const FIXTURES: [&str; 4] = [
+const FIXTURES: [&str; 5] = [
     "lincoln-park.ppen",
     "overlapper.ppen",
     "sampleevent8.ppen",
     "course-data.ppen",
+    "score-points.ppen",
 ];
 
 fn fixture(name: &str) -> String {
@@ -1311,7 +1312,7 @@ fn options_for(name: &str) -> ScratchOptions {
             },
             DescriptionStandard::Iof2004,
         ),
-        "overlapper.ppen" | "course-data.ppen" => {
+        "overlapper.ppen" | "course-data.ppen" | "score-points.ppen" => {
             options(PpenMap::None, DescriptionStandard::Iof2004)
         }
         "sampleevent8.ppen" => options(PpenMap::None, DescriptionStandard::Iof2018),

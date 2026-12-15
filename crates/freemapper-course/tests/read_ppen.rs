@@ -942,12 +942,16 @@ fn numbering_labels_and_points_noted() {
         );
     let ev = read_ppen(&ppen(&body)).unwrap();
     assert_eq!(ev.courses[0].first_control_number, 5);
-    for n in ["course:label-kind", "course-control:points"] {
-        assert!(
-            ev.notes.contains(&CourseNote::UnknownElement(n.into())),
-            "{n}"
-        );
-    }
+    assert!(
+        ev.notes
+            .contains(&CourseNote::UnknownElement("course:label-kind".into()))
+    );
+    // Points are in the model now (`Stop::points`), so they give no note.
+    assert!(
+        !ev.notes
+            .contains(&CourseNote::UnknownElement("course-control:points".into()))
+    );
+    assert_eq!(ev.courses[0].stops[1].points, Some(30));
     // The defaults give no note: sequence for a normal course, code for a score course.
     let plain = TWO.replace(
         "<first course-control=\"1\"/>",
@@ -1501,4 +1505,33 @@ fn a_flag_part_without_its_point_is_noted() {
         ev.notes
             .contains(&CourseNote::UnknownElement("leg flagging end-part".into()))
     );
+}
+
+#[test]
+fn score_points_are_read_into_the_stops() {
+    let path = format!(
+        "{}/tests/fixtures/courses/ppen/score-points.ppen",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let ev = read_ppen(&std::fs::read(path).unwrap()).unwrap();
+    let points: Vec<Option<u32>> = ev.courses[0].stops.iter().map(|s| s.points).collect();
+    // `points="0"` and no attribute both mean none.
+    assert_eq!(
+        points,
+        vec![None, Some(10), Some(20), Some(30), None, None]
+    );
+    assert!(
+        !ev.notes
+            .iter()
+            .any(|n| matches!(n, CourseNote::UnknownElement(s) if s.contains("points"))),
+        "{:?}",
+        ev.notes
+    );
+    // A negative value is no score; it reads as none.
+    let negative = TWO.replace(
+        "<course-control id=\"2\" control=\"2\"/>",
+        "<course-control id=\"2\" control=\"2\" points=\"-5\"/>",
+    );
+    let ev = read_ppen(&ppen(&negative)).unwrap();
+    assert_eq!(ev.courses[0].stops[1].points, None);
 }

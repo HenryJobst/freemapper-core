@@ -1,0 +1,56 @@
+<course-scribe-event>
+  <event id="1">
+    <title>Score points</title>
+    <map kind="none" scale="10000" />
+    <all-controls print-scale="10000" description-kind="symbols" />
+    <numbering start="31" disallow-invertible="false" />
+    <punch-card rows="3" columns="8" left-to-right="true" top-to-bottom="false" />
+    <course-appearance />
+    <descriptions lang="en" />
+  </event>
+  <control id="1" kind="start">
+    <location x="10" y="10" />
+  </control>
+  <control id="2" kind="normal">
+    <code>31</code>
+    <location x="40" y="20" />
+  </control>
+  <control id="3" kind="normal">
+    <code>32</code>
+    <location x="80" y="30" />
+  </control>
+  <control id="4" kind="normal">
+    <code>33</code>
+    <location x="120" y="20" />
+  </control>
+  <control id="5" kind="normal">
+    <code>34</code>
+    <location x="150" y="50" />
+  </control>
+  <control id="6" kind="finish">
+    <location x="170" y="60" />
+    <description box="all" iof-2004-ref="14.3" />
+  </control>
+  <course id="1" kind="score" order="1">
+    <name>Score</name>
+    <labels label-kind="code" />
+    <first course-control="1" />
+    <options print-scale="10000" description-kind="symbols" />
+  </course>
+  <course-control id="1" control="1">
+    <next course-control="2" />
+  </course-control>
+  <course-control id="2" control="2" points="10">
+    <next course-control="3" />
+  </course-control>
+  <course-control id="3" control="3" points="20">
+    <next course-control="4" />
+  </course-control>
+  <course-control id="4" control="4" points="30">
+    <next course-control="5" />
+  </course-control>
+  <course-control id="5" control="5" points="0">
+    <next course-control="6" />
+  </course-control>
+  <course-control id="6" control="6" />
+</course-scribe-event>
