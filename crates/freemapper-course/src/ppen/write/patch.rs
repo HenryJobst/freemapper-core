@@ -1707,8 +1707,8 @@ impl<'a> Patch<'a> {
             let same_first = same_first_id && same_number;
             let same_load = pc.load == ec.load;
             let same_hide = pc.hide_from_reports == ec.hide_from_reports;
-            let same_score_column =
-                ec.kind != CourseKind::Score || pc.score_column == ec.score_column;
+            // A normal course's column means nothing and writes nothing, so a difference there rewrites the same text.
+            let same_score_column = pc.score_column == ec.score_column;
             // Without `options/@print-scale` (or a hint) the scale is Purple Pen's default.
             let default_scale = DEFAULT_PRINT_SCALE as u32;
             let same_scale = pc.print_scale.map_or(Some(default_scale), scale)
