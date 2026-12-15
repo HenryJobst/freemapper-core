@@ -1,4 +1,4 @@
-# 0055. Score points of a stop
+# 0056. Score points of a stop
 
 Date: 2026-12-15
 Status: Accepted
