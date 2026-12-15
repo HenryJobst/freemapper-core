@@ -1224,7 +1224,7 @@ fn course_element(
     ))
 }
 
-/// `<course-control>`: id, control, map exchange and flip; next and number location. `exchange` says that the
+/// `<course-control>`: id, control, map exchange and flip, points; next and number location. `exchange` says that the
 /// stop is a map exchange (see [`exchange`]), the only place a map flip can be.
 fn course_control_element(
     id: u32,
@@ -1239,6 +1239,9 @@ fn course_control_element(
         if stop.map_flip {
             attrs.push(("map-flip", "true".into()));
         }
+    }
+    if let Some(p) = stop.points {
+        attrs.push(("points", p.to_string()));
     }
     let mut kids = Vec::new();
     if let Some(n) = next {

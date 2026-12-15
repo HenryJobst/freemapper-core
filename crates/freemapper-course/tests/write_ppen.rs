@@ -14,11 +14,12 @@ use freemapper_course::{
     read_ppen, write_ppen,
 };
 
-const FIXTURES: [&str; 4] = [
+const FIXTURES: [&str; 5] = [
     "lincoln-park.ppen",
     "overlapper.ppen",
     "sampleevent8.ppen",
     "course-data.ppen",
+    "score-points.ppen",
 ];
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -43,7 +44,9 @@ fn options_for(name: &str) -> ScratchOptions {
             },
             DescriptionStandard::Iof2004,
         ),
-        "overlapper.ppen" | "course-data.ppen" => (PpenMap::None, DescriptionStandard::Iof2004),
+        "overlapper.ppen" | "course-data.ppen" | "score-points.ppen" => {
+            (PpenMap::None, DescriptionStandard::Iof2004)
+        }
         "sampleevent8.ppen" => (PpenMap::None, DescriptionStandard::Iof2018),
         other => panic!("no options for {other}"),
     };
@@ -924,6 +927,7 @@ fn limits_are_checked_first() {
         number_text_at: None,
         circle_gaps: vec![],
         map_flip: false,
+        points: None,
     };
     let courses = (0..300)
         .map(|i| Course {
@@ -1116,4 +1120,38 @@ fn a_first_control_number_of_zero_is_refused() {
         write("course-data.ppen", &ev),
         Err(PpenWriteError::Invalid(_))
     ));
+}
+
+#[test]
+fn score_points_are_written_and_read_back() {
+    let name = "score-points.ppen";
+    let ev = read(name);
+    let text = write(name, &ev).unwrap();
+    let back = read_ppen(text.as_bytes()).unwrap();
+    let points = |e: &RawEvent| -> Vec<Option<u32>> {
+        e.courses[0].stops.iter().map(|s| s.points).collect()
+    };
+    assert_eq!(
+        points(&back),
+        vec![None, Some(10), Some(20), Some(30), None, None]
+    );
+    for p in [10, 20, 30] {
+        assert!(text.contains(&format!("points=\"{p}\"")), "{text}");
+    }
+    // Only the three stops with points carry the attribute.
+    assert_eq!(text.matches("points=").count(), 3, "{text}");
+}
+
+#[test]
+fn a_course_without_points_writes_no_points_attribute() {
+    for name in ["lincoln-park.ppen", "overlapper.ppen", "course-data.ppen"] {
+        let ev = read(name);
+        assert!(
+            ev.courses
+                .iter()
+                .all(|c| c.stops.iter().all(|s| s.points.is_none()))
+        );
+        let text = write(name, &ev).unwrap();
+        assert!(!text.contains("points="), "{name}");
+    }
 }

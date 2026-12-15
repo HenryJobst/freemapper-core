@@ -758,6 +758,7 @@ mod tests {
             number_text_at: None,
             circle_gaps: Vec::new(),
             map_flip: false,
+            points: None,
         }
     }
 

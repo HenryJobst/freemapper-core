@@ -1833,10 +1833,12 @@ impl<'a> Patch<'a> {
             let same_control = pcc.control == i64::from(control);
             let same_exchange = pcc.map_exchange == exchange;
             let same_flip = (pcc.map_flip && pcc.map_exchange) == stop.map_flip;
+            let same_points = pcc.points == stop.points;
             let same_next = pcc.next == next.map(i64::from);
             let same_number = pcc.number_at.map(|o| (bits(o.dx_mm), bits(o.dy_mm)))
                 == stop.number_text_at.map(|o| (bits(o.dx_mm), bits(o.dy_mm)));
-            if same_control && same_exchange && same_flip && same_next && same_number {
+            if same_control && same_exchange && same_flip && same_points && same_next && same_number
+            {
                 continue;
             }
             let full = course_control_element(id, control, stop, exchange, next)?;
@@ -1849,6 +1851,7 @@ impl<'a> Patch<'a> {
                 attr_of(&full, "map-exchange"),
             );
             m.attr("map-flip", same_flip, attr_of(&full, "map-flip"));
+            m.attr("points", same_points, attr_of(&full, "points"));
             let mut kids = Kids::of(full);
             m.kids(&["next"], same_next, kids.take("next"));
             m.kids(

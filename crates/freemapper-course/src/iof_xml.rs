@@ -395,6 +395,7 @@ impl State {
                         number_text_at: cc.text_at,
                         circle_gaps: Vec::new(),
                         map_flip: false,
+                        points: None,
                     });
                 }
             }
