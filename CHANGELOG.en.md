@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-15
+
 ### Added
 
 - `freemapper-course`: `Course::score_column` (`ScoreColumn`: `A`, `B`, `H`, `None`) holds Purple Pen's `options/@score-column`, the description column that shows the points of a score course. The `.ppen` reader fills it, the writer and the patch write it only when it is not `A` (ADR 0058). `Course` and `CourseKind` derive or implement `Default`.

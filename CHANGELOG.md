@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.46.0] - 2026-12-15
+
 ### Hinzugefügt
 
 - `freemapper-course`: `Course::score_column` (`ScoreColumn`: `A`, `B`, `H`, `None`) hält Purple Pens `options/@score-column`, die Spalte der Beschreibung, in der die Punkte einer Score-Bahn stehen. Der `.ppen`-Leser füllt es, Schreiber und Patch schreiben es nur, wenn es nicht `A` ist (ADR 0058). `Course` und `CourseKind` haben `Default`.
