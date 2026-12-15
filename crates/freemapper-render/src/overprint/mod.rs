@@ -520,12 +520,12 @@ pub fn overprint(
                         LegFlagKind::IssuePointMiddle => None,
                     }
                 });
+            // A bend inside a circle clamps to the drawn part, so the whole drawn leg lands on one side.
             let ranges: Vec<(f64, f64, bool)> = match split {
-                Some((flagged_first, d)) if d > from && d < to => {
+                Some((flagged_first, d)) => {
+                    let d = d.clamp(from, to);
                     vec![(from, d, flagged_first), (d, to, !flagged_first)]
                 }
-                // The bend lies inside a circle: the whole drawn leg is on one side of it.
-                Some((flagged_first, d)) => vec![(from, to, flagged_first == (d >= to))],
                 None => vec![(from, to, leg.marked_route)],
             };
             for (a, b, flagged) in ranges {
@@ -1343,6 +1343,38 @@ mod tests {
         let line = path_of(o.lower.last().unwrap());
         let last = line[line.len() - 1];
         assert!(near(last.0, 25.0) && near(last.1, 10.0), "{line:?}");
+    }
+
+    #[test]
+    fn a_flag_bend_inside_a_circle_puts_the_whole_drawn_leg_on_one_side() {
+        // Bends at (1, 1) mm (inside the start triangle) and at (49, 1) mm (inside the circle of 31).
+        let run = |bend: (i32, i32), kind: LegFlagKind| {
+            let mut c = course(CourseKind::Normal, &["S1", "31"]);
+            let at = MapCoord::new(bend.0 * 1000, bend.1 * 1000);
+            c.legs[0].bends = vec![at];
+            c.legs[0].flag_part = Some(LegFlagPart { kind, at });
+            overprint(&c, &square(), &[], page, &sizes(), 1.0)
+        };
+        let plain = {
+            let mut c = course(CourseKind::Normal, &["S1", "31"]);
+            c.legs[0].bends = vec![MapCoord::new(1000, 1000)];
+            overprint(&c, &square(), &[], page, &sizes(), 1.0)
+        };
+        // Beginning flagging up to a bend before the leg is drawn: no dashes, a plain line.
+        let none = run((1, 1), LegFlagKind::Beginning);
+        assert_eq!(none.upper.len(), plain.upper.len());
+        assert_eq!(none.lower.len(), plain.lower.len());
+        // The same bend with flagging from there on: the whole leg is dashed and no line is left.
+        let all = run((1, 1), LegFlagKind::End);
+        assert!(all.upper.len() > plain.upper.len());
+        assert_eq!(all.lower.len(), plain.lower.len() - 1);
+        // A bend inside the last circle: Beginning dashes the whole leg, End draws it as a line.
+        let all = run((49, 1), LegFlagKind::Beginning);
+        assert!(all.upper.len() > plain.upper.len());
+        assert_eq!(all.lower.len(), plain.lower.len() - 1);
+        let line = run((49, 1), LegFlagKind::End);
+        assert_eq!(line.upper.len(), plain.upper.len());
+        assert_eq!(line.lower.len(), plain.lower.len());
     }
 
     #[test]
