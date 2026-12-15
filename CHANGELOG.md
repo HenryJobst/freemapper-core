@@ -7,6 +7,14 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-course`: `Stop::points` hält die Punkte einer Kontrolle in einer Punktelauf-Bahn (Purple Pen `course-control/@points`). Der `.ppen`-Leser füllt das Feld, Schreiber und Patch schreiben es nur, wenn es gesetzt ist (ADR 0056). `Stop` leitet `Default` ab.
+
+### Geändert
+
+- `freemapper-course`: `Stop` hat das neue Feld `points`. Ein Programm, das `Stop` als Struct-Literal baut, nennt es oder schreibt `..Stop::default()`. `read_ppen` gibt die Notiz `course-control:points` nicht mehr aus.
+
 ## [0.43.0] - 2026-12-14
 
 ### Hinzugefügt

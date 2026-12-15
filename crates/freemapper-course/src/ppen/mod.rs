@@ -47,8 +47,7 @@
 //!   list of course ids; id 0 is the all-controls view and has no course of its own.
 //!
 //! - Notes for settings the overprint cannot honour: `labels/@label-kind` other than sequence (normal) or code
-//!   (score) (`course:label-kind`), `course-control/@points` other than 0 (`course-control:points`), and
-//!   flagging the model cannot hold (an unknown kind, a part without its point).
+//!   (score) (`course:label-kind`), and flagging the model cannot hold (an unknown kind, a part without its point).
 //! - Limits: those of the IOF reader (ADR 0019), `MAX_CODE_LEN` and `MAX_NAME_LEN` per code and name, at most
 //!   `MAX_COURSES` distinct course ids per special. Legs, controls and a special's course list are shared,
 //!   so every copy into the result is paid from two budgets for the whole read: `MAX_TOTAL_POINTS` (bends,
@@ -315,6 +314,7 @@ struct PCc {
     split: Option<PSplit>,
     map_exchange: bool,
     map_flip: bool,
+    points: Option<u32>,
     number_at: Option<Offset>,
 }
 
@@ -637,6 +637,7 @@ fn make_stop(
         number_text_at: cc.number_at,
         circle_gaps: gaps.to_vec(),
         map_flip: cc.map_flip && cc.map_exchange,
+        points: cc.points,
     })
 }
 
@@ -1018,11 +1019,10 @@ impl State {
                         .and_then(|v| v.trim().parse().ok()),
                     ..PSplit::default()
                 });
-                // Score points are not printed.
-                if int(e, "points", "course-control")?.is_some_and(|p| p != 0) {
-                    self.notes
-                        .add(CourseNote::UnknownElement("course-control:points".into()));
-                }
+                // 0 is Purple Pen's "no points"; a negative value is no score either.
+                let points = int(e, "points", "course-control")?
+                    .and_then(|p| u32::try_from(p).ok())
+                    .filter(|p| *p != 0);
                 self.cc = Some((
                     id,
                     PCc {
@@ -1031,6 +1031,7 @@ impl State {
                         split,
                         map_exchange: boolean(e, "map-exchange", "course-control")?,
                         map_flip: boolean(e, "map-flip", "course-control")?,
+                        points,
                         number_at: None,
                     },
                 ));

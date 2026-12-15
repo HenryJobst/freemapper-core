@@ -80,6 +80,7 @@ fn event(controls: Vec<Control<RawPoint>>) -> RawEvent {
         number_text_at: at,
         circle_gaps: Vec::new(),
         map_flip: false,
+        points: None,
     };
     CourseEvent {
         courses: vec![Course {

@@ -44,7 +44,9 @@ fn options_for(name: &str) -> ScratchOptions {
             },
             DescriptionStandard::Iof2004,
         ),
-        "overlapper.ppen" | "course-data.ppen" | "score-points.ppen" => (PpenMap::None, DescriptionStandard::Iof2004),
+        "overlapper.ppen" | "course-data.ppen" | "score-points.ppen" => {
+            (PpenMap::None, DescriptionStandard::Iof2004)
+        }
         "sampleevent8.ppen" => (PpenMap::None, DescriptionStandard::Iof2018),
         other => panic!("no options for {other}"),
     };
@@ -925,6 +927,7 @@ fn limits_are_checked_first() {
         number_text_at: None,
         circle_gaps: vec![],
         map_flip: false,
+        points: None,
     };
     let courses = (0..300)
         .map(|i| Course {
@@ -1143,7 +1146,11 @@ fn score_points_are_written_and_read_back() {
 fn a_course_without_points_writes_no_points_attribute() {
     for name in ["lincoln-park.ppen", "overlapper.ppen", "course-data.ppen"] {
         let ev = read(name);
-        assert!(ev.courses.iter().all(|c| c.stops.iter().all(|s| s.points.is_none())));
+        assert!(
+            ev.courses
+                .iter()
+                .all(|c| c.stops.iter().all(|s| s.points.is_none()))
+        );
         let text = write(name, &ev).unwrap();
         assert!(!text.contains("points="), "{name}");
     }

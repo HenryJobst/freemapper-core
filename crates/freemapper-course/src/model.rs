@@ -128,6 +128,7 @@ impl<P> CourseEvent<P> {
                             number_text_at: s.number_text_at.map(&fo),
                             circle_gaps: s.circle_gaps,
                             map_flip: s.map_flip,
+                            points: s.points,
                         })
                         .collect(),
                     climb_m: c.climb_m,
@@ -273,7 +274,7 @@ impl<P> Course<P> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Stop {
     /// The control code.
     pub control: String,
@@ -293,6 +294,9 @@ pub struct Stop {
     pub circle_gaps: Vec<(f64, f64)>,
     /// The map exchange at this stop is a map flip (Purple Pen `map-flip`): the description shows 15.6.
     pub map_flip: bool,
+    /// The score of the control in a score course (Purple Pen `course-control/@points`). `None` for no score;
+    /// a stored 0 reads as `None`.
+    pub points: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1025,6 +1029,7 @@ mod tests {
                         }),
                         circle_gaps: vec![(10.0, 20.0)],
                         map_flip: true,
+                        points: None,
                     },
                     Stop {
                         control: "32".into(),
@@ -1033,6 +1038,7 @@ mod tests {
                         number_text_at: None,
                         circle_gaps: Vec::new(),
                         map_flip: false,
+                        points: None,
                     },
                 ],
                 climb_m: Some(50.0),

@@ -49,7 +49,7 @@
   <course-control id="4" control="4" points="30">
     <next course-control="5" />
   </course-control>
-  <course-control id="5" control="5" points="0">
+  <course-control id="5" control="5">
     <next course-control="6" />
   </course-control>
   <course-control id="6" control="6" />

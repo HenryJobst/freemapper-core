@@ -69,6 +69,7 @@ fn stop(code: &str) -> Stop {
         number_text_at: None,
         circle_gaps: Vec::new(),
         map_flip: false,
+        points: None,
     }
 }
 
@@ -1592,14 +1593,14 @@ fn patch_changes_adds_and_removes_score_points() {
     let mut ev = read(&base);
     ev.courses[0].stops[1].points = Some(15); // 10 -> 15
     ev.courses[0].stops[2].points = None; // 20 -> none
-    ev.courses[0].stops[4].points = Some(40); // 0 -> 40
+    ev.courses[0].stops[4].points = Some(40); // none -> 40
     let w = patch(&base, &ev);
     let back = read(&w.text);
     let points: Vec<Option<u32>> = back.courses[0].stops.iter().map(|s| s.points).collect();
-    assert_eq!(
-        points,
-        vec![None, Some(15), None, Some(30), Some(40), None]
-    );
+    assert_eq!(points, vec![None, Some(15), None, Some(30), Some(40), None]);
     // The untouched stop keeps its line.
-    assert!(w.text.contains("<course-control id=\"4\" control=\"4\" points=\"30\">"));
+    assert!(
+        w.text
+            .contains("<course-control id=\"4\" control=\"4\" points=\"30\">")
+    );
 }

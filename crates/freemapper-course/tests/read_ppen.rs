@@ -1515,11 +1515,8 @@ fn score_points_are_read_into_the_stops() {
     );
     let ev = read_ppen(&std::fs::read(path).unwrap()).unwrap();
     let points: Vec<Option<u32>> = ev.courses[0].stops.iter().map(|s| s.points).collect();
-    // `points="0"` and no attribute both mean none.
-    assert_eq!(
-        points,
-        vec![None, Some(10), Some(20), Some(30), None, None]
-    );
+    // No attribute means none.
+    assert_eq!(points, vec![None, Some(10), Some(20), Some(30), None, None]);
     assert!(
         !ev.notes
             .iter()
@@ -1527,11 +1524,18 @@ fn score_points_are_read_into_the_stops() {
         "{:?}",
         ev.notes
     );
-    // A negative value is no score; it reads as none.
-    let negative = TWO.replace(
-        "<course-control id=\"2\" control=\"2\"/>",
-        "<course-control id=\"2\" control=\"2\" points=\"-5\"/>",
-    );
-    let ev = read_ppen(&ppen(&negative)).unwrap();
-    assert_eq!(ev.courses[0].stops[1].points, None);
+    // `points="0"` is Purple Pen's none and a negative value is no score; both read as none, with no note.
+    for value in ["0", "-5"] {
+        let body = TWO.replace(
+            "<course-control id=\"2\" control=\"2\"/>",
+            &format!("<course-control id=\"2\" control=\"2\" points=\"{value}\"/>"),
+        );
+        let ev = read_ppen(&ppen(&body)).unwrap();
+        assert_eq!(ev.courses[0].stops[1].points, None, "{value}");
+        assert!(
+            !ev.notes
+                .iter()
+                .any(|n| matches!(n, CourseNote::UnknownElement(s) if s.contains("points")))
+        );
+    }
 }
