@@ -7,6 +7,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-render`: the course overprint draws a leg flagged in part (`Leg::flag_part`, `beginning-part` or `end-part`): the flagged part dashed like a marked route, the rest a solid line (ADR 0057). The map issue point in the middle of a leg is not drawn yet.
+
 ## [0.44.0] - 2026-12-15
 
 ### Added

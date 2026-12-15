@@ -12,7 +12,7 @@ use std::f64::consts::PI;
 pub use crate::page::Overprint;
 use crate::page::{DirectColour, MapClip, PaperBox, Primitive, Pt, RenderColour};
 use freemapper_course::{
-    Control, ControlKind, Course, CourseFilter, CourseKind, FittedEvent, Special, Stop,
+    Control, ControlKind, Course, CourseFilter, CourseKind, FittedEvent, LegFlagKind, Special, Stop,
 };
 use freemapper_omap::MapCoord;
 
@@ -505,12 +505,37 @@ pub fn overprint(
                 .iter()
                 .map(|(x, y)| (x * geometry, y * geometry))
                 .collect();
-            for piece in symbols::pieces(&points, from, to, &gaps) {
-                if leg.marked_route {
-                    o.upper
-                        .extend(symbols::dashes(&piece, s.dash, s.gap, s.line, &mut budget));
-                } else {
-                    o.lower.push(symbols::line(piece, s.line));
+            // A partly flagged leg: the flagged part is dashed like a marked route, the rest stays a line. The
+            // flagging ends or starts at one of the leg's bends, found by the point `at` (map-issue-middle draws
+            // no line change; a point that is no bend of the leg leaves the leg as it is).
+            let split = leg
+                .flag_part
+                .filter(|_| !leg.marked_route)
+                .and_then(|part| {
+                    let bend = leg.bends.iter().position(|b| *b == part.at)?;
+                    let d = symbols::length(&points[..bend + 2]);
+                    match part.kind {
+                        LegFlagKind::Beginning => Some((true, d)),
+                        LegFlagKind::End => Some((false, d)),
+                        LegFlagKind::IssuePointMiddle => None,
+                    }
+                });
+            let ranges: Vec<(f64, f64, bool)> = match split {
+                Some((flagged_first, d)) if d > from && d < to => {
+                    vec![(from, d, flagged_first), (d, to, !flagged_first)]
+                }
+                // The bend lies inside a circle: the whole drawn leg is on one side of it.
+                Some((flagged_first, d)) => vec![(from, to, flagged_first == (d >= to))],
+                None => vec![(from, to, leg.marked_route)],
+            };
+            for (a, b, flagged) in ranges {
+                for piece in symbols::pieces(&points, a, b, &gaps) {
+                    if flagged {
+                        o.upper
+                            .extend(symbols::dashes(&piece, s.dash, s.gap, s.line, &mut budget));
+                    } else {
+                        o.lower.push(symbols::line(piece, s.line));
+                    }
                 }
             }
         }
@@ -704,6 +729,7 @@ fn special_shapes(
 mod tests {
     use super::*;
     use crate::page::{FillRule, Shape};
+    use freemapper_course::LegFlagPart;
     use freemapper_course::{CourseSource, Leg, SourceFormat};
 
     /// Page mm from map units (1/1000 mm each): the scale 1:1, geometry factor 1.
@@ -1286,6 +1312,50 @@ mod tests {
         let dashes = ((47.0 - from) / 2.5).ceil() as usize;
         assert_eq!(o.upper.len(), dashes);
         assert!(near(path_of(&o.upper[0])[0].0, from));
+    }
+
+    /// The leg S1-31 with a bend at (25, 10) mm, flagged as `part` says.
+    fn flagged(part: Option<(LegFlagKind, MapCoord)>) -> crate::overprint::Overprint {
+        let mut c = course(CourseKind::Normal, &["S1", "31"]);
+        c.legs[0].bends = vec![MapCoord::new(25_000, 10_000)];
+        c.legs[0].flag_part = part.map(|(kind, at)| LegFlagPart { kind, at });
+        overprint(&c, &square(), &[], page, &sizes(), 1.0)
+    }
+
+    #[test]
+    fn a_leg_flagged_at_its_beginning_is_dashed_up_to_the_bend_and_a_line_after() {
+        let bend = MapCoord::new(25_000, 10_000);
+        let plain = flagged(None);
+        let o = flagged(Some((LegFlagKind::Beginning, bend)));
+        assert_eq!(o.lower.len(), plain.lower.len(), "the rest stays one line");
+        assert!(o.upper.len() > plain.upper.len(), "the beginning is dashed");
+        let line = path_of(o.lower.last().unwrap());
+        assert!(near(line[0].0, 25.0) && near(line[0].1, 10.0), "{line:?}");
+    }
+
+    #[test]
+    fn a_leg_flagged_at_its_end_is_a_line_up_to_the_bend_and_dashed_after() {
+        let bend = MapCoord::new(25_000, 10_000);
+        let plain = flagged(None);
+        let o = flagged(Some((LegFlagKind::End, bend)));
+        assert_eq!(o.lower.len(), plain.lower.len());
+        assert!(o.upper.len() > plain.upper.len());
+        let line = path_of(o.lower.last().unwrap());
+        let last = line[line.len() - 1];
+        assert!(near(last.0, 25.0) && near(last.1, 10.0), "{line:?}");
+    }
+
+    #[test]
+    fn a_flag_point_that_is_no_bend_or_a_map_issue_point_leaves_the_leg_a_line() {
+        let plain = flagged(None);
+        let off = flagged(Some((LegFlagKind::Beginning, MapCoord::new(1, 1))));
+        let issue = flagged(Some((
+            LegFlagKind::IssuePointMiddle,
+            MapCoord::new(25_000, 10_000),
+        )));
+        assert_eq!(off.upper.len(), plain.upper.len());
+        assert_eq!(off.lower.len(), plain.lower.len());
+        assert_eq!(issue.upper.len(), plain.upper.len());
     }
 
     #[test]
