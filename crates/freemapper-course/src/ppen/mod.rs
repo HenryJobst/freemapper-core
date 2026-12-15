@@ -308,6 +308,17 @@ struct PCourse {
     score_column: ScoreColumn,
 }
 
+/// The value of `options/@score-column`, read as Purple Pen does (`ReadScoreColumnAttribute`): `A`, `B`, `H` or
+/// `none` in any case; anything else, and no attribute, is column A. It counts for score courses only.
+fn score_column(value: Option<&str>) -> ScoreColumn {
+    match value.map(str::trim) {
+        Some(t) if t.eq_ignore_ascii_case("b") => ScoreColumn::B,
+        Some(t) if t.eq_ignore_ascii_case("h") => ScoreColumn::H,
+        Some(t) if t.eq_ignore_ascii_case("none") => ScoreColumn::None,
+        _ => ScoreColumn::A,
+    }
+}
+
 struct PCc {
     control: i64,
     next: Option<i64>,
@@ -994,13 +1005,7 @@ impl State {
                 // A negative load means none set (`Course.load` is -1 then); a load past `u32` is no load.
                 let load = int(e, "load", "options")?.and_then(|n| u32::try_from(n).ok());
                 let hide = boolean(e, "hide-from-reports", "options")?;
-                // Score courses only; anything but A, B, H or none is column A (`ReadScoreColumnAttribute`).
-                let score_column = match attr(e, "score-column")?.as_deref().map(str::trim) {
-                    Some(t) if t.eq_ignore_ascii_case("b") => ScoreColumn::B,
-                    Some(t) if t.eq_ignore_ascii_case("h") => ScoreColumn::H,
-                    Some(t) if t.eq_ignore_ascii_case("none") => ScoreColumn::None,
-                    _ => ScoreColumn::A,
-                };
+                let score_column = score_column(attr(e, "score-column")?.as_deref());
                 if let Some(c) = self.course.as_mut() {
                     if c.kind == CourseKind::Score {
                         c.score_column = score_column;
