@@ -1356,6 +1356,18 @@ fn styles_of(ev: &RawEvent) -> SpecialStyles {
                     },
                 );
             }
+            Special::Rectangle { .. } => {
+                styles.lines.insert(
+                    i,
+                    LineAppearance {
+                        kind: LineKind::Double,
+                        color: SpecialColor::Black,
+                        width_mm: 0.4,
+                        gap_mm: Some(0.3),
+                        dash_mm: None,
+                    },
+                );
+            }
             _ => {}
         }
     }
@@ -1517,6 +1529,20 @@ fn every_special(only: &str) -> Vec<Special<RawPoint>> {
         Special::Line {
             id: None,
             path: vec![pt(2.0, 3.0), pt(8.0, 3.0)],
+            courses: any.clone(),
+        },
+        // Core ADR 0059: a rectangle with a corner radius and its own look, and an ellipse without one.
+        Special::Rectangle {
+            id: None,
+            from: pt(50.0, 50.0),
+            to: pt(60.0, 56.0),
+            corner_radius_mm: 1.5,
+            courses: some,
+        },
+        Special::Ellipse {
+            id: None,
+            from: pt(50.0, 40.0),
+            to: pt(58.0, 46.0),
             courses: any,
         },
     ]

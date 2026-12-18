@@ -334,6 +334,8 @@ fn geometry(s: &Special<RawPoint>) -> Geometry {
         }
         Special::Image { from, to, .. } => ("image", pts(&[*from, *to]), None),
         Special::Descriptions { from, to, .. } => ("descriptions", pts(&[*from, *to]), None),
+        Special::Rectangle { from, to, .. } => ("rectangle", pts(&[*from, *to]), None),
+        Special::Ellipse { from, to, .. } => ("ellipse", pts(&[*from, *to]), None),
         Special::Text {
             pt, text, size_mm, ..
         } => (
@@ -383,7 +385,13 @@ fn parts(
                 }
             }
         }
-        Special::Line { .. } => {
+        Special::Line { .. } | Special::Rectangle { .. } | Special::Ellipse { .. } => {
+            if let Special::Rectangle {
+                corner_radius_mm, ..
+            } = s
+            {
+                out.push(("radius", bits(*corner_radius_mm).to_string()));
+            }
             if let Some(a) = styles.lines.get(&index) {
                 out.push((
                     "appearance",
@@ -2008,7 +2016,7 @@ impl<'a> Patch<'a> {
             let (d_text, d_font, d_look, d_image, d_attrs) = (
                 differs(&["text"]),
                 differs(&["size", "font"]),
-                differs(&["appearance", "color", "columns"]),
+                differs(&["appearance", "color", "columns", "radius"]),
                 differs(&["format", "data"]),
                 differs(&["orientation", "stretch"]),
             );

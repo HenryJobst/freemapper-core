@@ -128,6 +128,8 @@ const KNOWN_SPECIALS: &[&str] = &[
     "temporary-construction",
     "image",
     "descriptions",
+    "rectangle",
+    "ellipse",
 ];
 
 /// Whether the reader reads a special object of this `kind` with `locations` locations (`None` for what it
@@ -136,7 +138,10 @@ fn special_unread(kind: &str, locations: usize) -> Option<String> {
     if !KNOWN_SPECIALS.contains(&kind) {
         return Some(format!("special:{kind}"));
     }
-    (matches!(kind, "text" | "image" | "descriptions") && locations < 2)
+    (matches!(
+        kind,
+        "text" | "image" | "descriptions" | "rectangle" | "ellipse"
+    ) && locations < 2)
         .then(|| format!("special:{kind} without a box"))
 }
 
@@ -388,6 +393,7 @@ struct PAppearance {
     gap: Option<f64>,
     dash: Option<f64>,
     columns: Option<u32>,
+    corner_radius: Option<f64>,
     /// A colour or line kind the model has no value for.
     unknown: Option<&'static str>,
 }
@@ -1180,6 +1186,7 @@ impl State {
                     gap: float(e, "gap-size", "appearance")?,
                     dash: float(e, "dash-size", "appearance")?,
                     columns: int(e, "columns", "appearance")?.and_then(|c| u32::try_from(c).ok()),
+                    corner_radius: float(e, "corner-radius", "appearance")?,
                     ..PAppearance::default()
                 };
                 if let Some(c) = attr(e, "color")? {
@@ -1728,7 +1735,7 @@ impl State {
                 path: s.locations,
                 courses,
             },
-            "line" => {
+            "line" | "rectangle" | "ellipse" => {
                 if let Some(a) = &s.appearance {
                     style = Style::Line(LineAppearance {
                         kind: a.line_kind.unwrap_or(LineKind::Single),
@@ -1738,10 +1745,31 @@ impl State {
                         dash_mm: a.dash,
                     });
                 }
-                Special::Line {
-                    id: s.id,
-                    path: s.locations,
-                    courses,
+                let second = s.locations.get(1).copied().unwrap_or(first);
+                match s.kind.as_str() {
+                    "rectangle" => Special::Rectangle {
+                        id: s.id,
+                        from: first,
+                        to: second,
+                        corner_radius_mm: s
+                            .appearance
+                            .as_ref()
+                            .and_then(|a| a.corner_radius)
+                            .filter(|r| *r >= 0.0)
+                            .unwrap_or(0.0),
+                        courses,
+                    },
+                    "ellipse" => Special::Ellipse {
+                        id: s.id,
+                        from: first,
+                        to: second,
+                        courses,
+                    },
+                    _ => Special::Line {
+                        id: s.id,
+                        path: s.locations,
+                        courses,
+                    },
                 }
             }
             "out-of-bounds" => Special::OutOfBounds {

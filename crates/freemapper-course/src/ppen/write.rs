@@ -488,7 +488,10 @@ fn special_points(s: &Special<RawPoint>) -> usize {
         | Special::Text { .. }
         | Special::RegistrationMark { .. }
         | Special::OptionalCrossing { .. } => 1,
-        Special::Image { .. } | Special::Descriptions { .. } => 2,
+        Special::Image { .. }
+        | Special::Descriptions { .. }
+        | Special::Rectangle { .. }
+        | Special::Ellipse { .. } => 2,
     }
 }
 
@@ -1394,6 +1397,14 @@ fn special_element(
             corners = [*from, *to];
             ("descriptions", &corners[..])
         }
+        Special::Rectangle { from, to, .. } => {
+            corners = [*from, *to];
+            ("rectangle", &corners[..])
+        }
+        Special::Ellipse { from, to, .. } => {
+            corners = [*from, *to];
+            ("ellipse", &corners[..])
+        }
         Special::Text {
             pt, text, size_mm, ..
         } => {
@@ -1491,9 +1502,10 @@ fn special_element(
             vec![("columns", n.to_string())],
             Body::Empty,
         )),
-        Special::Line { .. } => {
-            // Without `appearance` Purple Pen draws a line of width 0. A line with no look of its own gets
-            // the values Purple Pen gives a new line (`NormalCourseAppearance.lineSpecial*`).
+        Special::Line { .. } | Special::Rectangle { .. } | Special::Ellipse { .. } => {
+            // Without `appearance` Purple Pen draws a line of width 0. A line, rectangle or ellipse with no
+            // look of its own gets the values Purple Pen gives a new line
+            // (`NormalCourseAppearance.lineSpecial*`).
             let a = styles.lines.get(&index).copied().unwrap_or_default();
             let mut v = vec![
                 (
@@ -1516,6 +1528,22 @@ fn special_element(
             }
             if let Some(d) = a.dash_mm {
                 v.push(("dash-size", num(d, &format!("{what} dash size"))?));
+            }
+            if let Special::Rectangle {
+                corner_radius_mm, ..
+            } = s
+            {
+                if !(corner_radius_mm.is_finite() && *corner_radius_mm >= 0.0) {
+                    return Err(PpenWriteError::Invalid(format!(
+                        "{what} has a corner radius that is not a number of 0 or more"
+                    )));
+                }
+                if *corner_radius_mm > 0.0 {
+                    v.push((
+                        "corner-radius",
+                        num(*corner_radius_mm, &format!("{what} corner radius"))?,
+                    ));
+                }
             }
             kids.push(el("appearance", v, Body::Empty));
         }
