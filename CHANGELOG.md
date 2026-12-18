@@ -7,6 +7,15 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-course`: `Special::Rectangle` und `Special::Ellipse` (zwei Ecken, die Darstellung einer Linie, beim Rechteck ein Eckenradius). Leser, Schreiber und Patch behandeln sie wie die übrigen Sonderobjekte (ADR 0059). `freemapper-render` zeichnet beide als geschlossene Linie.
+- `freemapper-course`: `PpenExtras` mit `read_ppen_full`, `write_ppen_full` und `write_ppen_patch_full` für die Zusatzdaten einer `.ppen`-Datei: Ereigniseinstellungen (Darstellung der Bahnen, Sprache und Farbe der Beschreibungen, Stempelkarte, eigene Symboltexte), Stanzbild, Beschreibungstext und Textzeilen von Posten und Bahnabschnitten sowie die Kartenausgabe (ADR 0060). Ohne Zusatzdaten schreiben die neuen Funktionen dieselben Bytes wie die `_styled`-Funktionen.
+
+### Geändert
+
+- Bruch: Ein erschöpfendes `match` auf `Special` braucht zwei weitere Zweige, `Rectangle` und `Ellipse`.
+
 ## [0.46.0] - 2026-12-15
 
 ### Hinzugefügt
