@@ -21,7 +21,7 @@ use super::{
     same_ranges, special_element,
 };
 use crate::CourseError;
-use crate::extras::{CustomSymbol, EventExtras, PpenExtras};
+use crate::extras::{ControlExtras, CustomSymbol, EventExtras, PpenExtras, StopExtras};
 use crate::model::*;
 use crate::ppen::{
     DEFAULT_PRINT_SCALE, GapRules, MAX_GAP_SCALES, PControl, PKind, State, gap_key, read_ppen_full,
@@ -1300,7 +1300,7 @@ impl Kids {
                     Child::Raw(_) => None,
                 })
                 .collect(),
-            Body::Empty | Body::Text(_) => Vec::new(),
+            Body::Empty | Body::Text(_) | Body::Lines(_) => Vec::new(),
         })
     }
 
@@ -1871,7 +1871,14 @@ impl<'a> Patch<'a> {
             let id = self.plan.ids.controls[ei];
             let gaps = &self.plan.circle_gaps[ei];
             let Some(bi) = self.m.controls[ei] else {
-                let e = control_element(ec, id, gaps, &self.standard, false)?;
+                let e = control_element(
+                    ec,
+                    id,
+                    gaps,
+                    &self.standard,
+                    false,
+                    self.extras.controls.get(&ei),
+                )?;
                 self.insert(Store::Control, &e)?;
                 continue;
             };
@@ -1910,11 +1917,26 @@ impl<'a> Patch<'a> {
                 .filter(|(k, (g, _))| !same_ranges(rules.gaps_at(pc, **k), g))
                 .map(|(k, (g, _))| (*k, *g))
                 .collect();
+            // An entry of the extras is the whole truth for its control; without one the file's stay.
+            let entry = self.extras.controls.get(&ei);
+            let none = ControlExtras::default();
+            let was = self.base_extras.controls.get(&bi).unwrap_or(&none);
+            let (same_punch, same_text, same_lines) = match entry {
+                Some(x) => (
+                    x.punch == was.punch,
+                    x.description_text == was.description_text,
+                    (&x.text_before, &x.text_after) == (&was.text_before, &was.text_after),
+                ),
+                None => (true, true, true),
+            };
             if same_kind
                 && same_code
                 && same_location
                 && same_description
                 && changed_gaps.is_empty()
+                && same_punch
+                && same_text
+                && same_lines
             {
                 continue;
             }
@@ -1933,7 +1955,7 @@ impl<'a> Patch<'a> {
                     });
                 }
             }
-            let full = control_element(ec, id, &BTreeMap::new(), &self.standard, map_issue)?;
+            let full = control_element(ec, id, &BTreeMap::new(), &self.standard, map_issue, entry)?;
             let obj = v.control_objs[bi];
             let mut m = Merge::object(v.text, v.object(obj));
             m.attr("id", true, None);
@@ -1947,6 +1969,17 @@ impl<'a> Patch<'a> {
             m.kids(&["code"], same_code, kids.take("code"));
             m.kids(&["location"], same_location, kids.take("location"));
             m.kids(&["description"], same_description, kids.take("description"));
+            m.kids(&["punch-pattern"], same_punch, kids.take("punch-pattern"));
+            m.kids(
+                &["description-text"],
+                same_text,
+                kids.take("description-text"),
+            );
+            m.kids(
+                &["description-text-line"],
+                same_lines,
+                kids.take("description-text-line"),
+            );
             if !changed_gaps.is_empty() {
                 // Changed scales replace their `gaps` and `circle-gaps`; old gaps for every scale (the `gaps`
                 // attribute) become explicit entries where Purple Pen would put them on load.
@@ -2160,8 +2193,9 @@ impl<'a> Patch<'a> {
             let exchange = exchange(stop, &self.ev.controls[ci]);
             let id = self.cc_ids[ei][si];
             let next = self.cc_ids[ei].get(si + 1).copied();
+            let entry = self.extras.stops.get(&(ei, si));
             let Some(bid) = chain.get(si) else {
-                let e = course_control_element(id, control, stop, exchange, next)?;
+                let e = course_control_element(id, control, stop, exchange, next, entry)?;
                 self.insert(Store::CourseControl, &e)?;
                 continue;
             };
@@ -2175,11 +2209,26 @@ impl<'a> Patch<'a> {
             let same_next = pcc.next == next.map(i64::from);
             let same_number = pcc.number_at.map(|o| (bits(o.dx_mm), bits(o.dy_mm)))
                 == stop.number_text_at.map(|o| (bits(o.dx_mm), bits(o.dy_mm)));
-            if same_control && same_exchange && same_flip && same_points && same_next && same_number
+            let same_lines = match (entry, self.m.courses[ei]) {
+                (Some(x), Some(bc)) => {
+                    let none = StopExtras::default();
+                    let was = self.base_extras.stops.get(&(bc, si)).unwrap_or(&none);
+                    x == was
+                }
+                (Some(x), None) => *x == StopExtras::default(),
+                (None, _) => true,
+            };
+            if same_control
+                && same_exchange
+                && same_flip
+                && same_points
+                && same_next
+                && same_number
+                && same_lines
             {
                 continue;
             }
-            let full = course_control_element(id, control, stop, exchange, next)?;
+            let full = course_control_element(id, control, stop, exchange, next, entry)?;
             let mut m = Merge::object(v.text, v.object(obj));
             m.attr("id", true, None);
             m.attr("control", same_control, attr_of(&full, "control"));
@@ -2196,6 +2245,11 @@ impl<'a> Patch<'a> {
                 &["number-location"],
                 same_number,
                 kids.take("number-location"),
+            );
+            m.kids(
+                &["description-text-line"],
+                same_lines,
+                kids.take("description-text-line"),
             );
             let merged = m.finish(Store::CourseControl.element(), 1, self.style);
             self.replace(obj, merged)?;

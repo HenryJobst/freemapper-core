@@ -461,3 +461,446 @@ fn patch_refuses_a_new_item_scaling_that_would_lose_the_gaps_of_a_kept_course() 
     );
     assert!(matches!(r, Err(PpenWriteError::Unsupported(_))), "{r:?}");
 }
+
+// --- Control and stop extras (A5) ------------------------------------------------------------------------
+
+use freemapper_course::extras::{ControlExtras, MAX_EXTRA_TEXT_CHARS, PunchPattern, StopExtras};
+
+fn pattern(rows: &[&str]) -> PunchPattern {
+    PunchPattern {
+        size: rows.len() as u8,
+        dots: rows
+            .iter()
+            .flat_map(|r| r.chars().map(|c| c == '1'))
+            .collect(),
+    }
+}
+
+fn five() -> PunchPattern {
+    pattern(&["10001", "01010", "00100", "01010", "10001"])
+}
+
+/// The control with `code`, from its `<control` to its `</control>`, in a file text.
+fn element_of(text: &str, code: &str) -> String {
+    let key = format!("<code>{code}</code>");
+    let at = text.find(&key).unwrap_or_else(|| panic!("{key}\n{text}"));
+    let start = text[..at].rfind("<control ").unwrap();
+    let end = at + text[at..].find("</control>").unwrap() + "</control>".len();
+    text[start..end].to_string()
+}
+
+fn lincoln() -> (String, RawEvent, usize, usize) {
+    let base = fixture("lincoln-park.ppen");
+    let ev = read_ppen(base.as_bytes()).unwrap();
+    let a = ev.controls.iter().position(|c| c.code == "31").unwrap();
+    let b = ev.controls.iter().position(|c| c.code == "32").unwrap();
+    (base, ev, a, b)
+}
+
+fn controls(list: Vec<(usize, ControlExtras)>) -> PpenExtras {
+    PpenExtras {
+        controls: list.into_iter().collect(),
+        ..PpenExtras::default()
+    }
+}
+
+#[test]
+fn scratch_writes_punch_texts_and_lines() {
+    let (_, ev, a, _) = lincoln();
+    let x = PpenExtras {
+        controls: [(
+            a,
+            ControlExtras {
+                punch: Some(five()),
+                description_text: Some("Look for the flamingo".into()),
+                text_before: Some("Above".into()),
+                text_after: Some("Below".into()),
+                map_issue: None,
+            },
+        )]
+        .into(),
+        stops: [(
+            (0, 1),
+            StopExtras {
+                text_before: Some("Take care".into()),
+                text_after: None,
+            },
+        )]
+        .into(),
+        ..PpenExtras::default()
+    };
+    let w = write_ppen_full(&ev, &SpecialStyles::default(), &x, &options())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let el = element_of(&w.text, "31");
+    let order = [
+        "<code>",
+        "<location",
+        "<description",
+        "<punch-pattern size=\"5\">",
+        "<description-text>",
+        "<description-text-line location=\"before\">",
+        "<description-text-line location=\"after\">",
+    ];
+    let mut last = 0;
+    for key in order {
+        let at = el.find(key).unwrap_or_else(|| panic!("{key}\n{el}"));
+        assert!(at >= last, "{key} is out of order\n{el}");
+        last = at;
+    }
+    // The rows each on a line of their own, the end tag at the start of its line.
+    assert!(
+        el.contains(
+            "<punch-pattern size=\"5\">\n10001\n01010\n00100\n01010\n10001\n</punch-pattern>"
+        ),
+        "{el}"
+    );
+    let (_, _, back) = read_ppen_full(w.text.as_bytes()).unwrap();
+    assert_eq!(back.controls, x.controls);
+    assert_eq!(back.stops, x.stops);
+    // With CRLF line ends the rows follow suit.
+    let crlf = ScratchOptions {
+        line_ending: LineEnding::Crlf,
+        ..options()
+    };
+    let w = write_ppen_full(&ev, &SpecialStyles::default(), &x, &crlf).unwrap();
+    assert!(
+        w.text
+            .contains("<punch-pattern size=\"5\">\r\n10001\r\n01010"),
+        "{}",
+        w.text
+    );
+    // The course-control: the line comes after `next`.
+    let cc = &w.text[w.text.find("<course-control id=\"2\"").unwrap()..];
+    let cc = &cc[..cc.find("</course-control>").unwrap()];
+    assert!(
+        cc.find("<next").unwrap()
+            < cc.find("<description-text-line location=\"before\">Take care")
+                .unwrap(),
+        "{cc}"
+    );
+}
+
+#[test]
+fn patch_removes_a_text_line_named_by_an_entry() {
+    let base = fixture("extras.ppen");
+    let ev = read_ppen(base.as_bytes()).unwrap();
+    let start = ev.controls.iter().position(|c| c.code == "STA1").unwrap();
+    let thirty_one = ev.controls.iter().position(|c| c.code == "31").unwrap();
+    let (_, _, mut x) = read_ppen_full(base.as_bytes()).unwrap();
+    x.event = EventExtras::default();
+    // The start keeps its line before and loses the one after; the control loses its punch pattern; the
+    // visit keeps the line after and loses the one before.
+    x.controls.get_mut(&start).unwrap().text_after = None;
+    x.controls.get_mut(&thirty_one).unwrap().punch = None;
+    x.stops.get_mut(&(0, 2)).unwrap().text_before = None;
+    let out = patch(&base, &ev, &x);
+    assert!(out.contains("Start in the yard") && !out.contains("Follow the tape"));
+    assert!(!out.contains("<punch-pattern"));
+    assert!(out.contains("Two lines|apart") && !out.contains("Take care"));
+    // Everything else is as it was.
+    assert!(out.contains("Look for the flamingo") && out.contains("Run to the hall"));
+    let (_, _, back) = read_ppen_full(out.as_bytes()).unwrap();
+    assert_eq!(back.controls, x.controls);
+    assert_eq!(back.stops, x.stops);
+}
+
+#[test]
+fn patch_without_entry_keeps_the_lines() {
+    let base = fixture("extras.ppen");
+    let ev = read_ppen(base.as_bytes()).unwrap();
+    let other = ev.controls.iter().position(|c| c.code == "32").unwrap();
+    // An entry for another control, and the event settings: the file's lines, texts and patterns stay.
+    let mut x = controls(vec![(
+        other,
+        ControlExtras {
+            punch: Some(pattern(&["010", "101", "010"])),
+            ..ControlExtras::default()
+        },
+    )]);
+    x.event.punch_card = Some(PunchCard {
+        rows: Some(5),
+        ..PunchCard::default()
+    });
+    let out = patch(&base, &ev, &x);
+    for kept in [
+        "Start in the yard",
+        "Follow the tape",
+        "Look for the flamingo",
+        "Above",
+        "Take care",
+        "Two lines|apart",
+        "Run to the hall",
+        "10001\r\n01010",
+    ] {
+        assert!(out.contains(kept), "{kept}");
+    }
+    let (_, _, back) = read_ppen_full(out.as_bytes()).unwrap();
+    let (_, _, was) = read_ppen_full(base.as_bytes()).unwrap();
+    assert_eq!(back.stops, was.stops);
+    for (i, c) in &was.controls {
+        assert_eq!(&back.controls[i], c);
+    }
+    assert_eq!(back.controls[&other].punch, x.controls[&other].punch);
+    // The new pattern has the style of the file: CRLF.
+    assert!(
+        out.contains("<punch-pattern size=\"3\">\r\n010\r\n101\r\n010\r\n</punch-pattern>"),
+        "{out}"
+    );
+}
+
+#[test]
+fn patch_changes_one_dot_of_a_punch_pattern_only() {
+    let base = fixture("sampleevent8.ppen");
+    let ev = read_ppen(base.as_bytes()).unwrap();
+    let (_, _, mut x) = read_ppen_full(base.as_bytes()).unwrap();
+    x.event = EventExtras::default();
+    let i = ev.controls.iter().position(|c| c.code == "38").unwrap();
+    x.controls.get_mut(&i).unwrap().punch.as_mut().unwrap().dots[0] = true;
+    let out = patch(&base, &ev, &x);
+    let changed = changed_lines(&base, &out);
+    assert_eq!(changed, [("0100010".to_string(), "1100010".to_string())]);
+    // The untouched extras keep the file byte for byte.
+    let (_, _, same) = read_ppen_full(base.as_bytes()).unwrap();
+    let kept = patch(
+        &base,
+        &ev,
+        &PpenExtras {
+            event: EventExtras::default(),
+            ..same
+        },
+    );
+    assert_eq!(kept, base);
+}
+
+#[test]
+fn markup_characters_and_line_breaks_round_trip() {
+    let (base, ev, a, _) = lincoln();
+    let tricky = "a < b & c > d \"q\" ]]> <![CDATA[x]]>\nsecond line\r\nthird\ttab ü€";
+    let long = "x".repeat(MAX_EXTRA_TEXT_CHARS);
+    let x = PpenExtras {
+        controls: [(
+            a,
+            ControlExtras {
+                description_text: Some(tricky.into()),
+                text_before: Some(long.clone()),
+                text_after: Some("  padded  ".into()),
+                ..ControlExtras::default()
+            },
+        )]
+        .into(),
+        stops: [(
+            (0, 1),
+            StopExtras {
+                text_before: Some(tricky.into()),
+                text_after: Some(long),
+            },
+        )]
+        .into(),
+        ..PpenExtras::default()
+    };
+    // The reader gives the line break the way XML reads it: a carriage return only through a reference.
+    let w = write_ppen_full(&ev, &SpecialStyles::default(), &x, &options()).unwrap();
+    let (_, _, back) = read_ppen_full(w.text.as_bytes()).unwrap();
+    assert_eq!(back.controls, x.controls);
+    assert_eq!(back.stops, x.stops);
+    let patched = patch(&base, &ev, &x);
+    let (_, _, back) = read_ppen_full(patched.as_bytes()).unwrap();
+    assert_eq!(back.controls, x.controls);
+    assert_eq!(back.stops, x.stops);
+}
+
+#[test]
+fn an_over_long_text_is_refused() {
+    let (base, ev, a, _) = lincoln();
+    let long = "x".repeat(MAX_EXTRA_TEXT_CHARS + 1);
+    let cases = [
+        PpenExtras {
+            controls: [(
+                a,
+                ControlExtras {
+                    description_text: Some(long.clone()),
+                    ..ControlExtras::default()
+                },
+            )]
+            .into(),
+            ..PpenExtras::default()
+        },
+        PpenExtras {
+            controls: [(
+                a,
+                ControlExtras {
+                    text_after: Some(long.clone()),
+                    ..ControlExtras::default()
+                },
+            )]
+            .into(),
+            ..PpenExtras::default()
+        },
+        PpenExtras {
+            stops: [(
+                (0, 1),
+                StopExtras {
+                    text_before: Some(long.clone()),
+                    text_after: None,
+                },
+            )]
+            .into(),
+            ..PpenExtras::default()
+        },
+        event_with(EventExtras {
+            symbol_texts: Some(vec![CustomSymbol {
+                iof_ref: "6.2".into(),
+                show_key: false,
+                texts: vec![SymbolText {
+                    lang: "en".into(),
+                    plural: false,
+                    gender: String::new(),
+                    case: String::new(),
+                    modified_case: String::new(),
+                    text: long.clone(),
+                }],
+            }]),
+            ..EventExtras::default()
+        }),
+    ];
+    for x in &cases {
+        let r = write_ppen_full(&ev, &SpecialStyles::default(), x, &options());
+        assert!(
+            matches!(r, Err(PpenWriteError::Limit(_))),
+            "{:?}",
+            r.map(|_| ())
+        );
+        let r = write_ppen_patch_full(
+            base.as_bytes(),
+            &ev,
+            &SpecialStyles::default(),
+            x,
+            &own_ids(),
+        );
+        assert!(
+            matches!(r, Err(PpenWriteError::Limit(_))),
+            "{:?}",
+            r.map(|_| ())
+        );
+    }
+}
+
+#[test]
+fn a_punch_pattern_with_wrong_length_is_refused() {
+    let (base, ev, a, _) = lincoln();
+    let bad = [
+        PunchPattern {
+            size: 5,
+            dots: vec![true; 24],
+        },
+        PunchPattern {
+            size: 5,
+            dots: vec![true; 26],
+        },
+        PunchPattern {
+            size: 0,
+            dots: Vec::new(),
+        },
+        PunchPattern {
+            size: 33,
+            dots: vec![false; 33 * 33],
+        },
+    ];
+    for p in bad {
+        let x = controls(vec![(
+            a,
+            ControlExtras {
+                punch: Some(p.clone()),
+                ..ControlExtras::default()
+            },
+        )]);
+        let r = write_ppen_full(&ev, &SpecialStyles::default(), &x, &options());
+        assert!(matches!(r, Err(PpenWriteError::Invalid(_))), "{p:?}");
+        let r = write_ppen_patch_full(
+            base.as_bytes(),
+            &ev,
+            &SpecialStyles::default(),
+            &x,
+            &own_ids(),
+        );
+        assert!(matches!(r, Err(PpenWriteError::Invalid(_))), "{p:?}");
+    }
+    // The largest pattern is fine.
+    let p = PunchPattern {
+        size: 32,
+        dots: vec![true; 32 * 32],
+    };
+    let x = controls(vec![(
+        a,
+        ControlExtras {
+            punch: Some(p),
+            ..ControlExtras::default()
+        },
+    )]);
+    write_ppen_full(&ev, &SpecialStyles::default(), &x, &options()).unwrap();
+}
+
+#[test]
+fn extras_for_objects_the_event_lacks_are_refused() {
+    let (_, ev, _, _) = lincoln();
+    for x in [
+        controls(vec![(ev.controls.len(), ControlExtras::default())]),
+        PpenExtras {
+            stops: [((0, 99), StopExtras::default())].into(),
+            ..PpenExtras::default()
+        },
+        PpenExtras {
+            stops: [((5, 0), StopExtras::default())].into(),
+            ..PpenExtras::default()
+        },
+    ] {
+        let r = write_ppen_full(&ev, &SpecialStyles::default(), &x, &options());
+        assert!(matches!(r, Err(PpenWriteError::Invalid(_))), "{x:?}");
+    }
+}
+
+#[test]
+fn a_new_control_and_a_new_course_take_their_extras() {
+    // Patching an event with a control and a course the file lacks: their entries are written with them.
+    let base = fixture("lincoln-park.ppen");
+    let mut ev = read_ppen(base.as_bytes()).unwrap();
+    let mut c = ev.controls[1].clone();
+    c.id = None;
+    c.code = "99".into();
+    ev.controls.push(c);
+    let mut course = ev.courses[0].clone();
+    course.id = None;
+    course.name = "Copy".into();
+    ev.courses.push(course);
+    let new_control = ev.controls.len() - 1;
+    let x = PpenExtras {
+        controls: [(
+            new_control,
+            ControlExtras {
+                punch: Some(five()),
+                text_after: Some("New".into()),
+                ..ControlExtras::default()
+            },
+        )]
+        .into(),
+        stops: [(
+            (1, 0),
+            StopExtras {
+                text_before: None,
+                text_after: Some("Copy start".into()),
+            },
+        )]
+        .into(),
+        ..PpenExtras::default()
+    };
+    let out = patch(&base, &ev, &x);
+    let (back, _, got) = read_ppen_full(out.as_bytes()).unwrap();
+    let i = back.controls.iter().position(|c| c.code == "99").unwrap();
+    assert_eq!(got.controls[&i].punch, Some(five()));
+    assert_eq!(got.controls[&i].text_after.as_deref(), Some("New"));
+    let ci = back.courses.iter().position(|c| c.name == "Copy").unwrap();
+    assert_eq!(
+        got.stops[&(ci, 0)].text_after.as_deref(),
+        Some("Copy start")
+    );
+}

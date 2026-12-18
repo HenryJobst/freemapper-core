@@ -39,6 +39,9 @@ pub(super) enum Body {
     Text(String),
     /// Child elements, one per line. An empty list is written as an empty element.
     Children(Vec<Child>),
+    /// Lines of text, each on a line of its own and flush left, as Purple Pen writes a punch pattern: the
+    /// start tag, a line end, the lines, and the end tag at the start of its line.
+    Lines(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,7 +127,18 @@ pub(super) fn write_element(out: &mut String, e: &Element, depth: usize, style: 
             out.push_str(e.name);
             out.push('>');
         }
-        Body::Empty | Body::Children(_) => out.push_str(" />"),
+        Body::Lines(lines) if !lines.is_empty() => {
+            out.push('>');
+            out.push_str(newline);
+            for l in lines {
+                escape_text(out, l);
+                out.push_str(newline);
+            }
+            out.push_str("</");
+            out.push_str(e.name);
+            out.push('>');
+        }
+        Body::Empty | Body::Children(_) | Body::Lines(_) => out.push_str(" />"),
     }
     out.push_str(newline);
 }

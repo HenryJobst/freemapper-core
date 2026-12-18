@@ -44,7 +44,7 @@ use out::{Body, Child, Element, Style, num, text_ok, write_element};
 
 use super::{DEFAULT_PRINT_SCALE, MAX_GAP_SCALES, ROOT, gap_key};
 use crate::CourseError;
-use crate::extras::{EventExtras, PpenExtras};
+use crate::extras::{ControlExtras, EventExtras, PpenExtras, StopExtras};
 use crate::model::*;
 
 /// Why an event could not be written as a `.ppen`.
@@ -319,6 +319,7 @@ pub fn write_ppen_full(
             &plan.circle_gaps[i],
             options.description_standard.as_str(),
             false,
+            extras.controls.get(&i),
         )?));
     }
     for (i, c) in event.courses.iter().enumerate() {
@@ -340,6 +341,7 @@ pub fn write_ppen_full(
                 stop,
                 exchange(stop, &event.controls[control]),
                 ids.get(si + 1).copied(),
+                extras.stops.get(&(ci, si)),
             )?));
         }
     }
@@ -1043,8 +1045,13 @@ fn control_element(
     gaps: &ControlGaps<'_>,
     standard: &str,
     map_issue: bool,
+    extra: Option<&ControlExtras>,
 ) -> Result<Element, PpenWriteError> {
     let what = format!("control {}", c.code);
+    let (punch, after) = match extra {
+        Some(x) => extras::control_extra_elements(x, &what)?,
+        None => (None, Vec::new()),
+    };
     let kind = match c.kind {
         ControlKind::Start => "start",
         ControlKind::Control => "normal",
@@ -1077,11 +1084,13 @@ fn control_element(
         (None, Some(symbols)) => kids.push(directive_element(symbols[0])),
         (None, None) => {}
     }
+    kids.extend(punch);
     for (scale, (g, _)) in gaps {
         if !g.is_empty() {
             kids.push(circle_gaps_element(*scale, g, &what)?);
         }
     }
+    kids.extend(after);
     let mut attrs = vec![("id", id.to_string()), ("kind", kind.into())];
     if c.kind == ControlKind::CrossingPoint {
         // Required by `ControlPoint.ReadAttributesAndContent`; the model keeps no orientation, and 0 is
@@ -1313,6 +1322,7 @@ fn course_control_element(
     stop: &Stop,
     exchange: bool,
     next: Option<u32>,
+    lines: Option<&StopExtras>,
 ) -> Result<Element, PpenWriteError> {
     let mut attrs = vec![("id", id.to_string()), ("control", control.to_string())];
     if exchange {
@@ -1342,6 +1352,14 @@ fn course_control_element(
             ],
             Body::Empty,
         ));
+    }
+    if let Some(l) = lines {
+        let what = format!("a visit of control {}", stop.control);
+        kids.extend(extras::text_line_elements(
+            l.text_before.as_deref(),
+            l.text_after.as_deref(),
+            &what,
+        )?);
     }
     Ok(el("course-control", attrs, children(kids)))
 }

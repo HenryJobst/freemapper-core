@@ -7,10 +7,11 @@
 use super::out::{Body, Element, num, text_ok};
 use super::{PpenWriteError, children, el};
 use crate::extras::{
-    Appearance, CustomSymbol, EventExtras, MAX_EXTRA_TEXT_CHARS, MAX_SYMBOL_TEXTS, PpenExtras,
-    PunchCard, PurpleBlend, SymbolText,
+    Appearance, ControlExtras, CustomSymbol, EventExtras, MAX_EXTRA_TEXT_CHARS, MAX_PUNCH_SIZE,
+    MAX_SYMBOL_TEXTS, PpenExtras, PunchCard, PunchPattern, PurpleBlend, SymbolText,
 };
 use crate::model::ItemScaling;
+use crate::model::MAX_TOTAL_TEXT_BYTES;
 
 /// The attributes of one element, in Purple Pen's write order.
 pub(super) type Attrs = Vec<(&'static str, String)>;
@@ -251,6 +252,80 @@ pub(super) fn limit_text(text: &str, what: &str) -> Result<(), PpenWriteError> {
     Ok(())
 }
 
+/// `<punch-pattern>`: the size, and the rows on lines of their own as Purple Pen writes them.
+pub(super) fn punch_element(p: &PunchPattern, what: &str) -> Result<Element, PpenWriteError> {
+    let n = usize::from(p.size);
+    if p.size == 0 || p.size > MAX_PUNCH_SIZE || p.dots.len() != n * n {
+        return invalid(format!(
+            "the punch pattern of {what} has {} dots for the size {}; it needs the square of a size from 1 to {MAX_PUNCH_SIZE}",
+            p.dots.len(),
+            p.size
+        ));
+    }
+    let rows = p
+        .dots
+        .chunks(n)
+        .map(|r| {
+            r.iter()
+                .map(|d| if *d { '1' } else { '0' })
+                .collect::<String>()
+        })
+        .collect();
+    Ok(el(
+        "punch-pattern",
+        vec![("size", p.size.to_string())],
+        Body::Lines(rows),
+    ))
+}
+
+/// The children of a control element that `x` adds, in Purple Pen's order: the punch pattern (which goes
+/// before the gaps) and, apart from it, the own text and the text lines (which go after them).
+pub(super) fn control_extra_elements(
+    x: &ControlExtras,
+    what: &str,
+) -> Result<(Option<Element>, Vec<Element>), PpenWriteError> {
+    let punch = x
+        .punch
+        .as_ref()
+        .map(|p| punch_element(p, what))
+        .transpose()?;
+    let mut after = Vec::new();
+    if let Some(t) = &x.description_text {
+        after.push(owned_text_el(
+            "description-text",
+            Vec::new(),
+            t,
+            &format!("the description text of {what}"),
+        )?);
+    }
+    after.extend(text_line_elements(
+        x.text_before.as_deref(),
+        x.text_after.as_deref(),
+        what,
+    )?);
+    Ok((punch, after))
+}
+
+/// `<description-text-line location="before">` and `after`, those that are set.
+pub(super) fn text_line_elements(
+    before: Option<&str>,
+    after: Option<&str>,
+    what: &str,
+) -> Result<Vec<Element>, PpenWriteError> {
+    let mut v = Vec::new();
+    for (location, t) in [("before", before), ("after", after)] {
+        if let Some(t) = t {
+            v.push(owned_text_el(
+                "description-text-line",
+                vec![("location", location.into())],
+                t,
+                &format!("a text line of {what}"),
+            )?);
+        }
+    }
+    Ok(v)
+}
+
 /// What the writer needs to know about the event-level extras before it builds anything: limits and values
 /// that Purple Pen would refuse.
 pub(super) fn check_event_extras(e: &EventExtras) -> Result<(), PpenWriteError> {
@@ -304,6 +379,38 @@ pub(super) fn check_extras(
                 "the extras name stop {s} of course {c}, which the event does not have"
             ));
         }
+    }
+    let mut bytes = 0usize;
+    for (i, c) in &x.controls {
+        let what = format!("control {}", ev.controls[*i].code);
+        control_extra_elements(c, &what)?;
+        bytes = bytes.saturating_add(
+            [&c.description_text, &c.text_before, &c.text_after]
+                .into_iter()
+                .flatten()
+                .map(String::len)
+                .sum::<usize>(),
+        );
+    }
+    for ((c, s), l) in &x.stops {
+        let what = format!("stop {} of course {}", s + 1, ev.courses[*c].name);
+        text_line_elements(l.text_before.as_deref(), l.text_after.as_deref(), &what)?;
+        bytes = bytes.saturating_add(
+            [&l.text_before, &l.text_after]
+                .into_iter()
+                .flatten()
+                .map(String::len)
+                .sum::<usize>(),
+        );
+    }
+    for t in x.event.symbol_texts.iter().flatten().flat_map(|s| &s.texts) {
+        bytes = bytes.saturating_add(t.text.len());
+    }
+    if bytes > MAX_TOTAL_TEXT_BYTES {
+        return Err(PpenWriteError::Limit(format!(
+            "more than {} MiB of texts in the extras",
+            MAX_TOTAL_TEXT_BYTES / (1024 * 1024)
+        )));
     }
     Ok(())
 }

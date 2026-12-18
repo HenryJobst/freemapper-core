@@ -2619,3 +2619,68 @@ fn a_new_item_scaling_loads_with_its_gaps() {
         assert_loads("new item scaling", &out);
     }
 }
+
+#[test]
+fn control_and_stop_extras_output_loads() {
+    use freemapper_course::extras::{ControlExtras, PunchPattern, StopExtras};
+    let control = ControlExtras {
+        punch: Some(PunchPattern {
+            size: 3,
+            dots: vec![true, false, true, false, true, false, true, false, true],
+        }),
+        description_text: Some("a < b & c".into()),
+        text_before: Some("before".into()),
+        text_after: Some("after\nline".into()),
+        map_issue: None,
+    };
+    let lines = StopExtras {
+        text_before: Some("before".into()),
+        text_after: Some("after".into()),
+    };
+    let ev = full_event();
+    let extras = PpenExtras {
+        controls: (0..ev.controls.len())
+            .map(|i| (i, control.clone()))
+            .collect(),
+        stops: ev
+            .courses
+            .iter()
+            .enumerate()
+            .flat_map(|(c, k)| (0..k.stops.len()).map(move |s| (c, s)))
+            .map(|k| (k, lines.clone()))
+            .collect(),
+        ..PpenExtras::default()
+    };
+    let o = options(PpenMap::None, DescriptionStandard::Iof2004);
+    let text = write_ppen_full(&ev, &styles_of(&ev), &extras, &o)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .text;
+    assert_loads("scratch with control extras", &text);
+    for name in FIXTURES {
+        let base = fixture(name);
+        let ev = read(&base);
+        let extras = PpenExtras {
+            controls: (0..ev.controls.len())
+                .map(|i| (i, control.clone()))
+                .collect(),
+            stops: ev
+                .courses
+                .iter()
+                .enumerate()
+                .flat_map(|(c, k)| (0..k.stops.len()).map(move |s| (c, s)))
+                .map(|k| (k, lines.clone()))
+                .collect(),
+            ..PpenExtras::default()
+        };
+        let out = write_ppen_patch_full(
+            base.as_bytes(),
+            &ev,
+            &styles_of(&ev),
+            &extras,
+            &PatchOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .text;
+        assert_loads(&format!("{name} patched with control extras"), &out);
+    }
+}
