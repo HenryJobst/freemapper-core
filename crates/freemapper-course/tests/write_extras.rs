@@ -431,6 +431,27 @@ fn patch_with_new_item_scaling_rewrites_circle_gaps() {
 }
 
 #[test]
+fn patch_with_the_same_item_scaling_does_not_add_the_gap_flag() {
+    // An old file: scaling named, gaps keyed by the print scale, no `scale-sizes-circle-gaps`. Giving the
+    // scaling back unchanged must not claim that the gaps are keyed by it.
+    let base = fixture("lincoln-park.ppen").replace(
+        "<course-appearance />",
+        "<course-appearance scale-sizes=\"RelativeToMap\" />",
+    );
+    let ev = read_ppen(base.as_bytes()).unwrap();
+    let extras = event_with(EventExtras {
+        appearance: Some(Appearance {
+            scale_sizes: Some(ItemScaling::RelativeToMap),
+            ..Appearance::default()
+        }),
+        ..EventExtras::default()
+    });
+    let out = patch(&base, &ev, &extras);
+    assert!(!out.contains("scale-sizes-circle-gaps"), "{out}");
+    assert!(out.contains("scale-sizes=\"RelativeToMap\""));
+}
+
+#[test]
 fn patch_refuses_a_new_item_scaling_that_would_lose_the_gaps_of_a_kept_course() {
     let base = fixture("lincoln-park.ppen")
         .replace("<gaps scale=\"5000\">", "<gaps scale=\"4000\">")

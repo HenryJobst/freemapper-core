@@ -17,7 +17,7 @@ existing signature or field changes)*.
   issue place) and a map from `(course, stop)` to `StopExtras` (the two text lines).
 - **Reader.** `read_ppen_full` returns the event, the styles and the extras. `read_ppen` and `read_ppen_styled`
   read as before and capture nothing extra. A punch pattern with fewer than size squared digits, or a size
-  outside 1 to 32, is an error. Texts count against the reader's text budget and are cut at 10,000 characters
+  outside 1 to 32, is an error. Texts count against the reader's text budget and are refused above 10,000 characters
   each; at most 4,096 symbol texts.
 - **Scratch writer.** `write_ppen_full` writes the settings in Purple Pen's order. `None` writes what the writer
   always wrote. The standard and language in the extras replace those of `ScratchOptions`. `scale_sizes` is the

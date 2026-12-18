@@ -1764,10 +1764,15 @@ impl<'a> Patch<'a> {
         m.attr("id", true, None);
         let style = self.style;
         let appearance = x.appearance.as_ref();
-        let (look, drops) = match appearance {
+        let (mut look, drops) = match appearance {
             Some(a) => extras_out::appearance_attrs(a)?,
             None => (Vec::new(), &[][..]),
         };
+        // The flag says the gaps are keyed by the scaling. Only a patch that rewrites the keys (a new
+        // scaling) may set it; a file that keeps its scaling keeps its flag as it is.
+        if appearance.and_then(|a| a.scale_sizes) == Some(self.v.st.item_scaling) {
+            look.retain(|(name, _)| *name != "scale-sizes-circle-gaps");
+        }
         let standard: Attrs = x
             .description_standard
             .iter()
