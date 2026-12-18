@@ -77,6 +77,28 @@ pub(super) fn line(path: Vec<Pt>, width: f64) -> Shape {
     }
 }
 
+/// The outline of the box between two opposite corners, a closed stroke of the four corners. Purple Pen's
+/// rectangles are axis-parallel; the corner radius of the file is not drawn (core ADR 0059).
+pub(super) fn rectangle(a: Pt, b: Pt, width: f64) -> Shape {
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    stroke(vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)], true, width)
+}
+
+/// The ellipse inscribed in the box between two opposite corners, a closed stroke of
+/// [`CIRCLE_SEGMENTS`] points; its four extremes lie on the sides of the box.
+pub(super) fn ellipse(a: Pt, b: Pt, width: f64) -> Shape {
+    let centre = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    let (rx, ry) = ((a.0 - b.0).abs() / 2.0, (a.1 - b.1).abs() / 2.0);
+    let path = (0..CIRCLE_SEGMENTS)
+        .map(|i| {
+            let t = (i as f64 * DEG_PER_SEGMENT).to_radians();
+            (centre.0 + rx * t.cos(), centre.1 + ry * t.sin())
+        })
+        .collect();
+    stroke(path, true, width)
+}
+
 /// The angle ranges in `[0, 360)` that `gaps` (degrees from +x towards +y) leave of a circle, merged.
 fn kept_arcs(gaps: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut cut: Vec<(f64, f64)> = Vec::new();
