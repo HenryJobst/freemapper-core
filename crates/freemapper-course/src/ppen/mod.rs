@@ -925,6 +925,274 @@ impl State {
         self.stack.last().map_or("", String::as_str)
     }
 
+    /// The look of a `course-appearance` element (only read when the extras are kept).
+    fn appearance_of(&self, e: &BytesStart<'_>) -> Result<Appearance, CourseError> {
+        let f = |n: &str| float(e, n, "course-appearance");
+        let a = Appearance {
+            circle_size_ratio: f("control-circle-size-ratio")?,
+            line_width_ratio: f("line-width-ratio")?,
+            center_dot_mm: f("center-dot-diameter")?,
+            number_size_ratio: f("number-size-ratio")?,
+            number_bold: opt_bool(e, "number-bold", "course-appearance")?,
+            number_font: attr(e, "number-font")?
+                .map(|v| bounded(v.trim(), MAX_NAME_LEN, "number font"))
+                .transpose()?,
+            number_outline_mm: f("number-outline-width")?,
+            auto_leg_gap_mm: f("auto-leg-gap-size")?,
+            scale_sizes: attr(e, "scale-sizes")?.map(|_| self.item_scaling),
+            blend: match opt_bool(e, "blend-purple", "course-appearance")? {
+                None => None,
+                Some(false) => Some(PurpleBlend::Off),
+                Some(true) => Some(match attr(e, "blend-style")?.as_deref().map(str::trim) {
+                    Some("layer") => PurpleBlend::Layer {
+                        map_layer: int(e, "lower-purple-layer", "course-appearance")?
+                            .and_then(|n| i32::try_from(n).ok())
+                            .unwrap_or(0),
+                    },
+                    _ => PurpleBlend::Blend,
+                }),
+            },
+            purple_cmyk: match (
+                f("purple-cyan")?,
+                f("purple-magenta")?,
+                f("purple-yellow")?,
+                f("purple-black")?,
+            ) {
+                (Some(c), Some(m), Some(y), Some(k)) => Some([c, m, y, k]),
+                _ => None,
+            },
+            ..Appearance::default()
+        };
+        Ok(a)
+    }
+
+    fn open_symbol(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        self.symbol_count += 1;
+        if self.symbol_count > MAX_SYMBOL_TEXTS {
+            return Err(CourseError::Limit(format!(
+                "more than {MAX_SYMBOL_TEXTS} custom symbol texts"
+            )));
+        }
+        self.symbol = Some(CustomSymbol {
+            iof_ref: bounded(
+                attr(e, "iof-2004-ref")?.unwrap_or_default().trim(),
+                MAX_CODE_LEN,
+                "custom symbol",
+            )?,
+            show_key: boolean(e, "show-key", "custom-symbol-text")?,
+            texts: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn open_symbol_text(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        self.symbol_count += 1;
+        if self.symbol_count > MAX_SYMBOL_TEXTS {
+            return Err(CourseError::Limit(format!(
+                "more than {MAX_SYMBOL_TEXTS} custom symbol texts"
+            )));
+        }
+        let name = |n: &str| -> Result<String, CourseError> {
+            bounded(
+                attr(e, n)?.unwrap_or_default().trim(),
+                MAX_NAME_LEN,
+                "symbol text attribute",
+            )
+        };
+        self.symbol_text = Some(SymbolText {
+            lang: bounded(
+                attr(e, "lang")?.unwrap_or_default().trim(),
+                MAX_STANDARD_LEN,
+                "symbol text language",
+            )?,
+            plural: boolean(e, "plural", "text")?,
+            gender: name("gender")?,
+            case: name("case")?,
+            modified_case: name("modified-case")?,
+            text: String::new(),
+        });
+        Ok(())
+    }
+
+    fn open_course_appearance(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        self.item_scaling = match attr(e, "scale-sizes")?.as_deref().map(str::trim) {
+            Some("RelativeToMap") => ItemScaling::RelativeToMap,
+            Some("RelativeTo15000") => ItemScaling::RelativeTo15000,
+            _ => ItemScaling::None,
+        };
+        self.gaps_scaled = boolean(e, "scale-sizes-circle-gaps", "course-appearance")?;
+        if self.keep_extras {
+            let a = self.appearance_of(e)?;
+            let keep = self.extras.appearance.take().unwrap_or_default();
+            self.extras.appearance = Some(Appearance {
+                descriptions_purple: keep.descriptions_purple,
+                ocad_overprint: keep.ocad_overprint,
+                ..a
+            });
+        }
+        Ok(())
+    }
+
+    fn open_control(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        if self.controls.len() >= MAX_CONTROLS {
+            return Err(CourseError::Limit(format!(
+                "more than {MAX_CONTROLS} controls"
+            )));
+        }
+        let id = need_int(e, "id", "control")?;
+        let kind_text = attr(e, "kind")?.unwrap_or_default();
+        let kind = match kind_text.trim() {
+            "normal" => PKind::Normal,
+            "start" => PKind::Start,
+            "map-issue" => PKind::MapIssue,
+            "finish" => PKind::Finish,
+            "crossing-point" => PKind::CrossingPoint,
+            "map-exchange" => PKind::MapExchange,
+            other => {
+                self.notes
+                    .add(CourseNote::UnknownElement(format!("control kind {other}")));
+                PKind::Normal
+            }
+        };
+        let mut gaps = HashMap::new();
+        if let Some(g) = attr(e, "gaps")?
+            && !g.trim().is_empty()
+        {
+            gaps.insert(0, bit_gaps(&g)?);
+        }
+        self.control = Some(PControl {
+            id,
+            kind,
+            code: None,
+            position: None,
+            columns: Default::default(),
+            column_f_text: None,
+            has_description: false,
+            gaps,
+            extras: ControlExtras {
+                map_issue: (kind == PKind::MapIssue).then(|| {
+                    match attr(e, "map-issue-location")
+                        .ok()
+                        .flatten()
+                        .as_deref()
+                        .map(str::trim)
+                    {
+                        Some("middle") => MapIssueAt::Middle,
+                        Some("end") => MapIssueAt::End,
+                        _ => MapIssueAt::Beginning,
+                    }
+                }),
+                ..ControlExtras::default()
+            },
+            punch_size: 0,
+        });
+        Ok(())
+    }
+
+    fn open_course(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        if self.courses.len() >= MAX_COURSES {
+            return Err(CourseError::Limit(format!(
+                "more than {MAX_COURSES} courses"
+            )));
+        }
+        let id = need_int(e, "id", "course")?;
+        let kind = match attr(e, "kind")?.as_deref().map(str::trim) {
+            Some("normal") => CourseKind::Normal,
+            Some("score") => CourseKind::Score,
+            other => {
+                self.notes.add(CourseNote::UnknownElement(format!(
+                    "course kind {}",
+                    other.unwrap_or("")
+                )));
+                CourseKind::Normal
+            }
+        };
+        self.course = Some(PCourse {
+            id,
+            name: String::new(),
+            kind,
+            order: int(e, "order", "course")?.unwrap_or(0),
+            first: None,
+            print_scale: None,
+            climb: None,
+            length: None,
+            secondary_title: None,
+            load: None,
+            hide_from_reports: false,
+            first_number: 1,
+            score_column: ScoreColumn::A,
+        });
+        Ok(())
+    }
+
+    fn open_course_options(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        let print_scale = float(e, "print-scale", "options")?;
+        let climb = float(e, "climb", "options")?.filter(|v| *v >= 0.0);
+        let length = float(e, "course-length", "options")?.filter(|v| *v > 0.0);
+        // A negative load means none set (`Course.load` is -1 then); a load past `u32` is no load.
+        let load = int(e, "load", "options")?.and_then(|n| u32::try_from(n).ok());
+        let hide = boolean(e, "hide-from-reports", "options")?;
+        let score_column = score_column(attr(e, "score-column")?.as_deref());
+        if let Some(c) = self.course.as_mut() {
+            if c.kind == CourseKind::Score {
+                c.score_column = score_column;
+            }
+            c.print_scale = print_scale;
+            c.climb = climb;
+            c.length = length;
+            c.load = load;
+            c.hide_from_reports = hide;
+        }
+        Ok(())
+    }
+
+    fn open_course_first(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        let first = need_int(e, "course-control", "first")?;
+        // Purple Pen refuses a first control number below 1 (`Course.Validate`).
+        let number = match int(e, "control-number", "first")? {
+            None => 1,
+            Some(n) => u32::try_from(n).ok().filter(|n| *n >= 1).ok_or_else(|| {
+                CourseError::Xml(format!(
+                    "first/@control-number {n} is not a positive number"
+                ))
+            })?,
+        };
+        if let Some(c) = self.course.as_mut() {
+            c.first = Some(first);
+            c.first_number = number;
+        }
+        Ok(())
+    }
+
+    fn open_punch_pattern(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        let size = need_int(e, "size", "punch-pattern")?;
+        if !(1..=i64::from(MAX_PUNCH_SIZE)).contains(&size) {
+            return Err(CourseError::Xml(format!(
+                "punch pattern size {size} is not between 1 and {MAX_PUNCH_SIZE}"
+            )));
+        }
+        if let Some(c) = self.control.as_mut() {
+            c.punch_size = size as usize;
+        }
+        Ok(())
+    }
+
+    fn open_descriptions(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
+        let lang = attr(e, "lang")?
+            .map(|v| bounded(v.trim(), MAX_STANDARD_LEN, "description language"))
+            .transpose()?
+            .filter(|v| !v.is_empty());
+        self.extras.description_lang = lang;
+        if let Some(color) = attr(e, "color")? {
+            let a = self
+                .extras
+                .appearance
+                .get_or_insert_with(Appearance::default);
+            a.descriptions_purple = Some(color.trim().eq_ignore_ascii_case("purple"));
+        }
+        Ok(())
+    }
+
     fn open(&mut self, e: &BytesStart<'_>, name: &str) -> Result<(), CourseError> {
         let parent = self.parent().to_string();
         match (parent.as_str(), name) {
@@ -936,78 +1204,8 @@ impl State {
                     .map(|s| bounded(s.trim(), MAX_STANDARD_LEN, "description standard"))
                     .transpose()?;
             }
-            ("event", "course-appearance") => {
-                self.item_scaling = match attr(e, "scale-sizes")?.as_deref().map(str::trim) {
-                    Some("RelativeToMap") => ItemScaling::RelativeToMap,
-                    Some("RelativeTo15000") => ItemScaling::RelativeTo15000,
-                    _ => ItemScaling::None,
-                };
-                self.gaps_scaled = boolean(e, "scale-sizes-circle-gaps", "course-appearance")?;
-                if self.keep_extras {
-                    let f = |n: &str| float(e, n, "course-appearance");
-                    let a = Appearance {
-                        circle_size_ratio: f("control-circle-size-ratio")?,
-                        line_width_ratio: f("line-width-ratio")?,
-                        center_dot_mm: f("center-dot-diameter")?,
-                        number_size_ratio: f("number-size-ratio")?,
-                        number_bold: opt_bool(e, "number-bold", "course-appearance")?,
-                        number_font: attr(e, "number-font")?
-                            .map(|v| bounded(v.trim(), MAX_NAME_LEN, "number font"))
-                            .transpose()?,
-                        number_outline_mm: f("number-outline-width")?,
-                        auto_leg_gap_mm: f("auto-leg-gap-size")?,
-                        scale_sizes: attr(e, "scale-sizes")?.map(|_| self.item_scaling),
-                        blend: match opt_bool(e, "blend-purple", "course-appearance")? {
-                            None => None,
-                            Some(false) => Some(PurpleBlend::Off),
-                            Some(true) => {
-                                Some(match attr(e, "blend-style")?.as_deref().map(str::trim) {
-                                    Some("layer") => PurpleBlend::Layer {
-                                        map_layer: int(
-                                            e,
-                                            "lower-purple-layer",
-                                            "course-appearance",
-                                        )?
-                                        .and_then(|n| i32::try_from(n).ok())
-                                        .unwrap_or(0),
-                                    },
-                                    _ => PurpleBlend::Blend,
-                                })
-                            }
-                        },
-                        purple_cmyk: match (
-                            f("purple-cyan")?,
-                            f("purple-magenta")?,
-                            f("purple-yellow")?,
-                            f("purple-black")?,
-                        ) {
-                            (Some(c), Some(m), Some(y), Some(k)) => Some([c, m, y, k]),
-                            _ => None,
-                        },
-                        ..Appearance::default()
-                    };
-                    let keep = self.extras.appearance.take().unwrap_or_default();
-                    self.extras.appearance = Some(Appearance {
-                        descriptions_purple: keep.descriptions_purple,
-                        ocad_overprint: keep.ocad_overprint,
-                        ..a
-                    });
-                }
-            }
-            ("event", "descriptions") if self.keep_extras => {
-                let lang = attr(e, "lang")?
-                    .map(|v| bounded(v.trim(), MAX_STANDARD_LEN, "description language"))
-                    .transpose()?
-                    .filter(|v| !v.is_empty());
-                self.extras.description_lang = lang;
-                if let Some(color) = attr(e, "color")? {
-                    let a = self
-                        .extras
-                        .appearance
-                        .get_or_insert_with(Appearance::default);
-                    a.descriptions_purple = Some(color.trim().eq_ignore_ascii_case("purple"));
-                }
-            }
+            ("event", "course-appearance") => self.open_course_appearance(e)?,
+            ("event", "descriptions") if self.keep_extras => self.open_descriptions(e)?,
             ("event", "ocad") if self.keep_extras => {
                 let overprint = opt_bool(e, "overprint-colors", "ocad")?;
                 let a = self
@@ -1027,61 +1225,9 @@ impl State {
                     top_to_bottom: opt_bool(e, "top-to-bottom", "punch-card")?,
                 });
             }
-            ("event", "custom-symbol-text") if self.keep_extras => {
-                self.symbol_count += 1;
-                if self.symbol_count > MAX_SYMBOL_TEXTS {
-                    return Err(CourseError::Limit(format!(
-                        "more than {MAX_SYMBOL_TEXTS} custom symbol texts"
-                    )));
-                }
-                self.symbol = Some(CustomSymbol {
-                    iof_ref: bounded(
-                        attr(e, "iof-2004-ref")?.unwrap_or_default().trim(),
-                        MAX_CODE_LEN,
-                        "custom symbol",
-                    )?,
-                    show_key: boolean(e, "show-key", "custom-symbol-text")?,
-                    texts: Vec::new(),
-                });
-            }
-            ("custom-symbol-text", "text") if self.keep_extras => {
-                self.symbol_count += 1;
-                if self.symbol_count > MAX_SYMBOL_TEXTS {
-                    return Err(CourseError::Limit(format!(
-                        "more than {MAX_SYMBOL_TEXTS} custom symbol texts"
-                    )));
-                }
-                let name = |n: &str| -> Result<String, CourseError> {
-                    bounded(
-                        attr(e, n)?.unwrap_or_default().trim(),
-                        MAX_NAME_LEN,
-                        "symbol text attribute",
-                    )
-                };
-                self.symbol_text = Some(SymbolText {
-                    lang: bounded(
-                        attr(e, "lang")?.unwrap_or_default().trim(),
-                        MAX_STANDARD_LEN,
-                        "symbol text language",
-                    )?,
-                    plural: boolean(e, "plural", "text")?,
-                    gender: name("gender")?,
-                    case: name("case")?,
-                    modified_case: name("modified-case")?,
-                    text: String::new(),
-                });
-            }
-            ("control", "punch-pattern") if self.keep_extras => {
-                let size = need_int(e, "size", "punch-pattern")?;
-                if !(1..=i64::from(MAX_PUNCH_SIZE)).contains(&size) {
-                    return Err(CourseError::Xml(format!(
-                        "punch pattern size {size} is not between 1 and {MAX_PUNCH_SIZE}"
-                    )));
-                }
-                if let Some(c) = self.control.as_mut() {
-                    c.punch_size = size as usize;
-                }
-            }
+            ("event", "custom-symbol-text") if self.keep_extras => self.open_symbol(e)?,
+            ("custom-symbol-text", "text") if self.keep_extras => self.open_symbol_text(e)?,
+            ("control", "punch-pattern") if self.keep_extras => self.open_punch_pattern(e)?,
             ("control" | "course-control", "description-text-line") if self.keep_extras => {
                 self.line_before = match attr(e, "location")?.as_deref().map(str::trim) {
                     Some("before") => Some(true),
@@ -1089,60 +1235,7 @@ impl State {
                     _ => None,
                 };
             }
-            (ROOT, "control") => {
-                if self.controls.len() >= MAX_CONTROLS {
-                    return Err(CourseError::Limit(format!(
-                        "more than {MAX_CONTROLS} controls"
-                    )));
-                }
-                let id = need_int(e, "id", "control")?;
-                let kind_text = attr(e, "kind")?.unwrap_or_default();
-                let kind = match kind_text.trim() {
-                    "normal" => PKind::Normal,
-                    "start" => PKind::Start,
-                    "map-issue" => PKind::MapIssue,
-                    "finish" => PKind::Finish,
-                    "crossing-point" => PKind::CrossingPoint,
-                    "map-exchange" => PKind::MapExchange,
-                    other => {
-                        self.notes
-                            .add(CourseNote::UnknownElement(format!("control kind {other}")));
-                        PKind::Normal
-                    }
-                };
-                let mut gaps = HashMap::new();
-                if let Some(g) = attr(e, "gaps")?
-                    && !g.trim().is_empty()
-                {
-                    gaps.insert(0, bit_gaps(&g)?);
-                }
-                self.control = Some(PControl {
-                    id,
-                    kind,
-                    code: None,
-                    position: None,
-                    columns: Default::default(),
-                    column_f_text: None,
-                    has_description: false,
-                    gaps,
-                    extras: ControlExtras {
-                        map_issue: (kind == PKind::MapIssue).then(|| {
-                            match attr(e, "map-issue-location")
-                                .ok()
-                                .flatten()
-                                .as_deref()
-                                .map(str::trim)
-                            {
-                                Some("middle") => MapIssueAt::Middle,
-                                Some("end") => MapIssueAt::End,
-                                _ => MapIssueAt::Beginning,
-                            }
-                        }),
-                        ..ControlExtras::default()
-                    },
-                    punch_size: 0,
-                });
-            }
+            (ROOT, "control") => self.open_control(e)?,
             ("control", "location") => {
                 let p = point(e, "location")?;
                 if let Some(c) = self.control.as_mut() {
@@ -1157,56 +1250,8 @@ impl State {
             ("control", "gaps" | "circle-gaps") => {
                 self.gap_scale = int(e, "scale", name)?.unwrap_or(0);
             }
-            (ROOT, "course") => {
-                if self.courses.len() >= MAX_COURSES {
-                    return Err(CourseError::Limit(format!(
-                        "more than {MAX_COURSES} courses"
-                    )));
-                }
-                let id = need_int(e, "id", "course")?;
-                let kind = match attr(e, "kind")?.as_deref().map(str::trim) {
-                    Some("normal") => CourseKind::Normal,
-                    Some("score") => CourseKind::Score,
-                    other => {
-                        self.notes.add(CourseNote::UnknownElement(format!(
-                            "course kind {}",
-                            other.unwrap_or("")
-                        )));
-                        CourseKind::Normal
-                    }
-                };
-                self.course = Some(PCourse {
-                    id,
-                    name: String::new(),
-                    kind,
-                    order: int(e, "order", "course")?.unwrap_or(0),
-                    first: None,
-                    print_scale: None,
-                    climb: None,
-                    length: None,
-                    secondary_title: None,
-                    load: None,
-                    hide_from_reports: false,
-                    first_number: 1,
-                    score_column: ScoreColumn::A,
-                });
-            }
-            ("course", "first") => {
-                let first = need_int(e, "course-control", "first")?;
-                // Purple Pen refuses a first control number below 1 (`Course.Validate`).
-                let number = match int(e, "control-number", "first")? {
-                    None => 1,
-                    Some(n) => u32::try_from(n).ok().filter(|n| *n >= 1).ok_or_else(|| {
-                        CourseError::Xml(format!(
-                            "first/@control-number {n} is not a positive number"
-                        ))
-                    })?,
-                };
-                if let Some(c) = self.course.as_mut() {
-                    c.first = Some(first);
-                    c.first_number = number;
-                }
-            }
+            (ROOT, "course") => self.open_course(e)?,
+            ("course", "first") => self.open_course_first(e)?,
             ("course", "labels") => {
                 // Purple Pen labels a normal course by sequence number and a score course by code; the
                 // overprint always prints sequence numbers.
@@ -1222,25 +1267,7 @@ impl State {
                         .add(CourseNote::UnknownElement("course:label-kind".into()));
                 }
             }
-            ("course", "options") => {
-                let print_scale = float(e, "print-scale", "options")?;
-                let climb = float(e, "climb", "options")?.filter(|v| *v >= 0.0);
-                let length = float(e, "course-length", "options")?.filter(|v| *v > 0.0);
-                // A negative load means none set (`Course.load` is -1 then); a load past `u32` is no load.
-                let load = int(e, "load", "options")?.and_then(|n| u32::try_from(n).ok());
-                let hide = boolean(e, "hide-from-reports", "options")?;
-                let score_column = score_column(attr(e, "score-column")?.as_deref());
-                if let Some(c) = self.course.as_mut() {
-                    if c.kind == CourseKind::Score {
-                        c.score_column = score_column;
-                    }
-                    c.print_scale = print_scale;
-                    c.climb = climb;
-                    c.length = length;
-                    c.load = load;
-                    c.hide_from_reports = hide;
-                }
-            }
+            ("course", "options") => self.open_course_options(e)?,
             (ROOT, "course-control") => {
                 if self.cc_count >= MAX_COURSE_CONTROLS {
                     return Err(CourseError::Limit(format!(
