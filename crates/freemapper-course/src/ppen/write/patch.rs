@@ -12,17 +12,19 @@ use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use super::base::{Base, Object, Span, Store, base_text, parse_base};
+use super::extras::{self as extras_out, Attrs};
 use super::out::{Body, Child, Element, Style, escape_attr, escape_text, write_element};
 use super::{
     AssignedIds, Frame, KeptObject, MAX_ID, Plan, PpenWriteError, Written, check_limits,
     circle_gaps_element, control_element, course_control_element, course_element, courses_element,
     directive_element, directive_symbols, exchange, leg_element, same_part, same_points,
-    same_ranges, special_element,
+    same_ranges, special_element, wants_map_issue,
 };
 use crate::CourseError;
+use crate::extras::{ControlExtras, CustomSymbol, EventExtras, PpenExtras, StopExtras};
 use crate::model::*;
 use crate::ppen::{
-    DEFAULT_PRINT_SCALE, GapRules, MAX_GAP_SCALES, PControl, PKind, State, gap_key,
+    DEFAULT_PRINT_SCALE, GapRules, MAX_GAP_SCALES, PControl, PKind, State, gap_key, read_ppen_full,
     read_ppen_styled, scale, special_read,
 };
 use crate::xml::{drive, xml_err};
@@ -92,14 +94,41 @@ pub fn write_ppen_patch_styled(
     styles: &SpecialStyles,
     options: &PatchOptions,
 ) -> Result<Written, PpenWriteError> {
+    write_ppen_patch_full(base, event, styles, &PpenExtras::default(), options)
+}
+
+/// Writes `event` into `base` like [`write_ppen_patch_styled`], with what the model leaves out from `extras`
+/// (core ADR 0060). The `<event>` element is no longer left as it is: every setting of [`EventExtras`] that is
+/// `Some` is written, the others stay as the file has them, and attributes and elements the writer does not
+/// know are carried. A symbol text is replaced only when it differs from the file's, matched by its symbol.
+/// An entry of `extras.controls` or `extras.stops` is the whole truth for its object, and an object without an
+/// entry keeps what the file has. Settings of `extras.event.appearance.scale_sizes` that differ from the
+/// file's key the circle gaps of the event's courses anew; a patch that would leave the gaps of a course the
+/// event does not mention at the old key is refused, since Purple Pen would no longer find them. With empty
+/// extras the result is that of `write_ppen_patch_styled`, byte for byte.
+pub fn write_ppen_patch_full(
+    base: &[u8],
+    event: &RawEvent,
+    styles: &SpecialStyles,
+    extras: &PpenExtras,
+    options: &PatchOptions,
+) -> Result<Written, PpenWriteError> {
     let text = base_text(base)?;
     let parsed = parse_base(text)?;
-    let (reader, reader_styles) = read_ppen_styled(base)?;
+    // The extras of the file are read only when there is something to compare them with, so that a patch
+    // without extras reads exactly what it always did.
+    let (reader, reader_styles, base_extras) = if extras.is_empty() {
+        let (r, s) = read_ppen_styled(base)?;
+        (r, s, PpenExtras::default())
+    } else {
+        read_ppen_full(base)?
+    };
     let mut st = State::default();
     drive(base, &mut st)?;
     check_limits(event)?;
+    extras_out::check_extras(extras, event)?;
     let view = View::new(text, &parsed, &st, &reader, &reader_styles)?;
-    Patch::new(event, styles, &view, options)?.write()
+    Patch::new(event, styles, extras, &base_extras, &view, options)?.write()
 }
 
 fn mismatch() -> PpenWriteError {
@@ -334,6 +363,8 @@ fn geometry(s: &Special<RawPoint>) -> Geometry {
         }
         Special::Image { from, to, .. } => ("image", pts(&[*from, *to]), None),
         Special::Descriptions { from, to, .. } => ("descriptions", pts(&[*from, *to]), None),
+        Special::Rectangle { from, to, .. } => ("rectangle", pts(&[*from, *to]), None),
+        Special::Ellipse { from, to, .. } => ("ellipse", pts(&[*from, *to]), None),
         Special::Text {
             pt, text, size_mm, ..
         } => (
@@ -383,7 +414,13 @@ fn parts(
                 }
             }
         }
-        Special::Line { .. } => {
+        Special::Line { .. } | Special::Rectangle { .. } | Special::Ellipse { .. } => {
+            if let Special::Rectangle {
+                corner_radius_mm, ..
+            } = s
+            {
+                out.push(("radius", bits(*corner_radius_mm).to_string()));
+            }
             if let Some(a) = styles.lines.get(&index) {
                 out.push((
                     "appearance",
@@ -673,7 +710,7 @@ fn patch_ids(
 /// One attribute of a written element: carried from the base text, or new (escaped when written).
 enum AttrOut<'t> {
     Base(&'t str, &'t str),
-    New(&'static str, String),
+    New(String, String),
 }
 
 enum KidOut<'t> {
@@ -737,6 +774,138 @@ fn rank(store: Option<Store>, name: &str, scale: i64) -> Rank {
         },
     };
     (r, 0, 0)
+}
+
+/// The position of a child of `<event>` in Purple Pen's write order; unknown children go last.
+fn event_rank(name: &str) -> u8 {
+    [
+        "title",
+        "notes",
+        "map",
+        "standards",
+        "all-controls",
+        "print-area",
+        "numbering",
+        "punch-card",
+        "course-appearance",
+        "descriptions",
+        "ocad",
+        "custom-symbol-text",
+        "livelox",
+    ]
+    .iter()
+    .position(|n| *n == name)
+    .map_or(u8::MAX, |i| i as u8)
+}
+
+/// The child `name` of `m` with the attributes `attrs`: the child of the file with those attributes set (and
+/// `drops` taken out), or a new child. Attributes of the file the extras do not name keep their place.
+fn merge_element(
+    m: &mut Merge<'_>,
+    name: &'static str,
+    mut attrs: Attrs,
+    drops: &[&str],
+    style: &Style,
+) -> Result<(), PpenWriteError> {
+    if attrs.is_empty() && drops.is_empty() {
+        return Ok(());
+    }
+    let Some(i) = m.find_kid(name) else {
+        // Purple Pen refuses `descriptions` without a language.
+        if name == "descriptions" && !attrs.iter().any(|(k, _)| *k == "lang") {
+            attrs.insert(0, ("lang", "en".into()));
+        }
+        m.push(Element {
+            name,
+            attrs: attrs.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            body: Body::Empty,
+        });
+        return Ok(());
+    };
+    let mut s = Merge::sub(m.text, &m.base_kids[i].0)?;
+    for (k, base) in s.base_attrs.clone() {
+        if drops.contains(&k) {
+            s.drop_attr(k);
+            continue;
+        }
+        match attrs.iter().find(|(n, _)| *n == k) {
+            Some((_, new)) => s.attr(k, same_attr(k, base, new), Some(new.clone())),
+            None => s.attr(k, true, None),
+        }
+    }
+    for (n, new) in &attrs {
+        if !s.base_attrs.iter().any(|(k, _)| k == n) {
+            s.attr(n, false, Some(new.clone()));
+        }
+    }
+    if let Some(t) = s.finish(name, 2, style) {
+        m.replace_kid(i, t);
+    }
+    Ok(())
+}
+
+/// The value of attribute `name` in the file is the one the writer would write: as numbers as Purple Pen
+/// stores them (`f32`), as truth values (`1` is `true`), else as text (the colour of the descriptions without
+/// regard to case).
+fn same_attr(name: &str, base: &str, new: &str) -> bool {
+    let (b, n) = (base.trim(), new.trim());
+    let truth = |t: &str| match t {
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
+        _ => None,
+    };
+    if matches!(n, "true" | "false") {
+        return truth(b) == truth(n);
+    }
+    if let (Ok(x), Ok(y)) = (b.parse::<f32>(), n.parse::<f32>()) {
+        return x == y;
+    }
+    if name == "color" {
+        return b.eq_ignore_ascii_case(n);
+    }
+    b == n
+}
+
+/// The custom symbol text of `m` at child `i`, which the file reads as `base`, changed to `new`: its
+/// `show-key` and the texts that differ, the others kept as they are. `None` when the element cannot be
+/// merged text by text (an older file with the text right inside it): the caller writes a new element.
+fn merge_symbol(
+    m: &Merge<'_>,
+    i: usize,
+    base: &CustomSymbol,
+    new: &CustomSymbol,
+    style: &Style,
+) -> Result<Option<String>, PpenWriteError> {
+    let mut s = Merge::sub(m.text, &m.base_kids[i].0)?;
+    let at: Vec<usize> = (0..s.base_kids.len())
+        .filter(|&k| s.base_kids[k].1 == "text")
+        .collect();
+    if at.len() != base.texts.len() {
+        return Ok(None);
+    }
+    s.attr("iof-2004-ref", true, None);
+    s.attr(
+        "show-key",
+        base.show_key == new.show_key,
+        Some(new.show_key.to_string()),
+    );
+    for (k, t) in new.texts.iter().enumerate() {
+        match (at.get(k), base.texts.get(k)) {
+            (Some(&b), Some(old)) if old == t => s.keep_kid(b),
+            (Some(&b), _) => {
+                s.drop_kid(b);
+                s.push(extras_out::symbol_text_element(&new.iof_ref, t)?);
+            }
+            (None, _) => s.push(extras_out::symbol_text_element(&new.iof_ref, t)?),
+        }
+    }
+    for &b in at.iter().skip(new.texts.len()) {
+        s.drop_kid(b);
+    }
+    Ok(Some(
+        s.finish("custom-symbol-text", 2, style)
+            .unwrap_or_else(|| m.text[m.base_kids[i].0.clone()].to_string()),
+    ))
 }
 
 /// The name of the element that starts at the beginning of `t`.
@@ -844,6 +1013,8 @@ struct Merge<'t> {
     kids: Vec<(Rank, KidOut<'t>)>,
     changed: bool,
     head_changed: bool,
+    /// The children are those of `<event>`, in the order of its own write.
+    event: bool,
 }
 
 impl<'t> Merge<'t> {
@@ -870,6 +1041,22 @@ impl<'t> Merge<'t> {
             kids: Vec::new(),
             changed: false,
             head_changed: false,
+            event: false,
+        }
+    }
+
+    /// The `<event>` element at `span`.
+    fn event(text: &'t str, span: &Span) -> Result<Merge<'t>, PpenWriteError> {
+        let mut m = Merge::sub(text, span)?;
+        m.event = true;
+        Ok(m)
+    }
+
+    fn rank_of(&self, name: &str, scale: i64) -> Rank {
+        if self.event {
+            (event_rank(name), 0, 0)
+        } else {
+            rank(self.store, name, scale)
         }
     }
 
@@ -889,7 +1076,7 @@ impl<'t> Merge<'t> {
     }
 
     /// An attribute the writer owns: the base text if the value is the same, else `new` (none drops it).
-    fn attr(&mut self, name: &'static str, same: bool, new: Option<String>) {
+    fn attr(&mut self, name: &str, same: bool, new: Option<String>) {
         let found = self.base_attrs.iter().position(|(k, _)| *k == name);
         if let Some(i) = found {
             self.attr_used[i] = true;
@@ -907,7 +1094,7 @@ impl<'t> Merge<'t> {
         self.changed = true;
         self.head_changed = true;
         if let Some(v) = new {
-            self.attrs.push(AttrOut::New(name, v));
+            self.attrs.push(AttrOut::New(name.to_string(), v));
         }
     }
 
@@ -927,7 +1114,7 @@ impl<'t> Merge<'t> {
         } else {
             0
         };
-        rank(self.store, name, scale)
+        self.rank_of(name, scale)
     }
 
     fn keep_kid(&mut self, i: usize) {
@@ -985,7 +1172,7 @@ impl<'t> Merge<'t> {
             .unwrap_or(0);
         self.changed = true;
         self.kids
-            .push((rank(self.store, e.name, scale), KidOut::New(e)));
+            .push((self.rank_of(e.name, scale), KidOut::New(e)));
     }
 
     /// The element as text from its `<` to its last `>`, or `None` if nothing changed.
@@ -1113,7 +1300,7 @@ impl Kids {
                     Child::Raw(_) => None,
                 })
                 .collect(),
-            Body::Empty | Body::Text(_) => Vec::new(),
+            Body::Empty | Body::Text(_) | Body::Lines(_) => Vec::new(),
         })
     }
 
@@ -1135,6 +1322,13 @@ enum Edit {
 struct Patch<'a> {
     ev: &'a RawEvent,
     styles: &'a SpecialStyles,
+    /// What the model leaves out, and what the base file has of it.
+    extras: &'a PpenExtras,
+    base_extras: &'a PpenExtras,
+    /// The standard of the descriptions the patch writes: the extras' or the file's.
+    standard: String,
+    /// The `<event>` element as the patch writes it, if it changes.
+    event_edit: Option<String>,
     v: &'a View<'a>,
     m: Matches,
     plan: Plan<'a>,
@@ -1170,6 +1364,8 @@ impl<'a> Patch<'a> {
     fn new(
         ev: &'a RawEvent,
         styles: &'a SpecialStyles,
+        extras: &'a PpenExtras,
+        base_extras: &'a PpenExtras,
         v: &'a View<'a>,
         options: &PatchOptions,
     ) -> Result<Patch<'a>, PpenWriteError> {
@@ -1239,11 +1435,22 @@ impl<'a> Patch<'a> {
             .filter(|bi| !matched_courses.contains(bi) && !deleted_courses.contains(bi))
             .collect();
 
+        // The item scaling the file will have: the circle gaps of the event's courses are keyed by it.
+        let new_scaling = extras
+            .event
+            .appearance
+            .as_ref()
+            .and_then(|a| a.scale_sizes)
+            .unwrap_or(st.item_scaling);
         let map_issue = ev
             .controls
             .iter()
             .zip(&m.controls)
-            .map(|(c, b)| b.is_some_and(|b| is_map_issue(c, &st.controls[b])))
+            .enumerate()
+            .map(|(i, (c, b))| {
+                b.is_some_and(|b| is_map_issue(c, &st.controls[b]))
+                    || wants_map_issue(c, extras.controls.get(&i))
+            })
             .collect();
         let kept_symbols = ev
             .controls
@@ -1263,7 +1470,7 @@ impl<'a> Patch<'a> {
             Frame {
                 ids,
                 map_scale: st.map_scale,
-                item_scaling: st.item_scaling,
+                item_scaling: new_scaling,
                 map_issue,
                 kept_symbols,
                 other_courses,
@@ -1430,8 +1637,36 @@ impl<'a> Patch<'a> {
                 next = cc.next;
             }
         }
+        if new_scaling != st.item_scaling {
+            // Purple Pen looks the gaps of a course up under the key of the new scaling, so a course the
+            // patch does not rewrite would lose its gaps.
+            for (id, visits) in &kept_visits {
+                let Some(&ci) = v.control_by_id.get(id) else {
+                    continue;
+                };
+                if let Some((key, bi)) = visits
+                    .iter()
+                    .find(|(key, _)| !v.rules.gaps_at(&st.controls[ci], *key).is_empty())
+                {
+                    return Err(PpenWriteError::Unsupported(format!(
+                        "the item scaling changes, but course {} of the base file, which the event does not \
+                         mention, has circle gaps at 1:{key}; Purple Pen would no longer find them",
+                        v.course_label(*bi)
+                    )));
+                }
+            }
+        }
+        let standard = extras
+            .event
+            .description_standard
+            .clone()
+            .unwrap_or_else(|| v.standard.clone());
         Ok(Patch {
             styles,
+            extras,
+            base_extras,
+            standard,
+            event_edit: None,
             ev,
             v,
             m,
@@ -1503,12 +1738,116 @@ impl<'a> Patch<'a> {
     }
 
     fn write(mut self) -> Result<Written, PpenWriteError> {
+        self.event_settings()?;
         self.controls()?;
         self.courses()?;
         self.legs()?;
         self.specials()?;
         let kept = self.kept();
         self.assemble(kept)
+    }
+
+    /// The settings of `<event>` that the extras name. Every attribute and child the extras do not name is
+    /// carried as the file has it.
+    fn event_settings(&mut self) -> Result<(), PpenWriteError> {
+        let x = &self.extras.event;
+        if *x == EventExtras::default() {
+            return Ok(());
+        }
+        let v = self.v;
+        if v.base.event.is_empty() {
+            return Err(PpenWriteError::Unsupported(
+                "the base file has no event element to take the event settings".into(),
+            ));
+        }
+        let mut m = Merge::event(v.text, &v.base.event)?;
+        m.attr("id", true, None);
+        let style = self.style;
+        let appearance = x.appearance.as_ref();
+        let (mut look, drops) = match appearance {
+            Some(a) => extras_out::appearance_attrs(a)?,
+            None => (Vec::new(), &[][..]),
+        };
+        // The flag says the gaps are keyed by the scaling. Only a patch that rewrites the keys (a new
+        // scaling) may set it; a file that keeps its scaling keeps its flag as it is.
+        if appearance.and_then(|a| a.scale_sizes) == Some(self.v.st.item_scaling) {
+            look.retain(|(name, _)| *name != "scale-sizes-circle-gaps");
+        }
+        let standard: Attrs = x
+            .description_standard
+            .iter()
+            .map(|s| ("description", s.clone()))
+            .collect();
+        let descriptions = extras_out::descriptions_attrs(
+            x.description_lang.as_deref(),
+            appearance.and_then(|a| a.descriptions_purple),
+        )?;
+        let ocad: Attrs = appearance
+            .and_then(|a| a.ocad_overprint)
+            .map(|b| ("overprint-colors", b.to_string()))
+            .into_iter()
+            .collect();
+        let card = x
+            .punch_card
+            .as_ref()
+            .map(extras_out::punch_card_attrs)
+            .unwrap_or_default();
+        for (name, attrs, drops) in [
+            ("standards", standard, &[][..]),
+            ("punch-card", card, &[][..]),
+            ("course-appearance", look, drops),
+            ("descriptions", descriptions, &[][..]),
+            ("ocad", ocad, &[][..]),
+        ] {
+            merge_element(&mut m, name, attrs, drops, style)?;
+        }
+        if let Some(list) = &x.symbol_texts {
+            let base = self
+                .base_extras
+                .event
+                .symbol_texts
+                .clone()
+                .unwrap_or_default();
+            let at: Vec<usize> = (0..m.base_kids.len())
+                .filter(|&i| m.base_kids[i].1 == "custom-symbol-text")
+                .collect();
+            if at.len() != base.len() {
+                return Err(mismatch());
+            }
+            let mut taken = vec![false; base.len()];
+            for d in list {
+                let same = (0..base.len()).find(|&j| !taken[j] && base[j].iof_ref == d.iof_ref);
+                match same {
+                    Some(j) if base[j] == *d => {
+                        taken[j] = true;
+                        m.keep_kid(at[j]);
+                    }
+                    Some(j) => {
+                        taken[j] = true;
+                        match merge_symbol(&m, at[j], &base[j], d, style)? {
+                            Some(t) => m.replace_kid(at[j], t),
+                            None => {
+                                m.drop_kid(at[j]);
+                                m.push(extras_out::symbol_element(d)?);
+                            }
+                        }
+                    }
+                    None => m.push(extras_out::symbol_element(d)?),
+                }
+            }
+            for (j, t) in taken.iter().enumerate() {
+                if !t {
+                    m.drop_kid(at[j]);
+                }
+            }
+        }
+        if let Some(t) = m.finish("event", 1, style) {
+            let old = v.base.event.len();
+            self.size = self.size.saturating_sub(old).saturating_add(t.len());
+            self.check_size()?;
+            self.event_edit = Some(t);
+        }
+        Ok(())
     }
 
     /// The circle-gap scales `EventDB.FixControlPointGaps` fills from old gaps: the map scale and the print
@@ -1541,13 +1880,23 @@ impl<'a> Patch<'a> {
             let id = self.plan.ids.controls[ei];
             let gaps = &self.plan.circle_gaps[ei];
             let Some(bi) = self.m.controls[ei] else {
-                let e = control_element(ec, id, gaps, &self.v.standard, false)?;
+                let e = control_element(
+                    ec,
+                    id,
+                    gaps,
+                    &self.standard,
+                    wants_map_issue(ec, self.extras.controls.get(&ei)),
+                    self.extras.controls.get(&ei),
+                )?;
                 self.insert(Store::Control, &e)?;
                 continue;
             };
             let v = self.v;
             let (pc, rc) = (&v.st.controls[bi], &v.reader.controls[bi]);
-            let same_kind = kind_code(ec.kind) == pkind_code(pc.kind);
+            // The extras turn a start into a map issue point (and move one in its leg).
+            let wants_issue = wants_map_issue(ec, self.extras.controls.get(&ei));
+            let converts = wants_issue && pc.kind != PKind::MapIssue;
+            let same_kind = kind_code(ec.kind) == pkind_code(pc.kind) && !converts;
             let same_code = match (ec.kind == ControlKind::Control, pc.kind == PKind::Normal) {
                 (true, true) => rc.code == ec.code,
                 (false, false) => true,
@@ -1559,13 +1908,20 @@ impl<'a> Patch<'a> {
                 _ => false,
             };
             // A map issue point keeps its kind (the model reads it as a start) and so its one description box.
-            let map_issue = is_map_issue(ec, pc);
+            let map_issue = is_map_issue(ec, pc) || wants_issue;
+            let same_place = !wants_issue
+                || (!converts
+                    && self.base_extras.controls.get(&bi).and_then(|x| x.map_issue)
+                        == self.extras.controls.get(&ei).and_then(|x| x.map_issue));
             // A finish, crossing point or map issue point keeps the base's symbol when the event gives none,
             // and gets Purple Pen's symbol for a new control when the base has none either (as the 0.4.1
             // writer wrote it): Purple Pen fails on such a control once the file is open.
             let one_symbol = directive_symbols(ec.kind, map_issue).is_some();
             let same_description = if kept_symbol(ec, pc, rc).is_some() {
                 true
+            } else if converts {
+                // The six columns of a start do not fit a map issue point.
+                false
             } else if one_symbol
                 && symbol_of(&ec.description).is_none()
                 && symbol_of(&rc.description).is_none()
@@ -1580,11 +1936,27 @@ impl<'a> Patch<'a> {
                 .filter(|(k, (g, _))| !same_ranges(rules.gaps_at(pc, **k), g))
                 .map(|(k, (g, _))| (*k, *g))
                 .collect();
+            // An entry of the extras is the whole truth for its control; without one the file's stay.
+            let entry = self.extras.controls.get(&ei);
+            let none = ControlExtras::default();
+            let was = self.base_extras.controls.get(&bi).unwrap_or(&none);
+            let (same_punch, same_text, same_lines) = match entry {
+                Some(x) => (
+                    x.punch == was.punch,
+                    x.description_text == was.description_text,
+                    (&x.text_before, &x.text_after) == (&was.text_before, &was.text_after),
+                ),
+                None => (true, true, true),
+            };
             if same_kind
                 && same_code
                 && same_location
                 && same_description
                 && changed_gaps.is_empty()
+                && same_punch
+                && same_text
+                && same_lines
+                && same_place
             {
                 continue;
             }
@@ -1603,11 +1975,18 @@ impl<'a> Patch<'a> {
                     });
                 }
             }
-            let full = control_element(ec, id, &BTreeMap::new(), &v.standard, map_issue)?;
+            let full = control_element(ec, id, &BTreeMap::new(), &self.standard, map_issue, entry)?;
             let obj = v.control_objs[bi];
             let mut m = Merge::object(v.text, v.object(obj));
             m.attr("id", true, None);
             m.attr("kind", same_kind, attr_of(&full, "kind"));
+            if wants_issue {
+                m.attr(
+                    "map-issue-location",
+                    same_place,
+                    attr_of(&full, "map-issue-location"),
+                );
+            }
             if ec.kind == ControlKind::CrossingPoint {
                 // Required on a crossing point; one of the base stays.
                 let has = m.base_attrs.iter().any(|(k, _)| *k == "orientation");
@@ -1617,6 +1996,17 @@ impl<'a> Patch<'a> {
             m.kids(&["code"], same_code, kids.take("code"));
             m.kids(&["location"], same_location, kids.take("location"));
             m.kids(&["description"], same_description, kids.take("description"));
+            m.kids(&["punch-pattern"], same_punch, kids.take("punch-pattern"));
+            m.kids(
+                &["description-text"],
+                same_text,
+                kids.take("description-text"),
+            );
+            m.kids(
+                &["description-text-line"],
+                same_lines,
+                kids.take("description-text-line"),
+            );
             if !changed_gaps.is_empty() {
                 // Changed scales replace their `gaps` and `circle-gaps`; old gaps for every scale (the `gaps`
                 // attribute) become explicit entries where Purple Pen would put them on load.
@@ -1830,8 +2220,9 @@ impl<'a> Patch<'a> {
             let exchange = exchange(stop, &self.ev.controls[ci]);
             let id = self.cc_ids[ei][si];
             let next = self.cc_ids[ei].get(si + 1).copied();
+            let entry = self.extras.stops.get(&(ei, si));
             let Some(bid) = chain.get(si) else {
-                let e = course_control_element(id, control, stop, exchange, next)?;
+                let e = course_control_element(id, control, stop, exchange, next, entry)?;
                 self.insert(Store::CourseControl, &e)?;
                 continue;
             };
@@ -1845,11 +2236,26 @@ impl<'a> Patch<'a> {
             let same_next = pcc.next == next.map(i64::from);
             let same_number = pcc.number_at.map(|o| (bits(o.dx_mm), bits(o.dy_mm)))
                 == stop.number_text_at.map(|o| (bits(o.dx_mm), bits(o.dy_mm)));
-            if same_control && same_exchange && same_flip && same_points && same_next && same_number
+            let same_lines = match (entry, self.m.courses[ei]) {
+                (Some(x), Some(bc)) => {
+                    let none = StopExtras::default();
+                    let was = self.base_extras.stops.get(&(bc, si)).unwrap_or(&none);
+                    x == was
+                }
+                (Some(x), None) => *x == StopExtras::default(),
+                (None, _) => true,
+            };
+            if same_control
+                && same_exchange
+                && same_flip
+                && same_points
+                && same_next
+                && same_number
+                && same_lines
             {
                 continue;
             }
-            let full = course_control_element(id, control, stop, exchange, next)?;
+            let full = course_control_element(id, control, stop, exchange, next, entry)?;
             let mut m = Merge::object(v.text, v.object(obj));
             m.attr("id", true, None);
             m.attr("control", same_control, attr_of(&full, "control"));
@@ -1866,6 +2272,11 @@ impl<'a> Patch<'a> {
                 &["number-location"],
                 same_number,
                 kids.take("number-location"),
+            );
+            m.kids(
+                &["description-text-line"],
+                same_lines,
+                kids.take("description-text-line"),
             );
             let merged = m.finish(Store::CourseControl.element(), 1, self.style);
             self.replace(obj, merged)?;
@@ -2008,7 +2419,7 @@ impl<'a> Patch<'a> {
             let (d_text, d_font, d_look, d_image, d_attrs) = (
                 differs(&["text"]),
                 differs(&["size", "font"]),
-                differs(&["appearance", "color", "columns"]),
+                differs(&["appearance", "color", "columns", "radius"]),
                 differs(&["format", "data"]),
                 differs(&["orientation", "stretch"]),
             );
@@ -2144,6 +2555,9 @@ impl<'a> Patch<'a> {
                 Edit::Replace(t) => t,
             };
             splices.push((span.start, span.end, t));
+        }
+        if let Some(t) = self.event_edit {
+            splices.push((v.base.event.start, v.base.event.end, t));
         }
         let inserting = !self.inserts.is_empty();
         for (store, texts) in self.inserts {

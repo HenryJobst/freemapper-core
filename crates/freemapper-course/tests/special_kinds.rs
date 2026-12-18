@@ -78,8 +78,14 @@ const SPECIALS: &str = r#"  <special-object id="20" kind="registration-mark">
     <courses all="true" />
   </special-object>
   <special-object id="28" kind="rectangle">
+    <appearance line-kind="dashed" color="0,1,1,0" line-width="0.6" gap-size="0.4" dash-size="1.5" corner-radius="2" />
     <location x="1" y="2" />
     <location x="3" y="4" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="29" kind="ellipse">
+    <location x="5" y="6" />
+    <location x="9" y="8" />
     <courses all="true" />
   </special-object>
 "#;
@@ -279,8 +285,7 @@ fn the_new_kinds_are_not_unknown_any_more() {
             _ => None,
         })
         .collect();
-    // Only the rectangle, which the model still has no variant for.
-    assert_eq!(unknown, ["special:rectangle"]);
+    assert!(unknown.is_empty(), "{unknown:?}");
 }
 
 #[test]
@@ -507,20 +512,24 @@ fn scratch_writes_the_appearance_of_a_line() {
 #[test]
 fn what_the_reader_gives_the_scratch_writer_writes_back() {
     let (ev, styles) = read_styled(&base());
-    // The rectangle is not in the model, so it is not written.
     let text = write_ppen_styled(&ev, &styles, &scratch_options())
         .unwrap()
         .text;
     let (again, again_styles) = read_styled(&text);
-    assert_eq!(ev.specials.len(), 8);
-    assert_eq!(again.specials.len(), 8);
+    assert_eq!(ev.specials.len(), 10);
+    assert_eq!(again.specials.len(), 10);
     for (a, b) in ev.specials.iter().zip(&again.specials) {
         assert_eq!(
             a.clone().map_points(|p| (p.x_mm as f32, p.y_mm as f32)),
             b.clone().map_points(|p| (p.x_mm as f32, p.y_mm as f32))
         );
     }
-    assert_eq!(styles, again_styles);
+    // An ellipse without an `appearance` is written with Purple Pen's new-line look, as a line is.
+    let mut expected = styles.clone();
+    expected
+        .lines
+        .insert(index_of(&ev, 29), LineAppearance::default());
+    assert_eq!(expected, again_styles);
 }
 
 // --- Patch ------------------------------------------------------------------------------------------------
@@ -679,7 +688,7 @@ fn a_text_without_a_box_gets_a_new_one_when_its_text_changes() {
 fn widening_a_line_changes_its_appearance_line_only() {
     let b = base();
     let (ev, mut styles) = read_styled(&b);
-    styles.lines.values_mut().for_each(|a| a.width_mm = 1.0);
+    styles.lines.get_mut(&index_of(&ev, 25)).unwrap().width_mm = 1.0;
     let out = patch(&b, &ev, &styles);
     assert_eq!(
         changed_lines(&b, &out),
@@ -763,7 +772,7 @@ fn a_new_text_is_added_to_a_patched_file() {
 }
 
 #[test]
-fn the_rectangle_the_model_does_not_hold_stays_in_the_patched_file() {
+fn an_object_left_out_of_the_event_stays_in_the_patched_file() {
     let b = base();
     let (mut ev, styles) = read_styled(&b);
     ev.specials
@@ -779,6 +788,7 @@ fn the_rectangle_the_model_does_not_hold_stays_in_the_patched_file() {
     // Left out of the event, an object of the file is kept; only a deletion removes it.
     let kept = patch(&b, &ev, &shifted);
     assert!(kept.contains("kind=\"rectangle\"") && kept.contains("registration-mark"));
+    assert!(kept.contains("kind=\"ellipse\""));
     let gone = write_ppen_patch_styled(
         b.as_bytes(),
         &ev,
@@ -794,4 +804,242 @@ fn the_rectangle_the_model_does_not_hold_stays_in_the_patched_file() {
     .unwrap()
     .text;
     assert!(gone.contains("kind=\"rectangle\"") && !gone.contains("registration-mark"));
+}
+
+// --- Rectangle and ellipse (ADR 0059) ---------------------------------------------------------------------
+
+#[test]
+fn reads_a_rectangle_with_look_and_corner_radius() {
+    let (ev, styles) = read_styled(&base());
+    let i = index_of(&ev, 28);
+    assert_eq!(
+        ev.specials[i],
+        Special::Rectangle {
+            id: Some(28),
+            from: pt(1.0, 2.0),
+            to: pt(3.0, 4.0),
+            corner_radius_mm: 2.0,
+            courses: all()
+        }
+    );
+    assert_eq!(
+        styles.lines[&i],
+        LineAppearance {
+            kind: LineKind::Dashed,
+            color: SpecialColor::Cmyk {
+                c: 0.0,
+                m: 1.0,
+                y: 1.0,
+                k: 0.0
+            },
+            width_mm: 0.6,
+            gap_mm: Some(0.4),
+            dash_mm: Some(1.5),
+        }
+    );
+    assert!(!ev.notes.iter().any(
+        |n| matches!(n, CourseNote::UnknownElement(s) if s.contains("rectangle") || s.contains("ellipse"))
+    ));
+}
+
+#[test]
+fn reads_an_ellipse() {
+    let (ev, styles) = read_styled(&base());
+    let i = index_of(&ev, 29);
+    assert_eq!(
+        ev.specials[i],
+        Special::Ellipse {
+            id: Some(29),
+            from: pt(5.0, 6.0),
+            to: pt(9.0, 8.0),
+            courses: all()
+        }
+    );
+    // No `appearance` in the file: no look of its own, as for a line.
+    assert!(!styles.lines.contains_key(&i));
+    assert_eq!(ev.specials[i].points(), 2);
+}
+
+#[test]
+fn a_rectangle_without_two_locations_is_noted() {
+    let xml = base().replace("    <location x=\"3\" y=\"4\" />\r\n", "");
+    let ev = read_ppen(xml.as_bytes()).unwrap();
+    assert!(ev.specials.iter().all(|s| s.id() != Some(28)));
+    assert!(ev.notes.contains(&CourseNote::UnknownElement(
+        "special:rectangle without a box".into()
+    )));
+}
+
+#[test]
+fn scratch_writes_rectangle_and_ellipse() {
+    let text = scratch_styled(
+        vec![
+            Special::Rectangle {
+                id: None,
+                from: pt(1.0, 2.0),
+                to: pt(3.0, 4.0),
+                corner_radius_mm: 2.0,
+                courses: all(),
+            },
+            Special::Ellipse {
+                id: None,
+                from: pt(5.0, 6.0),
+                to: pt(9.0, 8.0),
+                courses: all(),
+            },
+        ],
+        SpecialStyles {
+            lines: [(
+                0,
+                LineAppearance {
+                    kind: LineKind::Dashed,
+                    color: SpecialColor::Black,
+                    width_mm: 0.6,
+                    gap_mm: Some(0.4),
+                    dash_mm: Some(1.5),
+                },
+            )]
+            .into(),
+            ..SpecialStyles::default()
+        },
+    )
+    .unwrap();
+    let t = lf(&text);
+    assert!(
+        t.contains(
+            "<appearance line-kind=\"dashed\" color=\"black\" line-width=\"0.6\" gap-size=\"0.4\" dash-size=\"1.5\" corner-radius=\"2\" />"
+        ),
+        "{t}"
+    );
+    // The ellipse has no look of its own: Purple Pen's new line, and no corner radius.
+    assert!(
+        t.contains("<appearance line-kind=\"single\" color=\"purple\" line-width=\"0.35\" />"),
+        "{t}"
+    );
+    assert!(t.contains("kind=\"rectangle\"") && t.contains("kind=\"ellipse\""));
+    let (ev, styles) = read_styled(&text);
+    assert_eq!(ev.specials.len(), 2);
+    assert_eq!(
+        ev.specials[0],
+        Special::Rectangle {
+            id: Some(1),
+            from: pt(1.0, 2.0),
+            to: pt(3.0, 4.0),
+            corner_radius_mm: 2.0,
+            courses: all()
+        }
+    );
+    assert_eq!(styles.lines[&1], LineAppearance::default());
+}
+
+#[test]
+fn a_negative_corner_radius_is_refused() {
+    let r = scratch_with(vec![Special::Rectangle {
+        id: None,
+        from: pt(1.0, 2.0),
+        to: pt(3.0, 4.0),
+        corner_radius_mm: -1.0,
+        courses: all(),
+    }]);
+    assert!(matches!(r, Err(PpenWriteError::Invalid(_))), "{r:?}");
+}
+
+#[test]
+fn patch_changes_only_the_moved_rectangle() {
+    let b = base();
+    let (mut ev, styles) = read_styled(&b);
+    for s in &mut ev.specials {
+        if let Special::Rectangle { to, .. } = s {
+            *to = pt(30.0, 40.0);
+        }
+    }
+    let out = patch(&b, &ev, &styles);
+    assert_eq!(
+        changed_lines(&b, &out),
+        [pair(
+            "<location x=\"3\" y=\"4\" />",
+            "<location x=\"30\" y=\"40\" />"
+        )]
+    );
+}
+
+#[test]
+fn patch_changes_the_corner_radius_in_the_appearance_only() {
+    let b = base();
+    let (mut ev, styles) = read_styled(&b);
+    for s in &mut ev.specials {
+        if let Special::Rectangle {
+            corner_radius_mm, ..
+        } = s
+        {
+            *corner_radius_mm = 3.5;
+        }
+    }
+    let out = patch(&b, &ev, &styles);
+    let changed = changed_lines(&b, &out);
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert!(
+        changed[0].1.contains("corner-radius=\"3.5\""),
+        "{changed:?}"
+    );
+}
+
+#[test]
+fn patch_adds_and_deletes_an_ellipse() {
+    let b = base();
+    let (mut ev, styles) = read_styled(&b);
+    ev.specials.push(Special::Ellipse {
+        id: None,
+        from: pt(10.0, 10.0),
+        to: pt(20.0, 15.0),
+        courses: all(),
+    });
+    let added = patch(&b, &ev, &styles);
+    assert!(added.starts_with(&b[..b.find("</course-scribe-event>").unwrap()]));
+    let (again, _) = read_styled(&added);
+    assert_eq!(again.specials.len(), ev.specials.len());
+    // Deleting the ellipse of the file removes its element and nothing else.
+    let (mut ev, styles) = read_styled(&b);
+    let i = index_of(&ev, 29);
+    ev.specials.remove(i);
+    let gone = write_ppen_patch_styled(
+        b.as_bytes(),
+        &ev,
+        &styles,
+        &PatchOptions {
+            ids_from_base: true,
+            delete: Deletions {
+                specials: vec![29],
+                ..Deletions::default()
+            },
+        },
+    )
+    .unwrap()
+    .text;
+    assert!(!gone.contains("kind=\"ellipse\"") && gone.contains("kind=\"rectangle\""));
+}
+
+#[test]
+fn rectangle_and_ellipse_map_points_and_report_courses() {
+    let r = Special::Rectangle {
+        id: Some(1),
+        from: pt(1.0, 2.0),
+        to: pt(3.0, 4.0),
+        corner_radius_mm: 1.0,
+        courses: CourseFilter::Only(vec!["A".into()]),
+    };
+    assert_eq!(r.points(), 2);
+    assert_eq!(r.id(), Some(1));
+    assert_eq!(r.courses(), &CourseFilter::Only(vec!["A".into()]));
+    let moved = r.map_points(|p| (p.x_mm * 2.0, p.y_mm));
+    assert_eq!(
+        moved,
+        Special::Rectangle {
+            id: Some(1),
+            from: (2.0, 2.0),
+            to: (6.0, 4.0),
+            corner_radius_mm: 1.0,
+            courses: CourseFilter::Only(vec!["A".into()]),
+        }
+    );
 }

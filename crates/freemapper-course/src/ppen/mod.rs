@@ -65,6 +65,11 @@ use std::collections::{HashMap, HashSet};
 use quick_xml::events::BytesStart;
 
 use super::CourseError;
+use super::extras::{
+    Appearance, ControlExtras, CustomSymbol, EventExtras, MAX_EXTRA_TEXT_CHARS, MAX_PUNCH_SIZE,
+    MAX_SYMBOL_TEXTS, MapIssueAt, PpenExtras, PunchCard, PunchPattern, PurpleBlend, StopExtras,
+    SymbolText,
+};
 use super::model::*;
 use super::variation::{
     LegEnd, LegSpec, MAX_BRANCH_LETTERS, RawNode, RawSplit, RefusedCourse, SplitKind,
@@ -88,6 +93,24 @@ pub fn read_ppen_styled(bytes: &[u8]) -> Result<(RawEvent, SpecialStyles), Cours
     state
         .finish_styled()
         .map(|(event, _, styles)| (event, styles))
+}
+
+/// Reads a `.ppen` like [`read_ppen_styled`] and also returns what the model leaves out ([`PpenExtras`]):
+/// punch patterns and the punch card, own texts and text lines, custom symbol texts, the description standard
+/// and language, the look of the course and the place of a map issue point. The event and the styles are the
+/// ones `read_ppen_styled` returns. The extras are paid from the text budget of the read like the codes and
+/// names are, so this reader can refuse a file the others read when its texts add up to more than
+/// `MAX_TOTAL_TEXT_BYTES`; a text longer than [`MAX_EXTRA_TEXT_CHARS`] and a punch pattern that is not a
+/// square of 1 to [`MAX_PUNCH_SIZE`] dots an edge are refused at once.
+pub fn read_ppen_full(bytes: &[u8]) -> Result<(RawEvent, SpecialStyles, PpenExtras), CourseError> {
+    let mut state = State {
+        keep_extras: true,
+        ..State::default()
+    };
+    drive(bytes, &mut state)?;
+    state
+        .finish_full()
+        .map(|(event, _, styles, extras)| (event, styles, extras))
 }
 
 /// Parses the bytes of a Purple Pen `.ppen` file, and keeps the courses with forks and loops that
@@ -128,6 +151,8 @@ const KNOWN_SPECIALS: &[&str] = &[
     "temporary-construction",
     "image",
     "descriptions",
+    "rectangle",
+    "ellipse",
 ];
 
 /// Whether the reader reads a special object of this `kind` with `locations` locations (`None` for what it
@@ -136,7 +161,10 @@ fn special_unread(kind: &str, locations: usize) -> Option<String> {
     if !KNOWN_SPECIALS.contains(&kind) {
         return Some(format!("special:{kind}"));
     }
-    (matches!(kind, "text" | "image" | "descriptions") && locations < 2)
+    (matches!(
+        kind,
+        "text" | "image" | "descriptions" | "rectangle" | "ellipse"
+    ) && locations < 2)
         .then(|| format!("special:{kind} without a box"))
 }
 
@@ -290,6 +318,10 @@ struct PControl {
     has_description: bool,
     /// Circle gaps by scale (0 = every scale, from older files).
     gaps: HashMap<i64, Vec<(f64, f64)>>,
+    /// What `read_ppen_full` keeps of the control (empty for the other readers).
+    extras: ControlExtras,
+    /// `punch-pattern/@size` of the open element.
+    punch_size: usize,
 }
 
 struct PCourse {
@@ -328,6 +360,8 @@ struct PCc {
     map_flip: bool,
     points: Option<u32>,
     number_at: Option<Offset>,
+    /// The text lines of the visit (`read_ppen_full` only).
+    lines: StopExtras,
 }
 
 /// The fork or loop data of a course-control.
@@ -388,6 +422,7 @@ struct PAppearance {
     gap: Option<f64>,
     dash: Option<f64>,
     columns: Option<u32>,
+    corner_radius: Option<f64>,
     /// A colour or line kind the model has no value for.
     unknown: Option<&'static str>,
 }
@@ -482,6 +517,18 @@ struct State {
     cc: Option<(i64, PCc)>,
     leg: Option<PLeg>,
     special: Option<PSpecial>,
+    /// The caller wants [`PpenExtras`] (`read_ppen_full`); the other readers skip all of it.
+    keep_extras: bool,
+    /// The event-level extras read so far.
+    extras: EventExtras,
+    /// `event/custom-symbol-text` and its open `text`, and how many texts the event has.
+    symbol: Option<CustomSymbol>,
+    symbol_text: Option<SymbolText>,
+    symbol_count: usize,
+    /// `location` of the open `description-text-line`: `Some(true)` for before.
+    line_before: Option<bool>,
+    /// The text of the element that just closed, as written (not trimmed).
+    raw: String,
 }
 
 fn int(e: &BytesStart<'_>, name: &str, what: &str) -> Result<Option<i64>, CourseError> {
@@ -512,6 +559,19 @@ fn boolean(e: &BytesStart<'_>, name: &str, what: &str) -> Result<bool, CourseErr
             "bad boolean in {what}/@{name}: {v:?}"
         ))),
     }
+}
+
+/// A boolean attribute that may be absent.
+fn opt_bool(e: &BytesStart<'_>, name: &str, what: &str) -> Result<Option<bool>, CourseError> {
+    match attr(e, name)? {
+        None => Ok(None),
+        Some(_) => boolean(e, name, what).map(Some),
+    }
+}
+
+/// `raw` if it has at most [`MAX_EXTRA_TEXT_CHARS`] characters, else a `Limit` error naming `what`.
+fn extra_text(raw: &str, what: &str) -> Result<String, CourseError> {
+    bounded(raw, MAX_EXTRA_TEXT_CHARS, what)
 }
 
 fn point(e: &BytesStart<'_>, what: &str) -> Result<RawPoint, CourseError> {
@@ -847,6 +907,9 @@ impl Handler for State {
         };
         let text = std::mem::take(&mut self.text);
         if known {
+            if self.keep_extras {
+                self.raw.clone_from(&text);
+            }
             self.close(&name, text.trim())?;
         }
         Ok(())
@@ -880,6 +943,151 @@ impl State {
                     _ => ItemScaling::None,
                 };
                 self.gaps_scaled = boolean(e, "scale-sizes-circle-gaps", "course-appearance")?;
+                if self.keep_extras {
+                    let f = |n: &str| float(e, n, "course-appearance");
+                    let a = Appearance {
+                        circle_size_ratio: f("control-circle-size-ratio")?,
+                        line_width_ratio: f("line-width-ratio")?,
+                        center_dot_mm: f("center-dot-diameter")?,
+                        number_size_ratio: f("number-size-ratio")?,
+                        number_bold: opt_bool(e, "number-bold", "course-appearance")?,
+                        number_font: attr(e, "number-font")?
+                            .map(|v| bounded(v.trim(), MAX_NAME_LEN, "number font"))
+                            .transpose()?,
+                        number_outline_mm: f("number-outline-width")?,
+                        auto_leg_gap_mm: f("auto-leg-gap-size")?,
+                        scale_sizes: attr(e, "scale-sizes")?.map(|_| self.item_scaling),
+                        blend: match opt_bool(e, "blend-purple", "course-appearance")? {
+                            None => None,
+                            Some(false) => Some(PurpleBlend::Off),
+                            Some(true) => {
+                                Some(match attr(e, "blend-style")?.as_deref().map(str::trim) {
+                                    Some("layer") => PurpleBlend::Layer {
+                                        map_layer: int(
+                                            e,
+                                            "lower-purple-layer",
+                                            "course-appearance",
+                                        )?
+                                        .and_then(|n| i32::try_from(n).ok())
+                                        .unwrap_or(0),
+                                    },
+                                    _ => PurpleBlend::Blend,
+                                })
+                            }
+                        },
+                        purple_cmyk: match (
+                            f("purple-cyan")?,
+                            f("purple-magenta")?,
+                            f("purple-yellow")?,
+                            f("purple-black")?,
+                        ) {
+                            (Some(c), Some(m), Some(y), Some(k)) => Some([c, m, y, k]),
+                            _ => None,
+                        },
+                        ..Appearance::default()
+                    };
+                    let keep = self.extras.appearance.take().unwrap_or_default();
+                    self.extras.appearance = Some(Appearance {
+                        descriptions_purple: keep.descriptions_purple,
+                        ocad_overprint: keep.ocad_overprint,
+                        ..a
+                    });
+                }
+            }
+            ("event", "descriptions") if self.keep_extras => {
+                let lang = attr(e, "lang")?
+                    .map(|v| bounded(v.trim(), MAX_STANDARD_LEN, "description language"))
+                    .transpose()?
+                    .filter(|v| !v.is_empty());
+                self.extras.description_lang = lang;
+                if let Some(color) = attr(e, "color")? {
+                    let a = self
+                        .extras
+                        .appearance
+                        .get_or_insert_with(Appearance::default);
+                    a.descriptions_purple = Some(color.trim().eq_ignore_ascii_case("purple"));
+                }
+            }
+            ("event", "ocad") if self.keep_extras => {
+                let overprint = opt_bool(e, "overprint-colors", "ocad")?;
+                let a = self
+                    .extras
+                    .appearance
+                    .get_or_insert_with(Appearance::default);
+                a.ocad_overprint = overprint;
+            }
+            ("event", "punch-card") if self.keep_extras => {
+                let n = |name: &str| {
+                    int(e, name, "punch-card").map(|v| v.and_then(|n| u32::try_from(n).ok()))
+                };
+                self.extras.punch_card = Some(PunchCard {
+                    rows: n("rows")?,
+                    columns: n("columns")?,
+                    left_to_right: opt_bool(e, "left-to-right", "punch-card")?,
+                    top_to_bottom: opt_bool(e, "top-to-bottom", "punch-card")?,
+                });
+            }
+            ("event", "custom-symbol-text") if self.keep_extras => {
+                self.symbol_count += 1;
+                if self.symbol_count > MAX_SYMBOL_TEXTS {
+                    return Err(CourseError::Limit(format!(
+                        "more than {MAX_SYMBOL_TEXTS} custom symbol texts"
+                    )));
+                }
+                self.symbol = Some(CustomSymbol {
+                    iof_ref: bounded(
+                        attr(e, "iof-2004-ref")?.unwrap_or_default().trim(),
+                        MAX_CODE_LEN,
+                        "custom symbol",
+                    )?,
+                    show_key: boolean(e, "show-key", "custom-symbol-text")?,
+                    texts: Vec::new(),
+                });
+            }
+            ("custom-symbol-text", "text") if self.keep_extras => {
+                self.symbol_count += 1;
+                if self.symbol_count > MAX_SYMBOL_TEXTS {
+                    return Err(CourseError::Limit(format!(
+                        "more than {MAX_SYMBOL_TEXTS} custom symbol texts"
+                    )));
+                }
+                let name = |n: &str| -> Result<String, CourseError> {
+                    bounded(
+                        attr(e, n)?.unwrap_or_default().trim(),
+                        MAX_NAME_LEN,
+                        "symbol text attribute",
+                    )
+                };
+                self.symbol_text = Some(SymbolText {
+                    lang: bounded(
+                        attr(e, "lang")?.unwrap_or_default().trim(),
+                        MAX_STANDARD_LEN,
+                        "symbol text language",
+                    )?,
+                    plural: boolean(e, "plural", "text")?,
+                    gender: name("gender")?,
+                    case: name("case")?,
+                    modified_case: name("modified-case")?,
+                    text: String::new(),
+                });
+            }
+            ("control", "punch-pattern") if self.keep_extras => {
+                let size = need_int(e, "size", "punch-pattern")?;
+                if !(1..=i64::from(MAX_PUNCH_SIZE)).contains(&size) {
+                    return Err(CourseError::Xml(format!(
+                        "punch pattern size {size} is not between 1 and {MAX_PUNCH_SIZE}"
+                    )));
+                }
+                if let Some(c) = self.control.as_mut() {
+                    c.punch_size = size as usize;
+                }
+            }
+            ("control" | "course-control", "description-text-line") if self.keep_extras => {
+                self.line_before = match attr(e, "location")?.as_deref().map(str::trim) {
+                    Some("before") => Some(true),
+                    Some("after") => Some(false),
+                    _ => None,
+                };
             }
             (ROOT, "control") => {
                 if self.controls.len() >= MAX_CONTROLS {
@@ -917,6 +1125,22 @@ impl State {
                     column_f_text: None,
                     has_description: false,
                     gaps,
+                    extras: ControlExtras {
+                        map_issue: (kind == PKind::MapIssue).then(|| {
+                            match attr(e, "map-issue-location")
+                                .ok()
+                                .flatten()
+                                .as_deref()
+                                .map(str::trim)
+                            {
+                                Some("middle") => MapIssueAt::Middle,
+                                Some("end") => MapIssueAt::End,
+                                _ => MapIssueAt::Beginning,
+                            }
+                        }),
+                        ..ControlExtras::default()
+                    },
+                    punch_size: 0,
                 });
             }
             ("control", "location") => {
@@ -1051,6 +1275,7 @@ impl State {
                         map_flip: boolean(e, "map-flip", "course-control")?,
                         points,
                         number_at: None,
+                        lines: StopExtras::default(),
                     },
                 ));
             }
@@ -1180,6 +1405,7 @@ impl State {
                     gap: float(e, "gap-size", "appearance")?,
                     dash: float(e, "dash-size", "appearance")?,
                     columns: int(e, "columns", "appearance")?.and_then(|c| u32::try_from(c).ok()),
+                    corner_radius: float(e, "corner-radius", "appearance")?,
                     ..PAppearance::default()
                 };
                 if let Some(c) = attr(e, "color")? {
@@ -1260,6 +1486,81 @@ impl State {
                     }
                     if i == 3 && b == "F" && !text.is_empty() {
                         c.column_f_text = Some(text.to_string());
+                    }
+                }
+            }
+            ("custom-symbol-text", "text") if self.keep_extras => {
+                let t = extra_text(&self.raw, "symbol text")?;
+                if let (Some(mut st), Some(sym)) = (self.symbol_text.take(), self.symbol.as_mut()) {
+                    st.text = t;
+                    sym.texts.push(st);
+                }
+            }
+            ("event", "custom-symbol-text") if self.keep_extras => {
+                if let Some(mut sym) = self.symbol.take() {
+                    // An older file has the text right inside the element, in English.
+                    if sym.texts.is_empty() && !text.is_empty() {
+                        sym.texts.push(SymbolText {
+                            lang: "en".into(),
+                            plural: false,
+                            gender: String::new(),
+                            case: String::new(),
+                            modified_case: String::new(),
+                            text: extra_text(text, "symbol text")?,
+                        });
+                    }
+                    self.extras
+                        .symbol_texts
+                        .get_or_insert_with(Vec::new)
+                        .push(sym);
+                }
+            }
+            ("control", "punch-pattern") if self.keep_extras => {
+                let size = self.control.as_ref().map_or(0, |c| c.punch_size);
+                let dots: Vec<bool> = self
+                    .raw
+                    .chars()
+                    .filter(|c| matches!(c, '0' | '1'))
+                    .map(|c| c == '1')
+                    .take(size * size)
+                    .collect();
+                if dots.len() < size * size {
+                    return Err(CourseError::Xml(format!(
+                        "punch pattern of size {size} has only {} of {} dots",
+                        dots.len(),
+                        size * size
+                    )));
+                }
+                if let Some(c) = self.control.as_mut() {
+                    c.extras.punch = Some(PunchPattern {
+                        size: size as u8,
+                        dots,
+                    });
+                }
+            }
+            ("control", "description-text") if self.keep_extras => {
+                let t = extra_text(&self.raw, "description text")?;
+                if let Some(c) = self.control.as_mut() {
+                    c.extras.description_text = Some(t);
+                }
+            }
+            ("control", "description-text-line") if self.keep_extras => {
+                let t = extra_text(&self.raw, "description text line")?;
+                if let (Some(before), Some(c)) = (self.line_before.take(), self.control.as_mut()) {
+                    if before {
+                        c.extras.text_before = Some(t);
+                    } else {
+                        c.extras.text_after = Some(t);
+                    }
+                }
+            }
+            ("course-control", "description-text-line") if self.keep_extras => {
+                let t = extra_text(&self.raw, "description text line")?;
+                if let (Some(before), Some((_, c))) = (self.line_before.take(), self.cc.as_mut()) {
+                    if before {
+                        c.lines.text_before = Some(t);
+                    } else {
+                        c.lines.text_after = Some(t);
                     }
                 }
             }
@@ -1398,7 +1699,14 @@ impl State {
             .map(|(event, variations, _)| (event, variations))
     }
 
-    fn finish_styled(mut self) -> Result<(RawEvent, Variations, SpecialStyles), CourseError> {
+    fn finish_styled(self) -> Result<(RawEvent, Variations, SpecialStyles), CourseError> {
+        self.finish_full()
+            .map(|(event, variations, styles, _)| (event, variations, styles))
+    }
+
+    fn finish_full(
+        mut self,
+    ) -> Result<(RawEvent, Variations, SpecialStyles, PpenExtras), CourseError> {
         if !self.stack.is_empty() || !self.seen_root {
             return Err(CourseError::Xml("unexpected end of file".into()));
         }
@@ -1473,6 +1781,7 @@ impl State {
             .map(|c| (c.id, c.name.clone()))
             .collect();
         let mut text = TextBudget::default();
+        let mut extras = PpenExtras::default();
         let mut courses = Vec::new();
         // The variation courses have a budget and a text budget of their own: they never change what
         // `read_ppen` reads, whatever they hold.
@@ -1557,6 +1866,29 @@ impl State {
                 }
                 continue;
             }
+            if self.keep_extras {
+                for (si, (cc, _)) in chain.iter().enumerate() {
+                    if cc.lines != StopExtras::default() {
+                        extras.stops.insert(
+                            (courses.len(), si),
+                            StopExtras {
+                                text_before: cc
+                                    .lines
+                                    .text_before
+                                    .as_deref()
+                                    .map(|t| text.copy(t))
+                                    .transpose()?,
+                                text_after: cc
+                                    .lines
+                                    .text_after
+                                    .as_deref()
+                                    .map(|t| text.copy(t))
+                                    .transpose()?,
+                            },
+                        );
+                    }
+                }
+            }
             let mut stops = Vec::with_capacity(chain.len());
             let mut ids = Vec::with_capacity(chain.len());
             for (cc, i) in chain {
@@ -1606,8 +1938,26 @@ impl State {
 
         let mut controls = Vec::with_capacity(self.controls.len());
         let mut any_description = false;
-        for (c, code) in std::mem::take(&mut self.controls).into_iter().zip(codes) {
+        for (ci, (c, code)) in std::mem::take(&mut self.controls)
+            .into_iter()
+            .zip(codes)
+            .enumerate()
+        {
             text.copy(&code)?;
+            if self.keep_extras && c.extras != ControlExtras::default() {
+                let mut x = c.extras.clone();
+                for v in [
+                    &mut x.description_text,
+                    &mut x.text_before,
+                    &mut x.text_after,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    *v = text.copy(v)?;
+                }
+                extras.controls.insert(ci, x);
+            }
             let kind = match c.kind {
                 PKind::Normal => ControlKind::Control,
                 PKind::Start => ControlKind::Start,
@@ -1672,7 +2022,20 @@ impl State {
             },
             notes: self.notes.into_vec(),
         };
-        Ok((event, variation_courses, styles))
+        if self.keep_extras {
+            let mut e = std::mem::take(&mut self.extras);
+            e.description_standard = self.standard.clone();
+            if let Some(list) = &mut e.symbol_texts {
+                for sym in list {
+                    text.copy(&sym.iof_ref)?;
+                    for t in &mut sym.texts {
+                        t.text = text.copy(&t.text)?;
+                    }
+                }
+            }
+            extras.event = e;
+        }
+        Ok((event, variation_courses, styles, extras))
     }
 
     /// One special object, or `None` with a note for kinds the model has no variant for.
@@ -1728,7 +2091,7 @@ impl State {
                 path: s.locations,
                 courses,
             },
-            "line" => {
+            "line" | "rectangle" | "ellipse" => {
                 if let Some(a) = &s.appearance {
                     style = Style::Line(LineAppearance {
                         kind: a.line_kind.unwrap_or(LineKind::Single),
@@ -1738,10 +2101,31 @@ impl State {
                         dash_mm: a.dash,
                     });
                 }
-                Special::Line {
-                    id: s.id,
-                    path: s.locations,
-                    courses,
+                let second = s.locations.get(1).copied().unwrap_or(first);
+                match s.kind.as_str() {
+                    "rectangle" => Special::Rectangle {
+                        id: s.id,
+                        from: first,
+                        to: second,
+                        corner_radius_mm: s
+                            .appearance
+                            .as_ref()
+                            .and_then(|a| a.corner_radius)
+                            .filter(|r| *r >= 0.0)
+                            .unwrap_or(0.0),
+                        courses,
+                    },
+                    "ellipse" => Special::Ellipse {
+                        id: s.id,
+                        from: first,
+                        to: second,
+                        courses,
+                    },
+                    _ => Special::Line {
+                        id: s.id,
+                        path: s.locations,
+                        courses,
+                    },
                 }
             }
             "out-of-bounds" => Special::OutOfBounds {

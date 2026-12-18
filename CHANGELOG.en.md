@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-course`: `Special::Rectangle` and `Special::Ellipse` (two corners, the look of a line, a corner radius for the rectangle). The reader, writer and patch handle them like the other special objects (ADR 0059). `freemapper-render` draws both as a closed line.
+- `freemapper-course`: `PpenExtras` with `read_ppen_full`, `write_ppen_full` and `write_ppen_patch_full` for what a `.ppen` file holds beyond the model: event settings (course appearance, language and colour of the descriptions, punch card, custom symbol texts), the punch pattern, the description text and text lines of controls and stops, and the map issue point (ADR 0060). Without extras the new functions write the same bytes as the `_styled` functions.
+
+### Changed
+
+- Breaking: an exhaustive `match` on `Special` needs two more arms, `Rectangle` and `Ellipse`.
+
 ## [0.46.0] - 2026-12-15
 
 ### Added

@@ -769,6 +769,20 @@ fn special_shapes(
         } if applies(courses, course) && p.len() > 1 => {
             o.lower.push(symbols::line(path(p), s.line));
         }
+        // A rectangle and an ellipse are lines of their own: the same layer and width as a line, whatever the
+        // look and the corner radius of the file say (core ADR 0054, 0059).
+        Special::Rectangle {
+            from, to, courses, ..
+        } if applies(courses, course) => {
+            o.lower
+                .push(symbols::rectangle(to_page(*from), to_page(*to), s.line));
+        }
+        Special::Ellipse {
+            from, to, courses, ..
+        } if applies(courses, course) => {
+            o.lower
+                .push(symbols::ellipse(to_page(*from), to_page(*to), s.line));
+        }
         // A white-out is a mask, see [`white_out_clips`]; the kinds that follow have no overprint shape yet.
         _ => {}
     }
@@ -1762,6 +1776,104 @@ mod tests {
         assert!(with_specials(vec![marked(1)]).upper.is_empty());
         // 20 mm in dashes of 2 mm every 2.5 mm: eight dashes.
         assert_eq!(with_specials(vec![marked(2)]).upper.len(), 8);
+    }
+
+    fn closed_strokes(shapes: &[Shape]) -> Vec<(&[Pt], f64)> {
+        shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Stroke {
+                    path,
+                    closed: true,
+                    width,
+                    ..
+                } => Some((path.as_slice(), *width)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The box of the shape tests: from (10, 20) mm to (50, 40) mm.
+    fn shape_box() -> (MapCoord, MapCoord) {
+        (MapCoord::new(10_000, 20_000), MapCoord::new(50_000, 40_000))
+    }
+
+    #[test]
+    fn a_rectangle_is_drawn_as_a_closed_line_in_the_layer_of_lines() {
+        let (from, to) = shape_box();
+        let base = with_specials(Vec::new());
+        // A box given by its other diagonal draws the same corners.
+        for (from, to) in [(from, to), (to, from)] {
+            let o = with_specials(vec![Special::Rectangle {
+                id: None,
+                from,
+                to,
+                corner_radius_mm: 2.0,
+                courses: all(),
+            }]);
+            assert_eq!(o.lower.len() - base.lower.len(), 1);
+            assert_eq!(o.upper.len(), base.upper.len());
+            let (path, width) = *closed_strokes(&o.lower).last().expect("a closed stroke");
+            // The course line width, square corners whatever the radius.
+            assert!(near(width, 0.5), "{width}");
+            assert_eq!(path.len(), 4);
+            let (xs, ys): (Vec<f64>, Vec<f64>) = path.iter().copied().unzip();
+            assert!(xs.iter().all(|x| near(*x, 10.0) || near(*x, 50.0)));
+            assert!(ys.iter().all(|y| near(*y, 20.0) || near(*y, 40.0)));
+            // Four different corners.
+            for (i, a) in path.iter().enumerate() {
+                assert!(path[i + 1..].iter().all(|b| a != b));
+            }
+        }
+    }
+
+    #[test]
+    fn an_ellipse_is_drawn_inside_its_box() {
+        let (from, to) = shape_box();
+        let o = with_specials(vec![Special::Ellipse {
+            id: None,
+            from,
+            to,
+            courses: all(),
+        }]);
+        let (path, width) = *closed_strokes(&o.lower).last().expect("a closed stroke");
+        assert!(near(width, 0.5));
+        assert!(path.len() >= 32, "{}", path.len());
+        let (xs, ys): (Vec<f64>, Vec<f64>) = path.iter().copied().unzip();
+        let min = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        // All points within the box, and its four extremes on the edges.
+        assert!(near(min(&xs), 10.0) && near(max(&xs), 50.0), "{xs:?}");
+        assert!(near(min(&ys), 20.0) && near(max(&ys), 40.0), "{ys:?}");
+        // On the ellipse: ((x - 30) / 20)^2 + ((y - 30) / 10)^2 = 1.
+        for (x, y) in path {
+            let v = ((x - 30.0) / 20.0).powi(2) + ((y - 30.0) / 10.0).powi(2);
+            assert!(near(v, 1.0), "{v}");
+        }
+    }
+
+    #[test]
+    fn a_rectangle_of_another_course_is_not_drawn() {
+        let (from, to) = shape_box();
+        let base = with_specials(Vec::new());
+        let only_b = CourseFilter::Only(vec!["Course B".into()]);
+        let o = with_specials(vec![
+            Special::Rectangle {
+                id: None,
+                from,
+                to,
+                corner_radius_mm: 0.0,
+                courses: only_b.clone(),
+            },
+            Special::Ellipse {
+                id: None,
+                from,
+                to,
+                courses: only_b,
+            },
+        ]);
+        assert_eq!(o.lower.len(), base.lower.len());
+        assert_eq!(o.upper.len(), base.upper.len());
     }
 
     #[test]

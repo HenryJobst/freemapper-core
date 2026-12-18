@@ -23,6 +23,7 @@
 // freemapper-print's; "courseplan" means freemapper-courseplan.
 
 pub mod description_symbols;
+pub mod extras;
 #[cfg(feature = "fit")]
 pub mod fit;
 pub mod iof_teams;
@@ -34,6 +35,7 @@ pub mod ppen;
 pub mod variation;
 pub mod xml;
 
+pub use extras::PpenExtras;
 #[cfg(feature = "fit")]
 pub use fit::{Fit, FitError, FitNote, MapGrid, SkipReason, fit};
 pub use iof_teams::{MAX_TEAM_LEGS, TeamAssignments, TeamLeg, read_team_assignments};
@@ -49,10 +51,12 @@ pub use model::{
 pub use number_offset::{offset_from_placement, placement_from_offset};
 pub use ppen::write::{
     AssignedIds, Deletions, DescriptionStandard, KeptObject, LineEnding, MapStandard, PatchOptions,
-    PpenMap, PpenWriteError, ScratchOptions, WriteNote, Written, write_ppen, write_ppen_patch,
-    write_ppen_patch_styled, write_ppen_styled,
+    PpenMap, PpenWriteError, ScratchOptions, WriteNote, Written, write_ppen, write_ppen_full,
+    write_ppen_patch, write_ppen_patch_full, write_ppen_patch_styled, write_ppen_styled,
 };
-pub use ppen::{course_obj_ratio, read_ppen, read_ppen_styled, read_ppen_with_variations};
+pub use ppen::{
+    course_obj_ratio, read_ppen, read_ppen_full, read_ppen_styled, read_ppen_with_variations,
+};
 pub use variation::{
     CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, RefusedCourse, Shape,
     VariationCourse, VariationError, Variations, share_specials, variation_name,

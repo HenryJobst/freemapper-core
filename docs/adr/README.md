@@ -67,3 +67,5 @@ status to `Superseded by NNNN`.
 | [0056](0056-score-points-of-a-stop.md) | Score points of a stop | Accepted | 2026-12-15 |
 | [0057](0057-leg-flagged-in-part-in-the-overprint.md) | The course overprint draws a leg flagged in part | Accepted | 2026-12-15 |
 | [0058](0058-score-column-and-points-on-the-map.md) | The score column of a score course and the points on the map | Accepted | 2026-12-15 |
+| [0059](0059-rectangle-and-ellipse-specials.md) | Rectangle and ellipse special objects | Accepted | 2026-12-18 |
+| [0060](0060-ppen-extras-beside-the-event.md) | Event settings, punch data and texts of a .ppen in PpenExtras | Accepted | 2026-12-18 |

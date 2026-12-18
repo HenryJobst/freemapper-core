@@ -123,9 +123,10 @@ fn special_key(s: &Special<RawPoint>) -> (String, Option<u32>, Vec<(f32, f32)>, 
         Special::TemporaryConstruction { rings, .. } => {
             ("temporary-construction", rings.iter().flatten().collect())
         }
-        Special::Image { from, to, .. } | Special::Descriptions { from, to, .. } => {
-            ("two-corners", vec![from, to])
-        }
+        Special::Image { from, to, .. }
+        | Special::Descriptions { from, to, .. }
+        | Special::Rectangle { from, to, .. }
+        | Special::Ellipse { from, to, .. } => ("two-corners", vec![from, to]),
     };
     (
         kind.into(),

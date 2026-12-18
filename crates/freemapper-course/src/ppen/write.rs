@@ -30,10 +30,13 @@
 //! element stays as it is, and so does every object the event does not mention.
 
 mod base;
+mod extras;
 mod out;
 mod patch;
 
-pub use patch::{Deletions, PatchOptions, write_ppen_patch, write_ppen_patch_styled};
+pub use patch::{
+    Deletions, PatchOptions, write_ppen_patch, write_ppen_patch_full, write_ppen_patch_styled,
+};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -41,6 +44,7 @@ use out::{Body, Child, Element, Style, num, text_ok, write_element};
 
 use super::{DEFAULT_PRINT_SCALE, MAX_GAP_SCALES, ROOT, gap_key};
 use crate::CourseError;
+use crate::extras::{ControlExtras, EventExtras, PpenExtras, StopExtras};
 use crate::model::*;
 
 /// Why an event could not be written as a `.ppen`.
@@ -253,7 +257,27 @@ pub fn write_ppen_styled(
     styles: &SpecialStyles,
     options: &ScratchOptions,
 ) -> Result<Written, PpenWriteError> {
+    write_ppen_full(event, styles, &PpenExtras::default(), options)
+}
+
+/// Writes `event` as a new `.ppen` file like [`write_ppen_styled`], with what the model leaves out from
+/// `extras` (core ADR 0060): the event settings, and the punch patterns, texts and map issue points of the
+/// controls and stops by their index in `event`.
+///
+/// A `None` field of [`EventExtras`] gives what the writer always wrote; `Some` makes the file say exactly
+/// that. `description_standard` and `description_lang` replace the two fields of `options`, and
+/// `appearance.scale_sizes` is the item scaling the circle gaps of the courses are keyed by. An entry of
+/// `extras.controls` or `extras.stops` is the whole truth for its object. With empty extras the file is
+/// the one `write_ppen_styled` writes, byte for byte.
+pub fn write_ppen_full(
+    event: &RawEvent,
+    styles: &SpecialStyles,
+    extras: &PpenExtras,
+    options: &ScratchOptions,
+) -> Result<Written, PpenWriteError> {
+    let options = &effective_options(options, &extras.event)?;
     check_limits(event)?;
+    extras::check_extras(extras, event)?;
     let map_scale = event
         .source
         .map_scale
@@ -264,27 +288,44 @@ pub fn write_ppen_styled(
         courses: assign_ids(event.courses.iter().map(|c| c.id), "course")?,
         specials: assign_ids(event.specials.iter().map(Special::id), "special object")?,
     };
+    let issue: Vec<bool> = event
+        .controls
+        .iter()
+        .enumerate()
+        .map(|(i, c)| wants_map_issue(c, extras.controls.get(&i)))
+        .collect();
     let plan = Plan::new(
         event,
         Frame {
             ids,
             map_scale: Some(f64::from(map_scale)),
-            item_scaling: ItemScaling::None,
-            map_issue: vec![false; event.controls.len()],
+            item_scaling: extras
+                .event
+                .appearance
+                .as_ref()
+                .and_then(|a| a.scale_sizes)
+                .unwrap_or(ItemScaling::None),
+            map_issue: issue.clone(),
             kept_symbols: vec![None; event.controls.len()],
             other_courses: Vec::new(),
         },
     )?;
     let style = Style::purple_pen(options.line_ending);
 
-    let mut children = vec![Child::Element(event_element(event, options, map_scale)?)];
+    let mut children = vec![Child::Element(event_element(
+        event,
+        options,
+        map_scale,
+        &extras.event,
+    )?)];
     for (i, c) in event.controls.iter().enumerate() {
         children.push(Child::Element(control_element(
             c,
             plan.ids.controls[i],
             &plan.circle_gaps[i],
             options.description_standard.as_str(),
-            false,
+            issue[i],
+            extras.controls.get(&i),
         )?));
     }
     for (i, c) in event.courses.iter().enumerate() {
@@ -306,6 +347,7 @@ pub fn write_ppen_styled(
                 stop,
                 exchange(stop, &event.controls[control]),
                 ids.get(si + 1).copied(),
+                extras.stops.get(&(ci, si)),
             )?));
         }
     }
@@ -488,7 +530,10 @@ fn special_points(s: &Special<RawPoint>) -> usize {
         | Special::Text { .. }
         | Special::RegistrationMark { .. }
         | Special::OptionalCrossing { .. } => 1,
-        Special::Image { .. } | Special::Descriptions { .. } => 2,
+        Special::Image { .. }
+        | Special::Descriptions { .. }
+        | Special::Rectangle { .. }
+        | Special::Ellipse { .. } => 2,
     }
 }
 
@@ -892,11 +937,31 @@ fn children(elements: Vec<Element>) -> Body {
     Body::Children(elements.into_iter().map(Child::Element).collect())
 }
 
-/// `<event id="1">`: title, map, standards, all-controls, course-appearance (no item scaling), descriptions.
+/// The options with the standard and the language that the event extras name instead.
+fn effective_options(
+    options: &ScratchOptions,
+    e: &EventExtras,
+) -> Result<ScratchOptions, PpenWriteError> {
+    extras::check_event_extras(e)?;
+    let mut o = options.clone();
+    match e.description_standard.as_deref() {
+        Some("2004") => o.description_standard = DescriptionStandard::Iof2004,
+        Some("2018") => o.description_standard = DescriptionStandard::Iof2018,
+        _ => {}
+    }
+    if let Some(l) = &e.description_lang {
+        o.description_lang.clone_from(l);
+    }
+    Ok(o)
+}
+
+/// `<event id="1">`: title, map, standards, all-controls, the punch card, course-appearance, descriptions, and
+/// the colour of the overprint in OCAD and the custom symbol texts, as `extras` give them.
 fn event_element(
     ev: &RawEvent,
     options: &ScratchOptions,
     map_scale: u32,
+    extras: &EventExtras,
 ) -> Result<Element, PpenWriteError> {
     let mut kids = Vec::new();
     if let Some(t) = &ev.source.event_name {
@@ -946,20 +1011,40 @@ fn event_element(
         ],
         Body::Empty,
     ));
-    kids.push(el("course-appearance", Vec::new(), Body::Empty));
-    // Purple Pen reads an empty `lang` as a missing one and refuses the file.
-    if options.description_lang.trim().is_empty() {
-        return Err(PpenWriteError::Invalid(
-            "the description language is empty".into(),
-        ));
+    if let Some(c) = &extras.punch_card {
+        kids.push(el("punch-card", extras::punch_card_attrs(c), Body::Empty));
     }
-    text_ok(&options.description_lang, "description language")?;
+    let appearance = extras.appearance.as_ref();
+    let course_look = match appearance {
+        Some(a) => extras::appearance_attrs(a)?.0,
+        None => Vec::new(),
+    };
+    kids.push(el("course-appearance", course_look, Body::Empty));
+    // Purple Pen reads an empty `lang` as a missing one and refuses the file.
     kids.push(el(
         "descriptions",
-        vec![("lang", options.description_lang.clone())],
+        extras::descriptions_attrs(
+            Some(&options.description_lang),
+            appearance.and_then(|a| a.descriptions_purple),
+        )?,
         Body::Empty,
     ));
+    if let Some(overprint) = appearance.and_then(|a| a.ocad_overprint) {
+        kids.push(el(
+            "ocad",
+            vec![("overprint-colors", overprint.to_string())],
+            Body::Empty,
+        ));
+    }
+    for s in extras.symbol_texts.iter().flatten() {
+        kids.push(extras::symbol_element(s)?);
+    }
     Ok(el("event", vec![("id", "1".into())], children(kids)))
+}
+
+/// The extras make the control `c` a map issue point: a start with a place for it.
+pub(super) fn wants_map_issue(c: &Control<RawPoint>, x: Option<&ControlExtras>) -> bool {
+    c.kind == ControlKind::Start && x.is_some_and(|x| x.map_issue.is_some())
 }
 
 /// `<control>`: id, kind and (crossing points only) orientation; code (normal controls only), location,
@@ -971,9 +1056,15 @@ fn control_element(
     gaps: &ControlGaps<'_>,
     standard: &str,
     map_issue: bool,
+    extra: Option<&ControlExtras>,
 ) -> Result<Element, PpenWriteError> {
     let what = format!("control {}", c.code);
+    let (punch, after) = match extra {
+        Some(x) => extras::control_extra_elements(x, &what)?,
+        None => (None, Vec::new()),
+    };
     let kind = match c.kind {
+        ControlKind::Start if map_issue => "map-issue",
         ControlKind::Start => "start",
         ControlKind::Control => "normal",
         ControlKind::Finish => "finish",
@@ -1005,12 +1096,19 @@ fn control_element(
         (None, Some(symbols)) => kids.push(directive_element(symbols[0])),
         (None, None) => {}
     }
+    kids.extend(punch);
     for (scale, (g, _)) in gaps {
         if !g.is_empty() {
             kids.push(circle_gaps_element(*scale, g, &what)?);
         }
     }
+    kids.extend(after);
     let mut attrs = vec![("id", id.to_string()), ("kind", kind.into())];
+    if let Some(at) = extra.and_then(|x| x.map_issue)
+        && map_issue
+    {
+        attrs.push(("map-issue-location", at.as_str().into()));
+    }
     if c.kind == ControlKind::CrossingPoint {
         // Required by `ControlPoint.ReadAttributesAndContent`; the model keeps no orientation, and 0 is
         // Purple Pen's own for a new crossing point.
@@ -1241,6 +1339,7 @@ fn course_control_element(
     stop: &Stop,
     exchange: bool,
     next: Option<u32>,
+    lines: Option<&StopExtras>,
 ) -> Result<Element, PpenWriteError> {
     let mut attrs = vec![("id", id.to_string()), ("control", control.to_string())];
     if exchange {
@@ -1270,6 +1369,14 @@ fn course_control_element(
             ],
             Body::Empty,
         ));
+    }
+    if let Some(l) = lines {
+        let what = format!("a visit of control {}", stop.control);
+        kids.extend(extras::text_line_elements(
+            l.text_before.as_deref(),
+            l.text_after.as_deref(),
+            &what,
+        )?);
     }
     Ok(el("course-control", attrs, children(kids)))
 }
@@ -1394,6 +1501,14 @@ fn special_element(
             corners = [*from, *to];
             ("descriptions", &corners[..])
         }
+        Special::Rectangle { from, to, .. } => {
+            corners = [*from, *to];
+            ("rectangle", &corners[..])
+        }
+        Special::Ellipse { from, to, .. } => {
+            corners = [*from, *to];
+            ("ellipse", &corners[..])
+        }
         Special::Text {
             pt, text, size_mm, ..
         } => {
@@ -1491,9 +1606,10 @@ fn special_element(
             vec![("columns", n.to_string())],
             Body::Empty,
         )),
-        Special::Line { .. } => {
-            // Without `appearance` Purple Pen draws a line of width 0. A line with no look of its own gets
-            // the values Purple Pen gives a new line (`NormalCourseAppearance.lineSpecial*`).
+        Special::Line { .. } | Special::Rectangle { .. } | Special::Ellipse { .. } => {
+            // Without `appearance` Purple Pen draws a line of width 0. A line, rectangle or ellipse with no
+            // look of its own gets the values Purple Pen gives a new line
+            // (`NormalCourseAppearance.lineSpecial*`).
             let a = styles.lines.get(&index).copied().unwrap_or_default();
             let mut v = vec![
                 (
@@ -1516,6 +1632,22 @@ fn special_element(
             }
             if let Some(d) = a.dash_mm {
                 v.push(("dash-size", num(d, &format!("{what} dash size"))?));
+            }
+            if let Special::Rectangle {
+                corner_radius_mm, ..
+            } = s
+            {
+                if !(corner_radius_mm.is_finite() && *corner_radius_mm >= 0.0) {
+                    return Err(PpenWriteError::Invalid(format!(
+                        "{what} has a corner radius that is not a number of 0 or more"
+                    )));
+                }
+                if *corner_radius_mm > 0.0 {
+                    v.push((
+                        "corner-radius",
+                        num(*corner_radius_mm, &format!("{what} corner radius"))?,
+                    ));
+                }
             }
             kids.push(el("appearance", v, Body::Empty));
         }

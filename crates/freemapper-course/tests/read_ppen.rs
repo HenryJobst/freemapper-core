@@ -455,6 +455,19 @@ fn specials_read_with_course_filter() {
                 rings: ring_pts,
                 courses: CourseFilter::All
             },
+            Special::Rectangle {
+                id: Some(15),
+                from: p(0.0, 0.0),
+                to: p(2.0, 2.0),
+                corner_radius_mm: 0.0,
+                courses: CourseFilter::All
+            },
+            Special::Ellipse {
+                id: Some(16),
+                from: p(0.0, 0.0),
+                to: p(2.0, 2.0),
+                courses: CourseFilter::All
+            },
             Special::Image {
                 id: Some(17),
                 from: p(0.0, 0.0),
@@ -465,12 +478,10 @@ fn specials_read_with_course_filter() {
             },
         ]
     );
-    for n in ["special:rectangle", "special:ellipse", "special:hologram"] {
-        assert!(
-            ev.notes.contains(&CourseNote::UnknownElement(n.into())),
-            "{n}"
-        );
-    }
+    assert!(
+        ev.notes
+            .contains(&CourseNote::UnknownElement("special:hologram".into()))
+    );
     assert!(ev.notes.contains(&CourseNote::WhiteOutLaterInM4));
 }
 

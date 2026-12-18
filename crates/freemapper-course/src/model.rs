@@ -485,6 +485,7 @@ impl Default for TextStyle {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SpecialStyles {
     pub texts: std::collections::BTreeMap<usize, TextStyle>,
+    /// The look of a line, rectangle or ellipse.
     pub lines: std::collections::BTreeMap<usize, LineAppearance>,
 }
 
@@ -597,6 +598,25 @@ pub enum Special<P> {
         columns: Option<u32>,
         courses: CourseFilter,
     },
+    /// A rectangle (`rectangle`) between two opposite corners. The sides are parallel to the axes of the
+    /// page, as Purple Pen draws it. The look (kind, colour, width, gap, dash) is in [`SpecialStyles::lines`],
+    /// as for a line; Purple Pen has no fill for a rectangle (core ADR 0059).
+    Rectangle {
+        id: Option<u32>,
+        from: P,
+        to: P,
+        /// `appearance/@corner-radius` in mm; 0 for square corners and for a file that gives none.
+        corner_radius_mm: f64,
+        courses: CourseFilter,
+    },
+    /// An ellipse (`ellipse`) inscribed in the box between two opposite corners; the look is in
+    /// [`SpecialStyles::lines`] as for a [`Special::Rectangle`] (core ADR 0059).
+    Ellipse {
+        id: Option<u32>,
+        from: P,
+        to: P,
+        courses: CourseFilter,
+    },
 }
 
 impl<P> Special<P> {
@@ -618,7 +638,10 @@ impl<P> Special<P> {
             | Special::Text { .. }
             | Special::RegistrationMark { .. }
             | Special::OptionalCrossing { .. } => 1,
-            Special::Image { .. } | Special::Descriptions { .. } => 2,
+            Special::Image { .. }
+            | Special::Descriptions { .. }
+            | Special::Rectangle { .. }
+            | Special::Ellipse { .. } => 2,
         }
     }
 
@@ -640,6 +663,8 @@ impl<P> Special<P> {
             | Special::TemporaryConstruction { id, .. }
             | Special::Image { id, .. }
             | Special::Descriptions { id, .. }
+            | Special::Rectangle { id, .. }
+            | Special::Ellipse { id, .. }
             | Special::WhiteOut { id, .. } => *id,
         }
     }
@@ -661,6 +686,8 @@ impl<P> Special<P> {
             | Special::TemporaryConstruction { courses, .. }
             | Special::Image { courses, .. }
             | Special::Descriptions { courses, .. }
+            | Special::Rectangle { courses, .. }
+            | Special::Ellipse { courses, .. }
             | Special::WhiteOut { courses, .. } => courses,
         }
     }
@@ -682,6 +709,8 @@ impl<P> Special<P> {
             | Special::TemporaryConstruction { courses, .. }
             | Special::Image { courses, .. }
             | Special::Descriptions { courses, .. }
+            | Special::Rectangle { courses, .. }
+            | Special::Ellipse { courses, .. }
             | Special::WhiteOut { courses, .. } => courses,
         }
     }
@@ -833,6 +862,30 @@ impl<P> Special<P> {
             } => Special::WhiteOut {
                 id,
                 rings: rings(r),
+                courses,
+            },
+            Special::Rectangle {
+                id,
+                from,
+                to,
+                corner_radius_mm,
+                courses,
+            } => Special::Rectangle {
+                id,
+                from: f(from),
+                to: f(to),
+                corner_radius_mm,
+                courses,
+            },
+            Special::Ellipse {
+                id,
+                from,
+                to,
+                courses,
+            } => Special::Ellipse {
+                id,
+                from: f(from),
+                to: f(to),
                 courses,
             },
         }

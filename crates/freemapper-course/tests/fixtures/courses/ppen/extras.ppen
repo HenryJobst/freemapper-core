@@ -1,0 +1,87 @@
+﻿<course-scribe-event>
+  <event id="1">
+    <title>Extras</title>
+    <map kind="none" scale="5000" />
+    <standards map="2017" description="2018" />
+    <all-controls print-scale="5000" description-kind="symbols" />
+    <numbering start="31" disallow-invertible="false" />
+    <punch-card rows="2" columns="6" left-to-right="false" top-to-bottom="true" />
+    <course-appearance control-circle-size-ratio="1.2" line-width-ratio="0.8" center-dot-diameter="0.5" number-size-ratio="1.1" scale-sizes="RelativeToMap" scale-sizes-circle-gaps="true" number-bold="true" number-font="Roboto" number-outline-width="0.3" auto-leg-gap-size="3.5" blend-purple="true" blend-style="layer" lower-purple-layer="4" purple-cyan="0.1" purple-magenta="1" purple-yellow="0.9" purple-black="0" />
+    <descriptions lang="de" color="purple" />
+    <ocad overprint-colors="true" />
+    <custom-symbol-text iof-2004-ref="6.2" show-key="true">
+      <text lang="en">garden flamingo</text>
+      <text lang="en" plural="true">special items</text>
+      <text lang="de" gender="n" case="dative" modified-case="genitive">Gartenflamingo</text>
+    </custom-symbol-text>
+    <custom-symbol-text iof-2004-ref="5.2">
+      <text lang="en">fence &amp; &lt;post&gt;</text>
+    </custom-symbol-text>
+  </event>
+  <control id="1" kind="start">
+    <location x="20" y="10" />
+    <description-text-line location="before">Start in the yard</description-text-line>
+    <description-text-line location="after">Follow the tape</description-text-line>
+  </control>
+  <control id="2" kind="map-issue" map-issue-location="beginning">
+    <location x="12" y="10" />
+    <description box="all" iof-2004-ref="13.6" />
+  </control>
+  <control id="3" kind="normal">
+    <code>31</code>
+    <location x="40" y="30" />
+    <description box="D" iof-2004-ref="5.2" />
+    <punch-pattern size="5">
+10001
+01010
+00100
+01010
+10001
+</punch-pattern>
+    <description-text>Look for the flamingo</description-text>
+    <description-text-line location="before">Above</description-text-line>
+  </control>
+  <control id="4" kind="normal">
+    <code>32</code>
+    <location x="70" y="40" />
+    <description box="D" iof-2004-ref="5.2" />
+  </control>
+  <control id="5" kind="finish">
+    <location x="90" y="15" />
+    <description box="all" iof-2004-ref="14.3" />
+    <description-text-line location="after">Run to the hall</description-text-line>
+  </control>
+  <course id="1" kind="normal" order="1">
+    <name>Mixed</name>
+    <labels label-kind="sequence" />
+    <first course-control="1" />
+    <options print-scale="5000" description-kind="symbols" />
+  </course>
+  <course-control id="1" control="2">
+    <next course-control="2" />
+  </course-control>
+  <course-control id="2" control="1">
+    <next course-control="3" />
+  </course-control>
+  <course-control id="3" control="3">
+    <next course-control="4" />
+    <description-text-line location="before">Take care</description-text-line>
+    <description-text-line location="after">Two lines|apart</description-text-line>
+  </course-control>
+  <course-control id="4" control="4">
+    <next course-control="5" />
+  </course-control>
+  <course-control id="5" control="5" />
+  <special-object id="1" kind="rectangle">
+    <appearance line-kind="dashed" color="0,1,1,0" line-width="0.6" gap-size="0.4" dash-size="1.5" corner-radius="2" />
+    <location x="20" y="20" />
+    <location x="60" y="45" />
+    <courses all="true" />
+  </special-object>
+  <special-object id="2" kind="ellipse">
+    <appearance line-kind="double" color="black" line-width="0.5" gap-size="0.3" />
+    <location x="70" y="20" />
+    <location x="110" y="45" />
+    <courses all="true" />
+  </special-object>
+</course-scribe-event>
