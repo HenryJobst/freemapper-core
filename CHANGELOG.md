@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.47.0] - 2026-12-18
+
 ### Hinzugefügt
 
 - `freemapper-course`: `Special::Rectangle` und `Special::Ellipse` (zwei Ecken, die Darstellung einer Linie, beim Rechteck ein Eckenradius). Leser, Schreiber und Patch behandeln sie wie die übrigen Sonderobjekte (ADR 0059). `freemapper-render` zeichnet beide als geschlossene Linie.

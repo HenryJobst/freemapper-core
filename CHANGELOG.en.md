@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-18
+
 ### Added
 
 - `freemapper-course`: `Special::Rectangle` and `Special::Ellipse` (two corners, the look of a line, a corner radius for the rectangle). The reader, writer and patch handle them like the other special objects (ADR 0059). `freemapper-render` draws both as a closed line.
