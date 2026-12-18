@@ -2684,3 +2684,42 @@ fn control_and_stop_extras_output_loads() {
         assert_loads(&format!("{name} patched with control extras"), &out);
     }
 }
+
+#[test]
+fn map_issue_output_loads() {
+    let base = fixture("extras.ppen");
+    let (ev, styles, extras) = freemapper_course::read_ppen_full(base.as_bytes()).unwrap();
+    let o = options(PpenMap::None, DescriptionStandard::Iof2004);
+    let text = write_ppen_full(&ev, &styles, &extras, &o)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .text;
+    assert_loads("scratch with a map issue point", &text);
+    let lincoln = fixture("lincoln-park.ppen");
+    let ev = read(&lincoln);
+    let start = ev
+        .controls
+        .iter()
+        .position(|c| c.kind == ControlKind::Start)
+        .unwrap();
+    let extras = PpenExtras {
+        controls: [(
+            start,
+            freemapper_course::extras::ControlExtras {
+                map_issue: Some(freemapper_course::extras::MapIssueAt::End),
+                ..Default::default()
+            },
+        )]
+        .into(),
+        ..PpenExtras::default()
+    };
+    let out = write_ppen_patch_full(
+        lincoln.as_bytes(),
+        &ev,
+        &SpecialStyles::default(),
+        &extras,
+        &PatchOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+    .text;
+    assert_loads("patch with a map issue point", &out);
+}

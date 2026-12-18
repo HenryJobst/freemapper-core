@@ -904,3 +904,140 @@ fn a_new_control_and_a_new_course_take_their_extras() {
         Some("Copy start")
     );
 }
+
+// --- The map issue point (A6) ----------------------------------------------------------------------------
+
+use freemapper_course::ControlKind;
+use freemapper_course::extras::MapIssueAt;
+
+#[test]
+fn scratch_writes_a_map_issue_before_the_start() {
+    let base = fixture("extras.ppen");
+    let (ev, styles, extras) = read_ppen_full(base.as_bytes()).unwrap();
+    let issue = ev.controls.iter().position(|c| c.code == "ISSUE1").unwrap();
+    assert_eq!(
+        extras.controls[&issue].map_issue,
+        Some(MapIssueAt::Beginning)
+    );
+    let w = write_ppen_full(&ev, &styles, &extras, &options()).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        w.text
+            .contains("<control id=\"2\" kind=\"map-issue\" map-issue-location=\"beginning\">"),
+        "{}",
+        w.text
+    );
+    // One description symbol, 13.6, as Purple Pen has it.
+    let el = {
+        let at = w.text.find("kind=\"map-issue\"").unwrap();
+        &w.text[at..at + w.text[at..].find("</control>").unwrap()]
+    };
+    assert!(el.contains("iof-2004-ref=\"13.6\""), "{el}");
+    let (back, _, got) = read_ppen_full(w.text.as_bytes()).unwrap();
+    let i = back
+        .controls
+        .iter()
+        .position(|c| c.code == "ISSUE1")
+        .unwrap();
+    assert_eq!(got.controls[&i].map_issue, Some(MapIssueAt::Beginning));
+    assert_eq!(back.courses[0].stops.len(), ev.courses[0].stops.len());
+    // The other places.
+    for (at, name) in [(MapIssueAt::Middle, "middle"), (MapIssueAt::End, "end")] {
+        let mut x = extras.clone();
+        x.controls.get_mut(&issue).unwrap().map_issue = Some(at);
+        let w = write_ppen_full(&ev, &styles, &x, &options()).unwrap();
+        assert!(w.text.contains(&format!("map-issue-location=\"{name}\"")));
+    }
+}
+
+#[test]
+fn the_leg_from_a_map_issue_is_noted_as_flagged() {
+    let base = fixture("extras.ppen");
+    let (mut ev, styles, extras) = read_ppen_full(base.as_bytes()).unwrap();
+    // As read, the leg is a marked route and is written as one, with no note.
+    assert!(ev.courses[0].legs[0].marked_route);
+    let w = write_ppen_full(&ev, &styles, &extras, &options()).unwrap();
+    assert!(w.notes.is_empty(), "{:?}", w.notes);
+    let (back, _, _) = read_ppen_full(w.text.as_bytes()).unwrap();
+    assert!(back.courses[0].legs[0].marked_route);
+    // Without the mark Purple Pen flags the leg on its own, and the writer says so.
+    ev.courses[0].legs[0].marked_route = false;
+    let w = write_ppen_full(&ev, &styles, &extras, &options()).unwrap();
+    assert!(
+        w.notes.iter().any(|n| matches!(
+            n,
+            freemapper_course::WriteNote::FlaggingImplied { from, .. } if from == "ISSUE1"
+        )),
+        "{:?}",
+        w.notes
+    );
+}
+
+#[test]
+fn patch_adds_a_map_issue_to_a_course() {
+    // A start of a file becomes a map issue point; the others stay as they are.
+    let base = fixture("lincoln-park.ppen");
+    let ev = read_ppen(base.as_bytes()).unwrap();
+    let start = ev
+        .controls
+        .iter()
+        .position(|c| c.kind == ControlKind::Start)
+        .unwrap();
+    let x = controls(vec![(
+        start,
+        ControlExtras {
+            map_issue: Some(MapIssueAt::Middle),
+            ..ControlExtras::default()
+        },
+    )]);
+    let out = patch(&base, &ev, &x);
+    assert!(
+        out.contains("kind=\"map-issue\" map-issue-location=\"middle\""),
+        "{out}"
+    );
+    let (back, _, got) = read_ppen_full(out.as_bytes()).unwrap();
+    let i = back
+        .controls
+        .iter()
+        .position(|c| c.kind == ControlKind::Start)
+        .unwrap();
+    assert_eq!(got.controls[&i].map_issue, Some(MapIssueAt::Middle));
+    // The same extras again change nothing.
+    let (ev2, _) = (read_ppen(out.as_bytes()).unwrap(), ());
+    assert_eq!(patch(&out, &ev2, &x), out);
+    // Moving the place rewrites the attribute only.
+    let mut y = x.clone();
+    y.controls.get_mut(&start).unwrap().map_issue = Some(MapIssueAt::End);
+    let again = patch(&out, &ev2, &y);
+    assert_eq!(changed_lines(&out, &again).len(), 1, "{}", again);
+    assert!(again.contains("map-issue-location=\"end\""));
+}
+
+#[test]
+fn map_issue_on_a_normal_control_is_refused() {
+    let (base, ev, a, _) = lincoln();
+    let x = controls(vec![(
+        a,
+        ControlExtras {
+            map_issue: Some(MapIssueAt::Beginning),
+            ..ControlExtras::default()
+        },
+    )]);
+    let r = write_ppen_full(&ev, &SpecialStyles::default(), &x, &options());
+    assert!(
+        matches!(r, Err(PpenWriteError::Invalid(_))),
+        "{:?}",
+        r.map(|_| ())
+    );
+    let r = write_ppen_patch_full(
+        base.as_bytes(),
+        &ev,
+        &SpecialStyles::default(),
+        &x,
+        &own_ids(),
+    );
+    assert!(
+        matches!(r, Err(PpenWriteError::Invalid(_))),
+        "{:?}",
+        r.map(|_| ())
+    );
+}

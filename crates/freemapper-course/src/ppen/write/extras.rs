@@ -382,6 +382,12 @@ pub(super) fn check_extras(
     }
     let mut bytes = 0usize;
     for (i, c) in &x.controls {
+        if c.map_issue.is_some() && ev.controls[*i].kind != crate::model::ControlKind::Start {
+            return invalid(format!(
+                "control {} is not a start, so it cannot be a map issue point",
+                ev.controls[*i].code
+            ));
+        }
         let what = format!("control {}", ev.controls[*i].code);
         control_extra_elements(c, &what)?;
         bytes = bytes.saturating_add(

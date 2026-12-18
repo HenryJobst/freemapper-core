@@ -18,7 +18,7 @@ use super::{
     AssignedIds, Frame, KeptObject, MAX_ID, Plan, PpenWriteError, Written, check_limits,
     circle_gaps_element, control_element, course_control_element, course_element, courses_element,
     directive_element, directive_symbols, exchange, leg_element, same_part, same_points,
-    same_ranges, special_element,
+    same_ranges, special_element, wants_map_issue,
 };
 use crate::CourseError;
 use crate::extras::{ControlExtras, CustomSymbol, EventExtras, PpenExtras, StopExtras};
@@ -1446,7 +1446,11 @@ impl<'a> Patch<'a> {
             .controls
             .iter()
             .zip(&m.controls)
-            .map(|(c, b)| b.is_some_and(|b| is_map_issue(c, &st.controls[b])))
+            .enumerate()
+            .map(|(i, (c, b))| {
+                b.is_some_and(|b| is_map_issue(c, &st.controls[b]))
+                    || wants_map_issue(c, extras.controls.get(&i))
+            })
             .collect();
         let kept_symbols = ev
             .controls
@@ -1876,7 +1880,7 @@ impl<'a> Patch<'a> {
                     id,
                     gaps,
                     &self.standard,
-                    false,
+                    wants_map_issue(ec, self.extras.controls.get(&ei)),
                     self.extras.controls.get(&ei),
                 )?;
                 self.insert(Store::Control, &e)?;
@@ -1884,7 +1888,10 @@ impl<'a> Patch<'a> {
             };
             let v = self.v;
             let (pc, rc) = (&v.st.controls[bi], &v.reader.controls[bi]);
-            let same_kind = kind_code(ec.kind) == pkind_code(pc.kind);
+            // The extras turn a start into a map issue point (and move one in its leg).
+            let wants_issue = wants_map_issue(ec, self.extras.controls.get(&ei));
+            let converts = wants_issue && pc.kind != PKind::MapIssue;
+            let same_kind = kind_code(ec.kind) == pkind_code(pc.kind) && !converts;
             let same_code = match (ec.kind == ControlKind::Control, pc.kind == PKind::Normal) {
                 (true, true) => rc.code == ec.code,
                 (false, false) => true,
@@ -1896,13 +1903,20 @@ impl<'a> Patch<'a> {
                 _ => false,
             };
             // A map issue point keeps its kind (the model reads it as a start) and so its one description box.
-            let map_issue = is_map_issue(ec, pc);
+            let map_issue = is_map_issue(ec, pc) || wants_issue;
+            let same_place = !wants_issue
+                || (!converts
+                    && self.base_extras.controls.get(&bi).and_then(|x| x.map_issue)
+                        == self.extras.controls.get(&ei).and_then(|x| x.map_issue));
             // A finish, crossing point or map issue point keeps the base's symbol when the event gives none,
             // and gets Purple Pen's symbol for a new control when the base has none either (as the 0.4.1
             // writer wrote it): Purple Pen fails on such a control once the file is open.
             let one_symbol = directive_symbols(ec.kind, map_issue).is_some();
             let same_description = if kept_symbol(ec, pc, rc).is_some() {
                 true
+            } else if converts {
+                // The six columns of a start do not fit a map issue point.
+                false
             } else if one_symbol
                 && symbol_of(&ec.description).is_none()
                 && symbol_of(&rc.description).is_none()
@@ -1937,6 +1951,7 @@ impl<'a> Patch<'a> {
                 && same_punch
                 && same_text
                 && same_lines
+                && same_place
             {
                 continue;
             }
@@ -1960,6 +1975,13 @@ impl<'a> Patch<'a> {
             let mut m = Merge::object(v.text, v.object(obj));
             m.attr("id", true, None);
             m.attr("kind", same_kind, attr_of(&full, "kind"));
+            if wants_issue {
+                m.attr(
+                    "map-issue-location",
+                    same_place,
+                    attr_of(&full, "map-issue-location"),
+                );
+            }
             if ec.kind == ControlKind::CrossingPoint {
                 // Required on a crossing point; one of the base stays.
                 let has = m.base_attrs.iter().any(|(k, _)| *k == "orientation");

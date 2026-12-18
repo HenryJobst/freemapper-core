@@ -288,6 +288,12 @@ pub fn write_ppen_full(
         courses: assign_ids(event.courses.iter().map(|c| c.id), "course")?,
         specials: assign_ids(event.specials.iter().map(Special::id), "special object")?,
     };
+    let issue: Vec<bool> = event
+        .controls
+        .iter()
+        .enumerate()
+        .map(|(i, c)| wants_map_issue(c, extras.controls.get(&i)))
+        .collect();
     let plan = Plan::new(
         event,
         Frame {
@@ -299,7 +305,7 @@ pub fn write_ppen_full(
                 .as_ref()
                 .and_then(|a| a.scale_sizes)
                 .unwrap_or(ItemScaling::None),
-            map_issue: vec![false; event.controls.len()],
+            map_issue: issue.clone(),
             kept_symbols: vec![None; event.controls.len()],
             other_courses: Vec::new(),
         },
@@ -318,7 +324,7 @@ pub fn write_ppen_full(
             plan.ids.controls[i],
             &plan.circle_gaps[i],
             options.description_standard.as_str(),
-            false,
+            issue[i],
             extras.controls.get(&i),
         )?));
     }
@@ -1036,6 +1042,11 @@ fn event_element(
     Ok(el("event", vec![("id", "1".into())], children(kids)))
 }
 
+/// The extras make the control `c` a map issue point: a start with a place for it.
+pub(super) fn wants_map_issue(c: &Control<RawPoint>, x: Option<&ControlExtras>) -> bool {
+    c.kind == ControlKind::Start && x.is_some_and(|x| x.map_issue.is_some())
+}
+
 /// `<control>`: id, kind and (crossing points only) orientation; code (normal controls only), location,
 /// descriptions and the circle gaps per scale (`CircleGap.EncodeGaps`). `map_issue` says that the control is a
 /// map issue point in the file (the model reads it as a start), which holds one description symbol.
@@ -1053,6 +1064,7 @@ fn control_element(
         None => (None, Vec::new()),
     };
     let kind = match c.kind {
+        ControlKind::Start if map_issue => "map-issue",
         ControlKind::Start => "start",
         ControlKind::Control => "normal",
         ControlKind::Finish => "finish",
@@ -1092,6 +1104,11 @@ fn control_element(
     }
     kids.extend(after);
     let mut attrs = vec![("id", id.to_string()), ("kind", kind.into())];
+    if let Some(at) = extra.and_then(|x| x.map_issue)
+        && map_issue
+    {
+        attrs.push(("map-issue-location", at.as_str().into()));
+    }
     if c.kind == ControlKind::CrossingPoint {
         // Required by `ControlPoint.ReadAttributesAndContent`; the model keeps no orientation, and 0 is
         // Purple Pen's own for a new crossing point.
