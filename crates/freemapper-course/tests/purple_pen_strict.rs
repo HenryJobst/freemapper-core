@@ -2477,3 +2477,8 @@ fn patch_repairs_symbols_of_the_0_4_1_writer() {
         );
     }
 }
+
+#[test]
+fn the_extras_fixture_passes_the_check() {
+    assert_loads("extras.ppen", &fixture("extras.ppen"));
+}
