@@ -30,10 +30,13 @@
 //! element stays as it is, and so does every object the event does not mention.
 
 mod base;
+mod extras;
 mod out;
 mod patch;
 
-pub use patch::{Deletions, PatchOptions, write_ppen_patch, write_ppen_patch_styled};
+pub use patch::{
+    Deletions, PatchOptions, write_ppen_patch, write_ppen_patch_full, write_ppen_patch_styled,
+};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -41,6 +44,7 @@ use out::{Body, Child, Element, Style, num, text_ok, write_element};
 
 use super::{DEFAULT_PRINT_SCALE, MAX_GAP_SCALES, ROOT, gap_key};
 use crate::CourseError;
+use crate::extras::{EventExtras, PpenExtras};
 use crate::model::*;
 
 /// Why an event could not be written as a `.ppen`.
@@ -253,7 +257,27 @@ pub fn write_ppen_styled(
     styles: &SpecialStyles,
     options: &ScratchOptions,
 ) -> Result<Written, PpenWriteError> {
+    write_ppen_full(event, styles, &PpenExtras::default(), options)
+}
+
+/// Writes `event` as a new `.ppen` file like [`write_ppen_styled`], with what the model leaves out from
+/// `extras` (core ADR 0060): the event settings, and the punch patterns, texts and map issue points of the
+/// controls and stops by their index in `event`.
+///
+/// A `None` field of [`EventExtras`] gives what the writer always wrote; `Some` makes the file say exactly
+/// that. `description_standard` and `description_lang` replace the two fields of `options`, and
+/// `appearance.scale_sizes` is the item scaling the circle gaps of the courses are keyed by. An entry of
+/// `extras.controls` or `extras.stops` is the whole truth for its object. With empty extras the file is
+/// the one `write_ppen_styled` writes, byte for byte.
+pub fn write_ppen_full(
+    event: &RawEvent,
+    styles: &SpecialStyles,
+    extras: &PpenExtras,
+    options: &ScratchOptions,
+) -> Result<Written, PpenWriteError> {
+    let options = &effective_options(options, &extras.event)?;
     check_limits(event)?;
+    extras::check_extras(extras, event)?;
     let map_scale = event
         .source
         .map_scale
@@ -269,7 +293,12 @@ pub fn write_ppen_styled(
         Frame {
             ids,
             map_scale: Some(f64::from(map_scale)),
-            item_scaling: ItemScaling::None,
+            item_scaling: extras
+                .event
+                .appearance
+                .as_ref()
+                .and_then(|a| a.scale_sizes)
+                .unwrap_or(ItemScaling::None),
             map_issue: vec![false; event.controls.len()],
             kept_symbols: vec![None; event.controls.len()],
             other_courses: Vec::new(),
@@ -277,7 +306,12 @@ pub fn write_ppen_styled(
     )?;
     let style = Style::purple_pen(options.line_ending);
 
-    let mut children = vec![Child::Element(event_element(event, options, map_scale)?)];
+    let mut children = vec![Child::Element(event_element(
+        event,
+        options,
+        map_scale,
+        &extras.event,
+    )?)];
     for (i, c) in event.controls.iter().enumerate() {
         children.push(Child::Element(control_element(
             c,
@@ -895,11 +929,31 @@ fn children(elements: Vec<Element>) -> Body {
     Body::Children(elements.into_iter().map(Child::Element).collect())
 }
 
-/// `<event id="1">`: title, map, standards, all-controls, course-appearance (no item scaling), descriptions.
+/// The options with the standard and the language that the event extras name instead.
+fn effective_options(
+    options: &ScratchOptions,
+    e: &EventExtras,
+) -> Result<ScratchOptions, PpenWriteError> {
+    extras::check_event_extras(e)?;
+    let mut o = options.clone();
+    match e.description_standard.as_deref() {
+        Some("2004") => o.description_standard = DescriptionStandard::Iof2004,
+        Some("2018") => o.description_standard = DescriptionStandard::Iof2018,
+        _ => {}
+    }
+    if let Some(l) = &e.description_lang {
+        o.description_lang.clone_from(l);
+    }
+    Ok(o)
+}
+
+/// `<event id="1">`: title, map, standards, all-controls, the punch card, course-appearance, descriptions, and
+/// the colour of the overprint in OCAD and the custom symbol texts, as `extras` give them.
 fn event_element(
     ev: &RawEvent,
     options: &ScratchOptions,
     map_scale: u32,
+    extras: &EventExtras,
 ) -> Result<Element, PpenWriteError> {
     let mut kids = Vec::new();
     if let Some(t) = &ev.source.event_name {
@@ -949,19 +1003,34 @@ fn event_element(
         ],
         Body::Empty,
     ));
-    kids.push(el("course-appearance", Vec::new(), Body::Empty));
-    // Purple Pen reads an empty `lang` as a missing one and refuses the file.
-    if options.description_lang.trim().is_empty() {
-        return Err(PpenWriteError::Invalid(
-            "the description language is empty".into(),
-        ));
+    if let Some(c) = &extras.punch_card {
+        kids.push(el("punch-card", extras::punch_card_attrs(c), Body::Empty));
     }
-    text_ok(&options.description_lang, "description language")?;
+    let appearance = extras.appearance.as_ref();
+    let course_look = match appearance {
+        Some(a) => extras::appearance_attrs(a)?.0,
+        None => Vec::new(),
+    };
+    kids.push(el("course-appearance", course_look, Body::Empty));
+    // Purple Pen reads an empty `lang` as a missing one and refuses the file.
     kids.push(el(
         "descriptions",
-        vec![("lang", options.description_lang.clone())],
+        extras::descriptions_attrs(
+            Some(&options.description_lang),
+            appearance.and_then(|a| a.descriptions_purple),
+        )?,
         Body::Empty,
     ));
+    if let Some(overprint) = appearance.and_then(|a| a.ocad_overprint) {
+        kids.push(el(
+            "ocad",
+            vec![("overprint-colors", overprint.to_string())],
+            Body::Empty,
+        ));
+    }
+    for s in extras.symbol_texts.iter().flatten() {
+        kids.push(extras::symbol_element(s)?);
+    }
     Ok(el("event", vec![("id", "1".into())], children(kids)))
 }
 

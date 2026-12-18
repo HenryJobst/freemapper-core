@@ -38,6 +38,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use freemapper_course::extras::{
+    Appearance, CustomSymbol, EventExtras, PpenExtras, PunchCard, PurpleBlend, SymbolText,
+};
 use freemapper_course::model::{
     CourseFilter, Description, LineAppearance, LineKind, RawPoint, Special, SpecialColor, Stop,
     TextStyle,
@@ -45,8 +48,8 @@ use freemapper_course::model::{
 use freemapper_course::{
     Control, ControlKind, Course, CourseEvent, CourseKind, CourseSource, Deletions,
     DescriptionStandard, Leg, LineEnding, MapStandard, PatchOptions, PpenMap, RawEvent,
-    ScratchOptions, SourceFormat, SpecialStyles, read_ppen, write_ppen, write_ppen_patch,
-    write_ppen_patch_styled, write_ppen_styled,
+    ScratchOptions, SourceFormat, SpecialStyles, read_ppen, write_ppen, write_ppen_full,
+    write_ppen_patch, write_ppen_patch_full, write_ppen_patch_styled, write_ppen_styled,
 };
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -2481,4 +2484,138 @@ fn patch_repairs_symbols_of_the_0_4_1_writer() {
 #[test]
 fn the_extras_fixture_passes_the_check() {
     assert_loads("extras.ppen", &fixture("extras.ppen"));
+}
+
+// --- The extras (core ADR 0060) ---------------------------------------------------------------------------
+
+fn event_settings() -> EventExtras {
+    EventExtras {
+        description_standard: Some("2004".into()),
+        description_lang: Some("de".into()),
+        appearance: Some(Appearance {
+            circle_size_ratio: Some(1.2),
+            line_width_ratio: Some(0.8),
+            center_dot_mm: Some(0.5),
+            number_size_ratio: Some(1.1),
+            number_bold: Some(true),
+            number_font: Some("Roboto".into()),
+            number_outline_mm: Some(0.3),
+            auto_leg_gap_mm: Some(3.5),
+            scale_sizes: Some(freemapper_course::ItemScaling::None),
+            blend: Some(PurpleBlend::Layer { map_layer: 4 }),
+            purple_cmyk: Some([0.1, 1.0, 0.9, 0.0]),
+            descriptions_purple: Some(true),
+            ocad_overprint: Some(true),
+        }),
+        punch_card: Some(PunchCard {
+            rows: Some(2),
+            columns: Some(6),
+            left_to_right: Some(false),
+            top_to_bottom: Some(true),
+        }),
+        symbol_texts: Some(vec![CustomSymbol {
+            iof_ref: "6.2".into(),
+            show_key: true,
+            texts: vec![
+                SymbolText {
+                    lang: "en".into(),
+                    plural: true,
+                    gender: String::new(),
+                    case: String::new(),
+                    modified_case: String::new(),
+                    text: "a < b & c\nsecond".into(),
+                },
+                SymbolText {
+                    lang: "de".into(),
+                    plural: false,
+                    gender: "n".into(),
+                    case: "dative".into(),
+                    modified_case: "genitive".into(),
+                    text: "Gartenflamingo".into(),
+                },
+            ],
+        }]),
+    }
+}
+
+#[test]
+fn event_settings_output_loads() {
+    let extras = PpenExtras {
+        event: event_settings(),
+        ..PpenExtras::default()
+    };
+    // From scratch, with every kind of special object and course.
+    let ev = full_event();
+    let styles = styles_of(&ev);
+    let o = options(PpenMap::None, DescriptionStandard::Iof2004);
+    let text = write_ppen_full(&ev, &styles, &extras, &o)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .text;
+    assert_loads("scratch with event settings", &text);
+    // Into every fixture.
+    for name in FIXTURES {
+        let base = fixture(name);
+        let ev = read(&base);
+        let mut extras = extras.clone();
+        // The descriptions of a fixture keep their standard.
+        extras.event.description_standard = None;
+        let out = write_ppen_patch_full(
+            base.as_bytes(),
+            &ev,
+            &styles_of(&ev),
+            &extras,
+            &PatchOptions {
+                ids_from_base: true,
+                ..PatchOptions::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .text;
+        assert_loads(&format!("{name} patched with event settings"), &out);
+        // The file says what the extras say.
+        let (_, _, back) = freemapper_course::read_ppen_full(out.as_bytes()).unwrap();
+        assert_eq!(back.event.appearance, extras.event.appearance, "{name}");
+        assert_eq!(back.event.punch_card, extras.event.punch_card, "{name}");
+        assert_eq!(back.event.symbol_texts, extras.event.symbol_texts, "{name}");
+    }
+}
+
+#[test]
+fn a_new_item_scaling_loads_with_its_gaps() {
+    let base = fixture("lincoln-park.ppen")
+        .replace("<gaps scale=\"5000\">", "<gaps scale=\"4000\">")
+        .replace(
+            "<circle-gaps scale=\"5000\">",
+            "<circle-gaps scale=\"4000\">",
+        )
+        .replace(
+            "<options print-scale=\"5000\"",
+            "<options print-scale=\"4000\"",
+        );
+    let ev = read(&base);
+    for scaling in [
+        freemapper_course::ItemScaling::RelativeToMap,
+        freemapper_course::ItemScaling::RelativeTo15000,
+    ] {
+        let extras = PpenExtras {
+            event: EventExtras {
+                appearance: Some(Appearance {
+                    scale_sizes: Some(scaling),
+                    ..Appearance::default()
+                }),
+                ..EventExtras::default()
+            },
+            ..PpenExtras::default()
+        };
+        let out = write_ppen_patch_full(
+            base.as_bytes(),
+            &ev,
+            &SpecialStyles::default(),
+            &extras,
+            &PatchOptions::default(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+        .text;
+        assert_loads("new item scaling", &out);
+    }
 }
