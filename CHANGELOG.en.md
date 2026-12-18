@@ -7,6 +7,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.47.1] - 2026-12-18
+
+### Changed
+
+- `freemapper-course`: the start-element handler of the `.ppen` reader is split into smaller methods. The complexity gate failed on v0.47.0. No behaviour changes.
+
 ## [0.47.0] - 2026-12-18
 
 ### Added

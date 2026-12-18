@@ -7,6 +7,12 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.47.1] - 2026-12-18
+
+### Geändert
+
+- `freemapper-course`: Der Handler für Anfangselemente des `.ppen`-Lesers ist in kleinere Methoden aufgeteilt. Der Komplexitäts-Gate war bei v0.47.0 rot. Das Verhalten ändert sich nicht.
+
 ## [0.47.0] - 2026-12-18
 
 ### Hinzugefügt
