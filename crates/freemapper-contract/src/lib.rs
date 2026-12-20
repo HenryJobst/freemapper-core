@@ -31,6 +31,7 @@ mod expected;
 mod fixtures;
 mod kind;
 mod sidecar;
+mod sport;
 pub mod tags;
 #[cfg(all(test, feature = "check"))]
 mod testing;
@@ -47,7 +48,8 @@ pub use expected::{Expected, ExpectedFrame};
 #[cfg(feature = "fixtures")]
 pub use fixtures::{Fixture, fixture, fixtures};
 pub use kind::{MAX_SYMBOL_ENLARGEMENT, MapKind, UnknownKind};
-pub use sidecar::{Sidecar, SidecarError, SidecarKind, sidecar_path};
+pub use sidecar::{Sidecar, SidecarError, SidecarKind, SidecarSport, sidecar_path};
+pub use sport::Sport;
 #[cfg(feature = "check")]
 pub use vocabulary::Vocabulary;
 

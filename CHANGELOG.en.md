@@ -7,6 +7,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-contract`: `Sport` (`foot`, `mtbo`) and the contract key `sport` of the sidecar (`Sidecar::sport`, `SidecarSport`). Without the key the map is a foot orienteering map; a name this version does not know is no sport and no error (ADR 0061).
+
 ## [0.47.1] - 2026-12-18
 
 ### Changed
