@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.48.0] - 2026-12-20
+
 ### Hinzugefügt
 
 - `freemapper-contract`: `Sport` (`foot`, `mtbo`) und der Vertragsschlüssel `sport` der Begleitdatei (`Sidecar::sport`, `SidecarSport`). Ohne den Schlüssel ist die Karte eine Fuß-OL-Karte; ein unbekannter Name ist keine Sportart und kein Fehler (ADR 0061).
