@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::MapKind;
 use crate::tags::{
-    CONTRACT_KEYS, KEY_CONTOUR_INTERVAL, KEY_CONTOURS, KEY_CRS, KEY_MAP_KIND, KEY_SCALE, KEY_TITLE,
-    SIDECAR_FILE,
+    CONTRACT_KEYS, KEY_CONTOUR_INTERVAL, KEY_CONTOURS, KEY_CRS, KEY_MAP_KIND, KEY_SCALE, KEY_SPORT,
+    KEY_TITLE, SIDECAR_FILE,
 };
+use crate::{MapKind, Sport};
 
 /// What `map_kind` in a sidecar says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,11 +44,26 @@ impl SidecarKind {
     }
 }
 
+/// What `sport` in a sidecar says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SidecarSport {
+    /// No `sport`, or one that is no string: foot orienteering.
+    #[default]
+    Absent,
+    /// A sport this version knows.
+    Known(Sport),
+    /// A name this version does not know; a newer freemapper may write one. A reader takes no sport from
+    /// the sidecar then and reports no error.
+    Unknown(String),
+}
+
 /// The contract keys of a sidecar. A key that is missing or has the wrong type leaves its field empty;
 /// [`Sidecar::key_types`] tells the two apart.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sidecar {
     pub map_kind: SidecarKind,
+    /// The sport; see [`Sidecar::sport`] for the one a reader draws.
+    pub sport: SidecarSport,
     /// The title as written. [`Sidecar::title`] gives the usable one.
     pub raw_title: Option<String>,
     /// The map scale (denominator); absent when the value is no integer or does not fit `u32`.
@@ -99,6 +114,13 @@ impl Sidecar {
                     None => SidecarKind::Unknown(name),
                 },
             },
+            sport: match text_of(KEY_SPORT) {
+                None => SidecarSport::Absent,
+                Some(name) => match Sport::from_name(&name) {
+                    Some(sport) => SidecarSport::Known(sport),
+                    None => SidecarSport::Unknown(name),
+                },
+            },
             raw_title: text_of(KEY_TITLE),
             scale_denominator: number_of(KEY_SCALE),
             crs: number_of(KEY_CRS),
@@ -138,6 +160,16 @@ impl Sidecar {
         self.contour_interval_mm.map(|mm| f64::from(mm) / 1000.0)
     }
 
+    /// The sport of the map: foot orienteering without a `sport` key, `None` for a name this version does
+    /// not know.
+    pub fn sport(&self) -> Option<Sport> {
+        match &self.sport {
+            SidecarSport::Absent => Some(Sport::Foot),
+            SidecarSport::Known(sport) => Some(*sport),
+            SidecarSport::Unknown(_) => None,
+        }
+    }
+
     /// The title without blanks around it; `None` without a title or with one of blanks only.
     pub fn title(&self) -> Option<&str> {
         self.raw_title
@@ -163,6 +195,26 @@ mod tests {
         assert_eq!(sidecar.title(), Some("A"));
         assert_eq!(sidecar.map_kind, SidecarKind::Known(MapKind::Sprint));
         assert_eq!(sidecar.key_types.len(), 2);
+    }
+
+    #[test]
+    fn the_sport_comes_from_the_sport_key() {
+        let mtbo = Sidecar::parse("map_kind = \"forest\"\nsport = \"mtbo\"\n").unwrap();
+        assert_eq!(mtbo.sport, SidecarSport::Known(Sport::Mtbo));
+        assert_eq!(mtbo.sport(), Some(Sport::Mtbo));
+        assert_eq!(mtbo.key_types["sport"], "string");
+        // Without the key the map is a foot orienteering map, and the key is not a recorded word.
+        let foot = Sidecar::parse("map_kind = \"sprint\"\n").unwrap();
+        assert_eq!(foot.sport, SidecarSport::Absent);
+        assert_eq!(foot.sport(), Some(Sport::Foot));
+        assert!(!foot.key_types.contains_key("sport"));
+        // A sport of a newer freemapper is no sport here, and no error; a value of the wrong type is absent.
+        let newer = Sidecar::parse("sport = \"ski\"\n").unwrap();
+        assert_eq!(newer.sport, SidecarSport::Unknown("ski".into()));
+        assert_eq!(newer.sport(), None);
+        let wrong = Sidecar::parse("sport = 3\n").unwrap();
+        assert_eq!(wrong.sport, SidecarSport::Absent);
+        assert_eq!(wrong.key_types["sport"], "integer");
     }
 
     #[test]

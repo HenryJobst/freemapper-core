@@ -97,6 +97,9 @@ that:
 - `check` tests thirteen rules for freemapper's output and reports every violation with its place.
   `check_paper_frames` tests the template of the paper frames, `templates/paper-frame.omap`, against four more.
 
+The sidecar names the map kind (`map_kind`) and the sport (`sport`, `Sport`: `foot` or `mtbo`). A sidecar without `sport`
+belongs to a foot orienteering map; a name this version does not know is no sport and no error (decision 0061).
+
 Map and sidecar file go in as text. No type of freemapper-omap is part of the API, so each app can read the
 same text with the reader of the core version it pins.
 

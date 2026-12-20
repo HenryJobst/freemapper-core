@@ -64,5 +64,15 @@ pub const KEY_CRS: &str = "crs";
 pub const KEY_CONTOURS: &str = "contours";
 /// Key in [`KEY_CONTOURS`]: the contour interval in metres (a forest map in flat land: 2.5).
 pub const KEY_CONTOUR_INTERVAL: &str = "interval_m";
+/// Sidecar key of the sport: the name of a [`crate::Sport`]. Absent for foot orienteering, which
+/// freemapper writes without the key.
+pub const KEY_SPORT: &str = "sport";
 /// The contract keys of the sidecar. Every other key is freemapper's own record.
-pub const CONTRACT_KEYS: [&str; 5] = [KEY_MAP_KIND, KEY_TITLE, KEY_SCALE, KEY_CRS, KEY_CONTOURS];
+pub const CONTRACT_KEYS: [&str; 6] = [
+    KEY_MAP_KIND,
+    KEY_SPORT,
+    KEY_TITLE,
+    KEY_SCALE,
+    KEY_CRS,
+    KEY_CONTOURS,
+];
