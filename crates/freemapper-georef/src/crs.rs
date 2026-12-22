@@ -77,7 +77,7 @@ pub const EPSG_UTM33: u32 = 25833;
 /// Central meridian of UTM zone 33 in degrees (zone 32: 9°).
 use crate::tm::{GRS80, Projected, TransverseMercator};
 
-/// A projected CRS freemapper works in: ETRS89 / UTM zones 28N through 34N.
+/// A projected CRS freemapper works in: ETRS89 / UTM zones 28N through 36N.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Crs {
     /// EPSG:25828, the Canary Islands. REGCAN95 / UTM zone 28N (EPSG:4083) is the same to well under
@@ -95,6 +95,10 @@ pub enum Crs {
     Utm33,
     /// EPSG:25834, Poland east of about 18° E.
     Utm34,
+    /// EPSG:25835, Finland (ETRS-TM35FIN, EPSG:3067, is the same projection).
+    Utm35,
+    /// EPSG:25836, eastern Finland and the north-east.
+    Utm36,
 }
 
 impl Crs {
@@ -111,6 +115,8 @@ impl Crs {
             25832 => Some(Self::Utm32),
             EPSG_UTM33 => Some(Self::Utm33),
             25834 => Some(Self::Utm34),
+            25835 => Some(Self::Utm35),
+            25836 => Some(Self::Utm36),
             _ => None,
         }
     }
@@ -125,10 +131,14 @@ impl Crs {
             Self::Utm32 => 32,
             Self::Utm33 => 33,
             Self::Utm34 => 34,
+            Self::Utm35 => 35,
+            Self::Utm36 => 36,
         }
     }
 
-    /// The UTM zone of the longitude, limited to zones 28 through 34.
+    /// The UTM zone of the longitude, limited to zones 28 through 34. Zones 35 and 36 are never
+    /// picked by position (a map there would change zone for the countries that end near 24° E);
+    /// an adapter of Finland names its zone itself.
     pub fn for_position(p: LatLon) -> Self {
         if p.lon < -12.0 {
             Self::Utm28
@@ -419,6 +429,32 @@ mod tests {
         assert_eq!(Crs::from_epsg(25834), Some(Crs::Utm34));
         let back = Crs::Utm34.inverse(p).unwrap();
         assert!((back.lat - warsaw.lat).abs() < 1e-9 && (back.lon - warsaw.lon).abs() < 1e-9);
+    }
+
+    #[test]
+    fn utm35_and_utm36_for_finland() {
+        // The central meridians are 27° and 33° E: easting 500 000 m on them.
+        for (crs, zone, epsg, lon) in [(Crs::Utm35, 35, 25835, 27.0), (Crs::Utm36, 36, 25836, 33.0)]
+        {
+            assert_eq!((crs.utm_zone(), crs.epsg()), (zone, epsg));
+            assert_eq!(Crs::from_epsg(epsg), Some(crs));
+            let p = crs.forward(LatLon { lat: 62.0, lon });
+            assert!((p.easting - 500_000.0).abs() < 1e-6, "{p:?}");
+        }
+        // Helsinki is about 115 km west of the central meridian of zone 35.
+        let helsinki = LatLon {
+            lat: 60.1699,
+            lon: 24.9384,
+        };
+        let p = Crs::Utm35.forward(helsinki);
+        assert!(
+            (p.easting - 385_500.0).abs() < 1000.0 && (p.northing - 6_672_000.0).abs() < 1000.0,
+            "{p:?}"
+        );
+        let back = Crs::Utm35.inverse(p).unwrap();
+        assert!((back.lat - helsinki.lat).abs() < 1e-9 && (back.lon - helsinki.lon).abs() < 1e-9);
+        // The zone is never chosen by position.
+        assert_eq!(Crs::for_position(helsinki), Crs::Utm34);
     }
 
     #[test]

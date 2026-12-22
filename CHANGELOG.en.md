@@ -7,6 +7,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-georef`: `Crs::Utm35` (EPSG:25835, Finland; ETRS-TM35FIN is the same projection) and `Crs::Utm36`. `Crs::for_position` never picks them: it stays with zones 28 to 34, so maps at the eastern border of Poland keep their zone. An adapter of Finland names its zone itself.
+
 ## [0.48.0] - 2026-12-20
 
 ### Added
