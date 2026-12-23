@@ -22,6 +22,8 @@ use crate::page::{
 const THIN_LINE_MM: f64 = 0.1;
 /// Width and height of a registration mark, in mm at the base scale.
 const REGISTRATION_MARK_MM: f64 = 4.0;
+/// Longest stretch of an optional crossing point, in mm at the base scale: more than any sheet is wide.
+const MAX_STRETCH_MM: f64 = 1000.0;
 /// Share of the course colour that fills a temporary construction.
 const CONSTRUCTION_TINT: f64 = 0.5;
 
@@ -136,7 +138,11 @@ pub(super) fn draw<F: Fn(MapCoord) -> Pt>(
         } => {
             // Purple Pen's sign stands upright at 0 degrees and turns counter-clockwise on paper.
             let along = -PI / 2.0 - orientation_deg.to_radians();
-            let stretch = stretch.unwrap_or(0.0).max(0.0) * f;
+            let stretch = stretch
+                .filter(|s| !s.is_nan())
+                .unwrap_or(0.0)
+                .clamp(0.0, MAX_STRETCH_MM)
+                * f;
             o.lower.extend(symbols::stretched_crossing_point(
                 page(pt),
                 sheet.sizes.crossing,

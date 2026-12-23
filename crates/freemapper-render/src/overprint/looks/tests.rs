@@ -402,3 +402,25 @@ fn another_course_shows_nothing_and_the_plain_drawing_stays() {
     };
     assert!(!drawn(water, &SpecialStyles::default()).lower.is_empty());
 }
+
+/// A stretch from a hostile file: the curves stay a few points long and every number finite.
+#[test]
+fn an_absurd_stretch_costs_no_more_than_a_plain_crossing() {
+    for stretch in [1e5, 1e300, f64::MAX, f64::INFINITY, f64::NAN] {
+        let special = Special::OptionalCrossing {
+            id: None,
+            pt: at(0, 0),
+            orientation_deg: 30.0,
+            stretch: Some(stretch),
+            courses: ALL,
+        };
+        let o = drawn(special, &SpecialStyles::default());
+        for shape in &o.lower {
+            let (path, _, _) = stroke(shape);
+            assert!(path.len() < 200, "{stretch}: {} points", path.len());
+            assert!(path.iter().all(|p| p.0.is_finite() && p.1.is_finite()));
+            let (lo, hi) = extent(path);
+            assert!(hi.1 - lo.1 < 2_000.0, "{stretch}");
+        }
+    }
+}

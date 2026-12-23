@@ -65,11 +65,12 @@ fn lerp(a: Pt, b: Pt, t: f64) -> Pt {
     (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
 }
 
-/// Appends the cubic Bézier p0…p3 without p0, halving until flat enough.
+/// Appends the cubic Bézier p0…p3 without p0, halving until flat enough. A curve with a length that is not finite
+/// is not halved: it would never get flat.
 pub fn flatten_cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, out: &mut Vec<Pt>, depth: u32) {
     let chord = dist(p0, p3);
     let polygon = dist(p0, p1) + dist(p1, p2) + dist(p2, p3);
-    if depth >= 16 || (chord <= MAX_CHORD && polygon - chord <= MAX_ERROR) {
+    if depth >= 16 || !polygon.is_finite() || (chord <= MAX_CHORD && polygon - chord <= MAX_ERROR) {
         out.push(p3);
         return;
     }
@@ -775,5 +776,14 @@ mod tests {
         assert_eq!(part.dash_points.len(), 1);
         assert_eq!(part.points[part.dash_points[0]], (3.0, 0.0));
         assert_eq!(part.dash_points[0], part.points.len() - 2);
+    }
+
+    #[test]
+    fn a_curve_without_finite_points_is_not_split() {
+        for bad in [f64::NAN, f64::INFINITY, f64::MAX] {
+            let mut out = Vec::new();
+            flatten_cubic((0.0, 0.0), (bad, 1.0), (-bad, 2.0), (3.0, bad), &mut out, 0);
+            assert!(out.len() <= 1, "{bad}: {} points", out.len());
+        }
     }
 }
