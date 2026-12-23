@@ -10,9 +10,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::PI;
 
 pub use crate::page::Overprint;
-use crate::page::{DirectColour, MapClip, PaperBox, Primitive, Pt, RenderColour};
+use crate::page::{DirectColour, MapClip, PaperBox, Primitive, Pt, RenderColour, Shape};
+use freemapper_course::extras::MapIssueAt;
 use freemapper_course::{
-    Control, ControlKind, Course, CourseFilter, CourseKind, FittedEvent, LegFlagKind, Special, Stop,
+    Control, ControlKind, Course, CourseFilter, CourseKind, FittedEvent, Leg, LegFlagKind, Special,
+    Stop,
 };
 use freemapper_omap::MapCoord;
 
@@ -233,8 +235,8 @@ pub fn number_size(text: &str, height: f64) -> (f64, f64) {
 
 /// The course symbols of `course` on the page, as obstacles for control numbers: per stop on the map its index,
 /// centre and the radius out to the outer edge of its line (control circle, outer finish circle, the circle
-/// through the corners of a start or map exchange triangle, half a crossing point). Ends of marked routes draw
-/// nothing and are left out.
+/// through the corners of a start or map exchange triangle, half a crossing point, the bar of a map issue point).
+/// Ends of marked routes and a map issue point drawn elsewhere on its route draw nothing here and are left out.
 pub fn stop_symbols(
     course: &Course<MapCoord>,
     event: &FittedEvent,
@@ -248,6 +250,10 @@ pub fn stop_symbols(
         .enumerate()
         .filter_map(|(i, p)| {
             let p = p.as_ref()?;
+            if let Some(at) = p.map_issue() {
+                let reach = (s.issue_length / 2.0).hypot(s.issue_width / 2.0);
+                return (at == MapIssueAt::Beginning).then_some((i, p.at, reach));
+            }
             let r = match p.kind {
                 ControlKind::EndOfMarkedRoute => return None,
                 ControlKind::CrossingPoint => s.crossing / 2.0,
@@ -259,7 +265,8 @@ pub fn stop_symbols(
 }
 
 /// The legs of a normal course as drawn, gaps left in: per leg its index and the line from where it leaves its
-/// first stop's symbol to where it reaches the second's. Empty for a score course.
+/// first stop's symbol to where it reaches the second's. A score course has only the marked route from a map issue
+/// point to the start.
 pub fn leg_lines(
     course: &Course<MapCoord>,
     event: &FittedEvent,
@@ -267,33 +274,152 @@ pub fn leg_lines(
     sizes: &CourseSymbolSizes,
     course_factor: f64,
 ) -> Vec<(usize, Vec<Pt>)> {
-    if course.kind != CourseKind::Normal {
-        return Vec::new();
-    }
     let s = Scaled::new(sizes, course_factor);
     let placed = placed_stops(course, event, &to_page);
-    let at = |i: usize| placed.get(i).and_then(Option::as_ref);
+    drawn_legs(course, &placed, &to_page, &s)
+        .into_iter()
+        .flat_map(|(i, leg)| {
+            symbols::pieces(&leg.points, leg.from, leg.to, &[])
+                .into_iter()
+                .map(move |piece| (i, piece))
+        })
+        .collect()
+}
+
+/// The dashed parts of the legs [`leg_lines`] gives, gaps left in: per part the index of its leg and the line. A
+/// marked route is dashed whole, a leg flagged at its beginning or end up to or from its bend.
+pub fn flagged_lines(
+    course: &Course<MapCoord>,
+    event: &FittedEvent,
+    to_page: impl Fn(MapCoord) -> Pt,
+    sizes: &CourseSymbolSizes,
+    course_factor: f64,
+) -> Vec<(usize, Vec<Pt>)> {
+    let s = Scaled::new(sizes, course_factor);
+    let placed = placed_stops(course, event, &to_page);
     let mut out = Vec::new();
-    for (i, leg) in course.legs.iter().enumerate() {
-        let (Some(a), Some(b)) = (at(i), at(i + 1)) else {
-            continue;
-        };
-        let mut points = vec![a.at];
-        points.extend(leg.bends.iter().map(|c| to_page(*c)));
-        points.push(b.at);
-        let total = symbols::length(&points);
-        let from = symbols::exit_length(&points, a.radius(&s));
-        let reversed: Vec<Pt> = points.iter().rev().copied().collect();
-        let to = total - symbols::exit_length(&reversed, b.radius(&s));
-        if to > from {
+    for (i, leg) in drawn_legs(course, &placed, &to_page, &s) {
+        for (a, b, _) in leg.ranges().into_iter().filter(|r| r.2) {
             out.extend(
-                symbols::pieces(&points, from, to, &[])
+                symbols::pieces(&leg.points, a, b, &[])
                     .into_iter()
                     .map(|piece| (i, piece)),
             );
         }
     }
     out
+}
+
+/// A leg as drawn: its points on the page from stop to stop, and where along them it leaves the first stop's symbol
+/// and reaches the second's.
+struct DrawnLeg {
+    points: Vec<Pt>,
+    from: f64,
+    to: f64,
+    flagging: Flagging,
+}
+
+/// How a drawn leg is flagged. `f64` is the length along the leg to the bend where the flagging changes.
+#[derive(Clone, Copy)]
+enum Flagging {
+    None,
+    All,
+    UpTo(f64),
+    From(f64),
+}
+
+impl DrawnLeg {
+    /// The stretches of the leg along its length, and whether each is flagged (dashed). A bend inside a circle
+    /// clamps to the drawn part, so the whole drawn leg lands on one side.
+    fn ranges(&self) -> Vec<(f64, f64, bool)> {
+        let (from, to) = (self.from, self.to);
+        match self.flagging {
+            Flagging::None => vec![(from, to, false)],
+            Flagging::All => vec![(from, to, true)],
+            Flagging::UpTo(d) | Flagging::From(d) => {
+                let first = matches!(self.flagging, Flagging::UpTo(_));
+                let d = d.clamp(from, to);
+                vec![(from, d, first), (d, to, !first)]
+            }
+        }
+    }
+}
+
+/// The legs of `course` that are drawn, by their index: all legs of a normal course between two stops on the page,
+/// of a score course only the marked route from a map issue point to the start, as Purple Pen draws them. A leg
+/// that its stops' symbols cover whole is left out.
+fn drawn_legs(
+    course: &Course<MapCoord>,
+    placed: &[Option<Placed<'_>>],
+    to_page: &impl Fn(MapCoord) -> Pt,
+    s: &Scaled,
+) -> Vec<(usize, DrawnLeg)> {
+    let at = |i: usize| placed.get(i).and_then(Option::as_ref);
+    let mut out = Vec::new();
+    for (i, leg) in course.legs.iter().enumerate() {
+        let (Some(a), Some(b)) = (at(i), at(i + 1)) else {
+            continue;
+        };
+        let to_the_start =
+            a.map_issue().is_some() && b.kind == ControlKind::Start && b.map_issue().is_none();
+        if course.kind == CourseKind::Score && !to_the_start {
+            continue;
+        }
+        let mut points = vec![a.at];
+        points.extend(leg.bends.iter().map(|c| to_page(*c)));
+        points.push(b.at);
+        let total = symbols::length(&points);
+        // Where the path leaves each circle: a bend inside a circle is not drawn.
+        let from = symbols::exit_length(&points, a.radius(s));
+        let reversed: Vec<Pt> = points.iter().rev().copied().collect();
+        let to = total - symbols::exit_length(&reversed, b.radius(s));
+        if to <= from {
+            continue;
+        }
+        // The flagging of a part ends or starts at one of the leg's bends, found by the point `at`; a point that
+        // is no bend of the leg leaves the leg a line. Purple Pen flags every leg from a map issue point.
+        let flagging = if leg.marked_route || a.map_issue().is_some() {
+            Flagging::All
+        } else {
+            leg.flag_part
+                .and_then(|part| {
+                    let bend = leg.bends.iter().position(|b| *b == part.at)?;
+                    let d = symbols::length(&points[..bend + 2]);
+                    match part.kind {
+                        LegFlagKind::Beginning => Some(Flagging::UpTo(d)),
+                        LegFlagKind::End => Some(Flagging::From(d)),
+                        LegFlagKind::IssuePointMiddle => None,
+                    }
+                })
+                .unwrap_or(Flagging::None)
+        };
+        out.push((
+            i,
+            DrawnLeg {
+                points,
+                from,
+                to,
+                flagging,
+            },
+        ));
+    }
+    out
+}
+
+/// The bar of the map issue point in the middle of `leg`, whose points on the page are `points`: at its bend,
+/// across the direction of the leg there. `None` for a leg without one, or whose point is no bend.
+fn issue_bar(leg: &Leg<MapCoord>, points: &[Pt], s: &Scaled) -> Option<Shape> {
+    let part = leg
+        .flag_part
+        .filter(|p| p.kind == LegFlagKind::IssuePointMiddle)?;
+    let i = leg.bends.iter().position(|b| *b == part.at)? + 1;
+    let along = symbols::direction_at(points, i)?;
+    Some(symbols::bar(
+        points[i],
+        s.issue_length,
+        along,
+        s.issue_width,
+    ))
 }
 
 /// The stops of `course` on the page, `None` for a stop whose control is unknown or has no position.
@@ -322,6 +448,12 @@ fn placed_stops<'a>(
         .collect()
 }
 
+/// Length (mm) of the bar of a map issue point, ISOM 2017-2 symbol 702, across the marked route to the start.
+pub const MAP_ISSUE_LENGTH_MM: f64 = 2.5;
+
+/// Width (mm) of the bar of a map issue point.
+pub const MAP_ISSUE_WIDTH_MM: f64 = 0.6;
+
 /// The course symbol sizes on the page: the profile's sizes times the course factor, radii from
 /// diameters.
 struct Scaled {
@@ -348,6 +480,9 @@ struct Scaled {
     forbidden_spacing: f64,
     /// Length of each arm of a forbidden-route cross.
     forbidden_cross: f64,
+    /// Length and width of the bar of a map issue point.
+    issue_length: f64,
+    issue_width: f64,
 }
 
 /// Distance (mm) between the centres of the crosses along a forbidden route: the middle of the 4.0 to 6.0 mm
@@ -384,6 +519,8 @@ impl Scaled {
             refreshment_line: sizes.refreshment_line_mm * f,
             forbidden_spacing: FORBIDDEN_CROSS_SPACING_MM * f,
             forbidden_cross: FORBIDDEN_CROSS_MM * f,
+            issue_length: MAP_ISSUE_LENGTH_MM * f,
+            issue_width: MAP_ISSUE_WIDTH_MM * f,
         }
     }
 }
@@ -397,10 +534,19 @@ struct Placed<'a> {
 }
 
 impl Placed<'_> {
+    /// The place of the map issue point this stop is, `None` for every other stop.
+    fn map_issue(&self) -> Option<MapIssueAt> {
+        (self.kind == ControlKind::Start)
+            .then_some(self.control.map_issue)
+            .flatten()
+    }
+
     /// Where a leg starts or ends: the circle line, the start triangle's corner, the outer finish circle,
     /// or the centre of a crossing point or the end of a marked route.
     fn radius(&self, s: &Scaled) -> f64 {
         match self.kind {
+            // The route starts at a map issue point itself.
+            ControlKind::Start if self.map_issue().is_some() => 0.0,
             ControlKind::Start => symbols::triangle_radius(s.start_side),
             ControlKind::Control => s.circle_r,
             ControlKind::Finish => s.finish_outer_r,
@@ -484,6 +630,14 @@ pub fn overprint_styled(
             .and_then(|l| symbols::direction(l[0], l[1]))
             .unwrap_or(-PI / 2.0);
         match p.kind {
+            ControlKind::Start if p.map_issue().is_some() => {
+                // Drawn here only at the beginning of the route; one in the middle comes with its leg, and one at
+                // the end has the start triangle only.
+                if p.map_issue() == Some(MapIssueAt::Beginning) {
+                    o.upper
+                        .push(symbols::bar(p.at, s.issue_length, ahead, s.issue_width));
+                }
+            }
             ControlKind::Start => {
                 o.lower
                     .push(symbols::triangle(p.at, s.start_side, ahead, s.line))
@@ -536,58 +690,24 @@ pub fn overprint_styled(
         }
     }
 
-    if course.kind == CourseKind::Normal {
-        for (i, leg) in course.legs.iter().enumerate() {
-            let (Some(points), Some(a), Some(b)) = (leg_points(i), at(i), at(i + 1)) else {
-                continue;
-            };
-            let total = symbols::length(&points);
-            // Where the path leaves each circle: a bend inside a circle is not drawn.
-            let from = symbols::exit_length(&points, a.radius(&s));
-            let reversed: Vec<Pt> = points.iter().rev().copied().collect();
-            let to = total - symbols::exit_length(&reversed, b.radius(&s));
-            if to <= from {
-                continue;
-            }
-            let gaps: Vec<(f64, f64)> = leg
-                .gaps
-                .iter()
-                .map(|(x, y)| (x * geometry, y * geometry))
-                .collect();
-            // A partly flagged leg: the flagged part is dashed like a marked route, the rest stays a line. The
-            // flagging ends or starts at one of the leg's bends, found by the point `at` (map-issue-middle draws
-            // no line change; a point that is no bend of the leg leaves the leg as it is).
-            let split = leg
-                .flag_part
-                .filter(|_| !leg.marked_route)
-                .and_then(|part| {
-                    let bend = leg.bends.iter().position(|b| *b == part.at)?;
-                    let d = symbols::length(&points[..bend + 2]);
-                    match part.kind {
-                        LegFlagKind::Beginning => Some((true, d)),
-                        LegFlagKind::End => Some((false, d)),
-                        LegFlagKind::IssuePointMiddle => None,
-                    }
-                });
-            // A bend inside a circle clamps to the drawn part, so the whole drawn leg lands on one side.
-            let ranges: Vec<(f64, f64, bool)> = match split {
-                Some((flagged_first, d)) => {
-                    let d = d.clamp(from, to);
-                    vec![(from, d, flagged_first), (d, to, !flagged_first)]
-                }
-                None => vec![(from, to, leg.marked_route)],
-            };
-            for (a, b, flagged) in ranges {
-                for piece in symbols::pieces(&points, a, b, &gaps) {
-                    if flagged {
-                        o.upper
-                            .extend(symbols::dashes(&piece, s.dash, s.gap, s.line, &mut budget));
-                    } else {
-                        o.lower.push(symbols::line(piece, s.line));
-                    }
+    for (i, drawn) in drawn_legs(course, &placed, &to_page, &s) {
+        let leg = &course.legs[i];
+        let gaps: Vec<(f64, f64)> = leg
+            .gaps
+            .iter()
+            .map(|(x, y)| (x * geometry, y * geometry))
+            .collect();
+        for (a, b, flagged) in drawn.ranges() {
+            for piece in symbols::pieces(&drawn.points, a, b, &gaps) {
+                if flagged {
+                    o.upper
+                        .extend(symbols::dashes(&piece, s.dash, s.gap, s.line, &mut budget));
+                } else {
+                    o.lower.push(symbols::line(piece, s.line));
                 }
             }
         }
+        o.upper.extend(issue_bar(leg, &drawn.points, &s));
     }
 
     for special in &event.specials {
@@ -791,9 +911,9 @@ fn special_shapes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::page::{FillRule, Shape};
+    use crate::page::FillRule;
     use freemapper_course::LegFlagPart;
-    use freemapper_course::{CourseSource, Leg, SourceFormat};
+    use freemapper_course::{CourseSource, SourceFormat};
 
     /// Page mm from map units (1/1000 mm each): the scale 1:1, geometry factor 1.
     fn page(c: MapCoord) -> Pt {
@@ -836,6 +956,7 @@ mod tests {
             position: at_mm.map(|(x, y)| MapCoord::new(x * 1000, y * 1000)),
             geo: None,
             description: None,
+            map_issue: None,
         }
     }
 
@@ -1486,7 +1607,7 @@ mod tests {
     }
 
     #[test]
-    fn a_flag_point_that_is_no_bend_or_a_map_issue_point_leaves_the_leg_a_line() {
+    fn a_flag_point_that_is_no_bend_leaves_the_leg_a_line_and_a_map_issue_point_adds_its_bar() {
         let plain = flagged(None);
         let off = flagged(Some((LegFlagKind::Beginning, MapCoord::new(1, 1))));
         let issue = flagged(Some((
@@ -1495,7 +1616,167 @@ mod tests {
         )));
         assert_eq!(off.upper.len(), plain.upper.len());
         assert_eq!(off.lower.len(), plain.lower.len());
-        assert_eq!(issue.upper.len(), plain.upper.len());
+        assert_eq!(issue.lower.len(), plain.lower.len(), "the leg stays a line");
+        assert_eq!(bars(&issue).len(), 1);
+    }
+
+    /// A map issue point M1 at the origin, the start S1 30 mm east of it and control 31 another 20 mm on.
+    fn issue_event(at: MapIssueAt) -> FittedEvent {
+        let mut m = control("M1", ControlKind::Start, Some((0, 0)));
+        m.map_issue = Some(at);
+        event(
+            vec![
+                m,
+                control("S1", ControlKind::Start, Some((30, 0))),
+                control("31", ControlKind::Control, Some((50, 0))),
+            ],
+            Vec::new(),
+        )
+    }
+
+    fn issue_course(kind: CourseKind) -> Course<MapCoord> {
+        let mut c = course(kind, &["M1", "S1", "31"]);
+        c.legs[0].marked_route = true;
+        c
+    }
+
+    /// The strokes of the map issue width: the bars.
+    fn bars(o: &crate::overprint::Overprint) -> Vec<Vec<Pt>> {
+        o.upper
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Stroke { path, width, .. } if near(*width, MAP_ISSUE_WIDTH_MM) => {
+                    Some(path.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn triangles(o: &crate::overprint::Overprint) -> usize {
+        o.lower
+            .iter()
+            .filter(|s| matches!(s, Shape::Stroke { path, closed: true, .. } if path.len() == 3))
+            .count()
+    }
+
+    #[test]
+    fn a_map_issue_point_is_a_bar_across_its_route_and_no_triangle() {
+        let o = overprint(
+            &issue_course(CourseKind::Normal),
+            &issue_event(MapIssueAt::Beginning),
+            &[],
+            page,
+            &sizes(),
+            1.0,
+        );
+        assert_eq!(triangles(&o), 1, "only the start is a triangle");
+        let bars = bars(&o);
+        assert_eq!(bars.len(), 1);
+        let (a, b) = (bars[0][0], bars[0][1]);
+        assert!(
+            near(a.0, 0.0) && near(b.0, 0.0),
+            "across the route: {a:?} {b:?}"
+        );
+        assert!(near((a.1 - b.1).abs(), MAP_ISSUE_LENGTH_MM));
+        // The route starts at the point itself.
+        let first = o
+            .upper
+            .iter()
+            .filter(
+                |s| matches!(s, Shape::Stroke { width, .. } if !near(*width, MAP_ISSUE_WIDTH_MM)),
+            )
+            .map(|s| path_of(s)[0].0)
+            .fold(f64::INFINITY, f64::min);
+        assert!(near(first, 0.0), "{first}");
+    }
+
+    #[test]
+    fn a_map_issue_at_the_end_or_in_the_middle_draws_nothing_at_its_beginning() {
+        for at in [MapIssueAt::Middle, MapIssueAt::End] {
+            let o = overprint(
+                &issue_course(CourseKind::Normal),
+                &issue_event(at),
+                &[],
+                page,
+                &sizes(),
+                1.0,
+            );
+            assert!(bars(&o).is_empty(), "{at:?}");
+            assert_eq!(triangles(&o), 1, "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_map_issue_in_the_middle_is_a_bar_at_its_bend() {
+        let mut c = issue_course(CourseKind::Normal);
+        let bend = MapCoord::new(15_000, 0);
+        c.legs[0].bends = vec![bend];
+        c.legs[0].flag_part = Some(LegFlagPart {
+            kind: LegFlagKind::IssuePointMiddle,
+            at: bend,
+        });
+        let o = overprint(
+            &c,
+            &issue_event(MapIssueAt::Middle),
+            &[],
+            page,
+            &sizes(),
+            1.0,
+        );
+        let bars = bars(&o);
+        assert_eq!(bars.len(), 1);
+        let (a, b) = (bars[0][0], bars[0][1]);
+        assert!(near(a.0, 15.0) && near(b.0, 15.0), "{a:?} {b:?}");
+        assert!(near((a.1 - b.1).abs(), MAP_ISSUE_LENGTH_MM));
+    }
+
+    #[test]
+    fn a_score_course_draws_the_route_from_its_map_issue_point_and_no_other_leg() {
+        let event = issue_event(MapIssueAt::Beginning);
+        let c = issue_course(CourseKind::Score);
+        let o = overprint(&c, &event, &[], page, &sizes(), 1.0);
+        assert_eq!(bars(&o).len(), 1);
+        assert!(o.upper.len() > 5, "the route is dashed");
+        let lines = leg_lines(&c, &event, page, &sizes(), 1.0);
+        assert_eq!(lines.iter().map(|l| l.0).collect::<Vec<_>>(), [0]);
+    }
+
+    #[test]
+    fn a_map_issue_point_is_a_small_obstacle_or_none() {
+        let c = issue_course(CourseKind::Normal);
+        let s = stop_symbols(&c, &issue_event(MapIssueAt::Beginning), page, &sizes(), 1.0);
+        assert_eq!(s[0].0, 0);
+        assert!(near(
+            s[0].2,
+            (MAP_ISSUE_LENGTH_MM / 2.0).hypot(MAP_ISSUE_WIDTH_MM / 2.0)
+        ));
+        let s = stop_symbols(&c, &issue_event(MapIssueAt::End), page, &sizes(), 1.0);
+        assert_eq!(s[0].0, 1, "nothing is drawn at the point");
+    }
+
+    #[test]
+    fn flagged_lines_are_the_dashed_parts_of_the_legs() {
+        let event = square();
+        let at = MapCoord::new(25_000, 10_000);
+        let run = |marked: bool, part: Option<LegFlagKind>| {
+            let mut c = course(CourseKind::Normal, &["S1", "31"]);
+            c.legs[0].bends = vec![at];
+            c.legs[0].marked_route = marked;
+            c.legs[0].flag_part = part.map(|kind| LegFlagPart { kind, at });
+            flagged_lines(&c, &event, page, &sizes(), 1.0)
+        };
+        assert!(run(false, None).is_empty());
+        assert_eq!(run(true, None), {
+            let mut c = course(CourseKind::Normal, &["S1", "31"]);
+            c.legs[0].bends = vec![at];
+            leg_lines(&c, &event, page, &sizes(), 1.0)
+        });
+        let beginning = run(false, Some(LegFlagKind::Beginning));
+        let last = *beginning[0].1.last().unwrap();
+        assert!(near(last.0, 25.0) && near(last.1, 10.0));
+        let end = run(false, Some(LegFlagKind::End));
+        assert!(near(end[0].1[0].0, 25.0) && near(end[0].1[0].1, 10.0));
     }
 
     #[test]

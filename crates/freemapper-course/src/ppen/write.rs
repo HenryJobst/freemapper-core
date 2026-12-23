@@ -544,6 +544,8 @@ struct LegUse<'a> {
     leg: &'a Leg<RawPoint>,
     /// Purple Pen flags the leg on its own (`QueryEvent.GetLegFlagging`).
     implied: bool,
+    /// The leg starts at a map issue point.
+    from_issue: bool,
     /// `flagging kind="all"` is written: a marked route that Purple Pen does not flag on its own.
     flagging: bool,
     /// The partial flagging of a leg that is no marked route, as the model has it.
@@ -755,12 +757,12 @@ impl<'a> Plan<'a> {
                     });
                 }
                 // A partial flagging goes with a leg that is no marked route, and Purple Pen refuses one whose
-                // point is not a bend of the leg (`Leg.Validate`).
-                let part = if leg.marked_route || implied {
-                    None
-                } else {
-                    leg.flag_part
-                };
+                // point is not a bend of the leg (`Leg.Validate`). The marked route from a map issue point keeps the
+                // place of the point.
+                let part = leg.flag_part.filter(|p| {
+                    !(leg.marked_route || implied)
+                        || (map_issue[from] && p.kind == LegFlagKind::IssuePointMiddle)
+                });
                 let kept = part.filter(|p| {
                     leg.bends.iter().any(|b| {
                         b.x_mm as f32 == p.at.x_mm as f32 && b.y_mm as f32 == p.at.y_mm as f32
@@ -771,6 +773,7 @@ impl<'a> Plan<'a> {
                     to,
                     leg,
                     implied,
+                    from_issue: map_issue[from],
                     flagging: leg.marked_route && !implied,
                     want_part: part,
                     part: kept,

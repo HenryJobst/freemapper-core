@@ -261,7 +261,12 @@ pub(crate) fn make_leg(
     };
     let at = spec.and_then(|l| l.flag_at);
     let flag_part = match (kind, at) {
-        (Some(kind), Some(at)) if !marked => Some(LegFlagPart { kind, at }),
+        // The leg from a map issue point is a marked route, and its middle is where the point is drawn.
+        (Some(kind), Some(at))
+            if !marked || (a.map_issue && kind == LegFlagKind::IssuePointMiddle) =>
+        {
+            Some(LegFlagPart { kind, at })
+        }
         _ => None,
     };
     let unknown =

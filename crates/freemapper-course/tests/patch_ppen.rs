@@ -81,6 +81,7 @@ fn control(code: &str, x: f64, y: f64) -> Control<RawPoint> {
         position: Some(RawPoint { x_mm: x, y_mm: y }),
         geo: None,
         description: None,
+        map_issue: None,
     }
 }
 

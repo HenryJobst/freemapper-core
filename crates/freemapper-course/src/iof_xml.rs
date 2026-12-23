@@ -332,6 +332,7 @@ impl State {
                     position: c.position,
                     geo: c.geo,
                     description: None,
+                    map_issue: None,
                 });
             }
             ("Course", "Name") => {

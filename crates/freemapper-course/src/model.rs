@@ -95,6 +95,7 @@ impl<P> CourseEvent<P> {
                     position: c.position.map(&f),
                     geo: c.geo,
                     description: c.description,
+                    map_issue: c.map_issue,
                 })
                 .collect(),
             courses: self
@@ -223,6 +224,17 @@ pub struct Control<P> {
     /// Latitude and longitude in degrees, if the file gives them (IOF XML `Position`).
     pub geo: Option<(f64, f64)>,
     pub description: Option<Description>,
+    /// The control is a map issue point (Purple Pen `kind="map-issue"`), with its place on the marked route to
+    /// the start. Its kind is then `Start`. The writers take the place from
+    /// [`ControlExtras::map_issue`](crate::extras::ControlExtras::map_issue), not from here.
+    pub map_issue: Option<crate::extras::MapIssueAt>,
+}
+
+impl<P> Control<P> {
+    /// Whether the control is a map issue point and no start of its own.
+    pub fn is_map_issue(&self) -> bool {
+        self.kind == ControlKind::Start && self.map_issue.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -353,7 +365,8 @@ pub struct Leg<P> {
     pub marked_route: bool,
     /// Purple Pen flags only a part of the leg, or draws the map issue point in its middle (`leg/flagging` of
     /// kind `beginning-part`, `end-part` or `map-issue-middle`). `None` for no flagging and for a leg that is
-    /// a marked route (`marked_route`, which wins when both are set).
+    /// a marked route (`marked_route`, which wins when both are set), except the place of the map issue point on
+    /// the marked route from it (`IssuePointMiddle`).
     pub flag_part: Option<LegFlagPart<P>>,
 }
 
@@ -1092,6 +1105,7 @@ mod tests {
                     position: Some(p(10.0, 20.0)),
                     geo: Some((48.0, 11.0)),
                     description: None,
+                    map_issue: None,
                 },
                 Control {
                     id: None,
@@ -1100,6 +1114,7 @@ mod tests {
                     position: None,
                     geo: None,
                     description: None,
+                    map_issue: None,
                 },
             ],
             courses: vec![Course {

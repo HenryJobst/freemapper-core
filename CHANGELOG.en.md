@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-course`: `Control::map_issue` and `Control::is_map_issue` say that a start is a map issue point and where on the marked route to the start it is. The leg from a map issue point keeps the point in its middle (`map-issue-middle`) in `Leg::flag_part`, and the writer writes it (ADR 0062).
+- `freemapper-render`: The course overprint draws the map issue point as Purple Pen does, as a bar and no longer as a second start triangle, also in the middle of a leg. A score course shows the marked route from the map issue point to the start. `overprint::flagged_lines` gives the dashed parts of the legs.
+
+### Changed
+
+- Breaking: a struct literal of `Control` names `map_issue: None`.
+
 ## [0.49.0] - 2026-12-22
 
 ### Added

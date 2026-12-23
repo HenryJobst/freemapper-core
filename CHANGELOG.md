@@ -7,6 +7,15 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-course`: `Control::map_issue` und `Control::is_map_issue` sagen, dass ein Start eine Kartenausgabe ist und wo auf der Pflichtstrecke zum Start sie liegt. Die Strecke ab einer Kartenausgabe behält in `Leg::flag_part` den Punkt in ihrer Mitte (`map-issue-middle`), und der Schreiber schreibt ihn (ADR 0062).
+- `freemapper-render`: Die Bahnüberdruckung zeichnet die Kartenausgabe wie Purple Pen als Querstrich statt als zweites Startdreieck, auch in der Mitte einer Strecke. Eine Score-Bahn zeigt die Pflichtstrecke von der Kartenausgabe zum Start. `overprint::flagged_lines` gibt die gestrichelten Teile der Strecken.
+
+### Geändert
+
+- Bruch: Ein Struct-Literal von `Control` nennt `map_issue: None`.
+
 ## [0.49.0] - 2026-12-22
 
 ### Hinzugefügt

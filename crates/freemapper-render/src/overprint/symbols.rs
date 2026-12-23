@@ -52,6 +52,27 @@ pub(super) fn direction(a: Pt, b: Pt) -> Option<f64> {
     (d.0.hypot(d.1) > 1e-9).then(|| d.1.atan2(d.0))
 }
 
+/// The direction of the path `points` at its inner point `i`: midway between the directions of the two stretches
+/// that meet there. `None` when neither has a length or they turn back on each other.
+pub(super) fn direction_at(points: &[Pt], i: usize) -> Option<f64> {
+    let unit = |a: Pt, b: Pt| direction(a, b).map_or((0.0, 0.0), |d| (d.cos(), d.sin()));
+    let before = unit(*points.get(i.checked_sub(1)?)?, *points.get(i)?);
+    let after = unit(points[i], *points.get(i + 1)?);
+    direction((0.0, 0.0), (before.0 + after.0, before.1 + after.1))
+}
+
+/// A bar `length` long and `width` wide, centred on `centre`, across the direction `along`.
+pub(super) fn bar(centre: Pt, length: f64, along: f64, width: f64) -> Shape {
+    let across = along + PI / 2.0;
+    line(
+        vec![
+            polar(centre, -length / 2.0, across),
+            polar(centre, length / 2.0, across),
+        ],
+        width,
+    )
+}
+
 fn polar(centre: Pt, r: f64, angle: f64) -> Pt {
     (centre.0 + r * angle.cos(), centre.1 + r * angle.sin())
 }
