@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.51.0] - 2026-12-23
+
 ### Hinzugefügt
 
 - `freemapper-render`: `overprint::overprint_with_looks` zeichnet Sonderobjekte wie Purple Pen: Linien, Rechtecke, Ellipsen und Texte mit Farbe, Breite, Linienart, Eckenradius, Schriftschnitt und Größe aus der Bahndatei, dazu Passermarke, optionale Querungsstelle, temporäres Bauwerk und Bild. `overprint` und `overprint_styled` zeichnen wie bisher (ADR 0063).
