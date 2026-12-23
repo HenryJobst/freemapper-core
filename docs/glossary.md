@@ -141,6 +141,7 @@ hier unverändert, mit denselben Code-Bezeichnern. Eine Bibliothek, die einen Be
 | abgelegte Programmdatei | stale program file | eine ältere vorige Programmdatei oder die beim Rückweg geparkte, `<name>.stale-<Unix-Sekunden>[.exe]`; jeder Start löscht sie, sobald nichts mehr aus ihr läuft. Keine veraltete Teildatei: die ist ein abgebrochener Schreibvorgang | `remove_stale` |
 | Installationssperre | install lock | die Datei `<name>.update-lock` im Programmordner mit dem Kennzeichen ihres Halters: eine Installation oder ein Rückweg zur Zeit; älter als 15 Minuten gilt sie als verwaist und wird übernommen, und wer sie so verloren hat, tauscht nicht mehr | `InstallLock`, `UpdateError::Busy` |
 | Rechteck | rectangle | Sonderobjekt aus zwei Ecken mit der Darstellung einer Linie und einem Eckenradius; Purple Pens `rectangle` (ADR 0059) | `Special::Rectangle` |
+| Darstellung der Sonderobjekte | special looks | Farbe, Breite, Linienart, Schrift und Bilder der Sonderobjekte, wie die Bahndatei sie angibt (ADR 0063) | `overprint::SpecialLooks` |
 | Ellipse | ellipse | Sonderobjekt aus zwei Ecken, die ihr Rechteck aufspannen, mit der Darstellung einer Linie; Purple Pens `ellipse` (ADR 0059) | `Special::Ellipse` |
 | Zusatzdaten | extras | was eine `.ppen`-Datei über das Modell hinaus enthält (Ereigniseinstellungen, Stanzbild, Texte, Kartenausgabe), als eigene Struktur neben dem Ereignis (ADR 0060) | `PpenExtras` |
 | Stanzbild | punch pattern | quadratisches Raster aus 0 und 1 (Größe 1 bis 32), das der Posten auf der Stempelkarte hat | `PunchPattern` |

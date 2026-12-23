@@ -4,11 +4,13 @@
 //! upper purple of IOF "Printing and Colour Definitions" Rev. 4 (spec §5.9, ADR 0034). The PDF writer paints
 //! both layers in the course colour with the blend mode Multiply.
 
+mod looks;
 mod symbols;
 
 use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::PI;
 
+pub use self::looks::SpecialLooks;
 pub use crate::page::Overprint;
 use crate::page::{DirectColour, MapClip, PaperBox, Primitive, Pt, RenderColour, Shape};
 use freemapper_course::extras::MapIssueAt;
@@ -600,6 +602,32 @@ pub fn overprint_styled(
     course_factor: f64,
     style: ScoreLabelStyle,
 ) -> Overprint {
+    overprint_with_looks(
+        course,
+        event,
+        numbers,
+        to_page,
+        sizes,
+        course_factor,
+        style,
+        None,
+    )
+}
+
+/// [`overprint_styled`] with the special objects as Purple Pen draws them when `looks` is given: lines, boxes and
+/// texts with their look, and the registration mark, optional crossing point, temporary construction and image,
+/// which the plain drawing leaves out (core ADR 0063).
+#[allow(clippy::too_many_arguments)]
+pub fn overprint_with_looks(
+    course: &Course<MapCoord>,
+    event: &FittedEvent,
+    numbers: &[(String, Pt)],
+    to_page: impl Fn(MapCoord) -> Pt,
+    sizes: &CourseSymbolSizes,
+    course_factor: f64,
+    style: ScoreLabelStyle,
+    looks: Option<SpecialLooks<'_>>,
+) -> Overprint {
     let s = Scaled::new(sizes, course_factor);
     // The geometry factor, from the transform itself: page mm per map mm.
     let geometry = symbols::dist(
@@ -710,7 +738,20 @@ pub fn overprint_styled(
         o.upper.extend(issue_bar(leg, &drawn.points, &s));
     }
 
-    for special in &event.specials {
+    let sheet = looks::Sheet {
+        course: &course.name,
+        to_page: &to_page,
+        sizes: &s,
+        course_factor,
+        geometry,
+    };
+    let mut own = looks::OwnItems::default();
+    for (i, special) in event.specials.iter().enumerate() {
+        if let Some(looks) = looks
+            && looks::draw((i, special), looks, &sheet, &mut budget, &mut own, &mut o)
+        {
+            continue;
+        }
         special_shapes(
             special,
             &course.name,
@@ -721,6 +762,8 @@ pub fn overprint_styled(
             &mut o,
         );
     }
+
+    o.own = own.in_paint_order();
 
     let mut used = vec![false; numbers.len()];
     for (_, control, text) in labels_styled(course, event, style) {
@@ -909,7 +952,7 @@ fn special_shapes(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::page::FillRule;
     use freemapper_course::LegFlagPart;
@@ -925,7 +968,7 @@ mod tests {
         (f64::from(c.x) / 2000.0, f64::from(c.y) / 2000.0)
     }
 
-    fn sizes() -> CourseSymbolSizes {
+    pub(crate) fn sizes() -> CourseSymbolSizes {
         CourseSymbolSizes {
             circle_diameter_mm: 6.0,
             line_width_mm: 0.5,
@@ -981,7 +1024,7 @@ mod tests {
         }
     }
 
-    fn course(kind: CourseKind, codes: &[&str]) -> Course<MapCoord> {
+    pub(crate) fn course(kind: CourseKind, codes: &[&str]) -> Course<MapCoord> {
         Course {
             id: None,
             name: "Course A".to_string(),
@@ -1001,7 +1044,10 @@ mod tests {
         }
     }
 
-    fn event(controls: Vec<Control<MapCoord>>, specials: Vec<Special<MapCoord>>) -> FittedEvent {
+    pub(crate) fn event(
+        controls: Vec<Control<MapCoord>>,
+        specials: Vec<Special<MapCoord>>,
+    ) -> FittedEvent {
         FittedEvent {
             controls,
             courses: Vec::new(),

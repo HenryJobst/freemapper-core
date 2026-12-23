@@ -490,8 +490,10 @@ fn page_body(page: &RenderedPage, writing: Writing) -> Result<(PageBody<'_>, Pag
     let below = kept(&t, area, map_run(colours, &items[..split]), &mut fonts);
     masked_run(&mut content, &t, masks, below, &mut fonts);
     let purple = overprint.colour.cmyk;
-    let layer = |content: &mut Content, fonts: &mut PageFonts, shapes: &[Shape]| {
-        let shapes = kept(&t, area, shapes.iter().map(|s| (purple, s)), fonts);
+    let lower: Vec<_> = overprint.lower.iter().map(|s| (purple, s)).collect();
+    let upper: Vec<_> = overprint.upper.iter().map(|s| (purple, s)).collect();
+    let layer = |content: &mut Content, fonts: &mut PageFonts, shapes: &[([f64; 4], &Shape)]| {
+        let shapes = kept(&t, area, shapes.iter().copied(), fonts);
         if shapes.is_empty() {
             return;
         }
@@ -500,39 +502,28 @@ fn page_body(page: &RenderedPage, writing: Writing) -> Result<(PageBody<'_>, Pag
         paint_run(content, &t, shapes, fonts);
         content.restore_state();
     };
-    layer(&mut content, &mut fonts, &overprint.lower);
+    // Images are embedded once per `Arc`; the content names them by position.
+    let mut images: Vec<&Arc<RasterImage>> = Vec::new();
+    layer(&mut content, &mut fonts, &lower);
     let above = kept(&t, area, map_run(colours, &items[split..]), &mut fonts);
     masked_run(&mut content, &t, masks, above, &mut fonts);
-    layer(&mut content, &mut fonts, &overprint.upper);
+    for item in &overprint.own {
+        sheet_item(&mut content, &t, item, &mut fonts, &mut images);
+    }
+    let tinted: Vec<_> = overprint
+        .tinted
+        .iter()
+        .map(|s| (overprint.tint(s.share), &s.shape))
+        .collect();
+    layer(&mut content, &mut fonts, &tinted);
+    layer(&mut content, &mut fonts, &upper);
     if clipped {
         content.restore_state();
     }
 
-    // The sheet layer: over the whole page, in its own colours, one graphics state per item.
-    // Images are embedded once per `Arc`; the content names them by position.
-    let mut images: Vec<&Arc<RasterImage>> = Vec::new();
+    // The sheet layer: over the whole page, in its own colours.
     for item in &page.sheet {
-        content.save_state();
-        match item {
-            SheetItem::Shape { colour, shape } => {
-                paint(&mut content, &t, colour.cmyk, shape, &mut fonts);
-            }
-            SheetItem::Image { rect, image } => {
-                let index = images
-                    .iter()
-                    .position(|i| Arc::ptr_eq(i, image))
-                    .unwrap_or_else(|| {
-                        images.push(image);
-                        images.len() - 1
-                    });
-                let (x, y) = t.pt((rect.min.0, rect.max.1));
-                let w = t.len(rect.max.0 - rect.min.0);
-                let h = t.len(rect.max.1 - rect.min.1);
-                content.transform([w, 0.0, 0.0, h, x, y]);
-                content.x_object(Name(image_name(index).as_bytes()));
-            }
-        }
-        content.restore_state();
+        sheet_item(&mut content, &t, item, &mut fonts, &mut images);
     }
     let media_box = Rect::new(0.0, 0.0, t.len(page_w), t.len(page_h));
     if t.not_finite.get() {
@@ -545,6 +536,36 @@ fn page_body(page: &RenderedPage, writing: Writing) -> Result<(PageBody<'_>, Pag
         overprint: !overprint.is_empty(),
     };
     Ok((body, fonts))
+}
+
+/// Paints `item` in its own colours, in a graphics state of its own. `images` holds the images of the page in the
+/// order of their names.
+fn sheet_item<'a>(
+    content: &mut Content,
+    t: &Transform,
+    item: &'a SheetItem,
+    fonts: &mut PageFonts,
+    images: &mut Vec<&'a Arc<RasterImage>>,
+) {
+    content.save_state();
+    match item {
+        SheetItem::Shape { colour, shape } => paint(content, t, colour.cmyk, shape, fonts),
+        SheetItem::Image { rect, image } => {
+            let index = images
+                .iter()
+                .position(|i| Arc::ptr_eq(i, image))
+                .unwrap_or_else(|| {
+                    images.push(image);
+                    images.len() - 1
+                });
+            let (x, y) = t.pt((rect.min.0, rect.max.1));
+            let w = t.len(rect.max.0 - rect.min.0);
+            let h = t.len(rect.max.1 - rect.min.1);
+            content.transform([w, 0.0, 0.0, h, x, y]);
+            content.x_object(Name(image_name(index).as_bytes()));
+        }
+    }
+    content.restore_state();
 }
 
 /// The references of `body`'s images: an object each, and a second for a soft mask.
@@ -1440,6 +1461,7 @@ mod tests {
             below_priority: Some(2),
             colour: PURPLE,
             cut: false,
+            ..Default::default()
         };
         p.sheet = vec![sheet_stroke(DirectColour::BLACK, 290.0)];
         p.map_clips = clips;
@@ -1716,6 +1738,45 @@ mod tests {
             depth, 1,
             "only the sheet item's own block is open at the footer"
         );
+    }
+
+    #[test]
+    fn own_items_and_tints_lie_between_the_map_and_the_upper_purple() {
+        let mut p = masked_page(Vec::new());
+        let green = DirectColour {
+            cmyk: [1.0, 0.0, 1.0, 0.0],
+        };
+        let image = Arc::new(RasterImage::new(1, 1, vec![255, 0, 0], None).unwrap());
+        p.overprint.own = vec![logo(&image), sheet_stroke(green, 60.0)];
+        p.overprint.tinted = vec![crate::page::TintedShape {
+            share: 0.5,
+            shape: Shape::Fill {
+                rings: vec![ring(70.0, 70.0, 80.0, 80.0)],
+                rule: FillRule::NonZero,
+            },
+        }];
+        // The same image as a logo on the sheet is stored once.
+        p.sheet.push(logo(&image));
+        let l = lines(&p);
+        let at = |what: &str| {
+            l.iter()
+                .position(|x| x == what)
+                .unwrap_or_else(|| panic!("{what} in {l:#?}"))
+        };
+        let last_map = l.iter().rposition(|x| x == "0 0 0 1 k").unwrap();
+        let (picture, own) = (at("/Im0 Do"), at("1 0 1 0 K"));
+        let (tint, upper) = (at("0 0.5 0 0 k"), at("0 1 0 0 K"));
+        assert!(last_map < picture && picture < own && own < tint && tint < upper);
+        assert_eq!(l.iter().filter(|x| *x == "/Im0 Do").count(), 2);
+        // Multiply holds for the tint and not for the items in their own colour.
+        let multiply: Vec<usize> = l
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.ends_with(" gs"))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(multiply.iter().any(|i| own < *i && *i < tint), "{l:#?}");
+        assert!(!multiply.iter().any(|i| last_map < *i && *i < own));
     }
 
     #[test]

@@ -90,6 +90,7 @@ fn with_overprint_and_mask(mut page: RenderedPage) -> RenderedPage {
             cmyk: [0.0, 1.0, 0.0, 0.0],
         },
         cut: false,
+        ..Default::default()
     };
     let frame = page.clip;
     let middle = (

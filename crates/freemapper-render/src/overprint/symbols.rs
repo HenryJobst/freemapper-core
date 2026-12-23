@@ -98,8 +98,72 @@ pub(super) fn line(path: Vec<Pt>, width: f64) -> Shape {
     }
 }
 
+/// A closed stroke along `path`.
+pub(super) fn ring(path: Vec<Pt>, width: f64) -> Shape {
+    stroke(path, true, width)
+}
+
+/// The box between two opposite corners with corners rounded by `radius` (at most half a side).
+pub(super) fn rounded_box(a: Pt, b: Pt, radius: f64) -> Vec<Pt> {
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    let r = radius.min((x1 - x0) / 2.0).min((y1 - y0) / 2.0);
+    if r.is_nan() || r <= 0.0 {
+        return vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+    }
+    let quarter = CIRCLE_SEGMENTS / 4;
+    let corners = [
+        ((x0 + r, y0 + r), 2),
+        ((x1 - r, y0 + r), 3),
+        ((x1 - r, y1 - r), 0),
+        ((x0 + r, y1 - r), 1),
+    ];
+    corners
+        .into_iter()
+        .flat_map(|(centre, quadrant)| {
+            (0..=quarter).map(move |i| {
+                let step = (quadrant * quarter + i) as f64;
+                polar(centre, r, (step * DEG_PER_SEGMENT).to_radians())
+            })
+        })
+        .collect()
+}
+
+/// `path` moved sideways by `by` (to the left as seen on paper for a positive value). A corner keeps its shape
+/// up to twice the distance; a sharper one is cut off flat.
+pub(super) fn parallel(path: &[Pt], by: f64) -> Vec<Pt> {
+    let mut points: Vec<Pt> = path.to_vec();
+    points.dedup_by(|a, b| dist(*a, *b) <= 1e-9);
+    if by == 0.0 || points.len() < 2 {
+        return points;
+    }
+    let normals: Vec<Pt> = points
+        .windows(2)
+        .map(|w| {
+            let d = dist(w[0], w[1]);
+            ((w[1].1 - w[0].1) / d, (w[0].0 - w[1].0) / d)
+        })
+        .collect();
+    let at = |p: Pt, n: Pt, len: f64| (p.0 + n.0 * len, p.1 + n.1 * len);
+    let mut out = vec![at(points[0], normals[0], by)];
+    for (i, n) in normals.windows(2).enumerate() {
+        let p = points[i + 1];
+        let sum = (n[0].0 + n[1].0, n[0].1 + n[1].1);
+        let square = sum.0 * sum.0 + sum.1 * sum.1;
+        // The corner lies 2 / |sum| times the distance away.
+        if square >= 1.0 {
+            out.push(at(p, sum, 2.0 * by / square));
+        } else {
+            out.extend([at(p, n[0], by), at(p, n[1], by)]);
+        }
+    }
+    out.push(at(points[points.len() - 1], normals[normals.len() - 1], by));
+    out
+}
+
 /// The outline of the box between two opposite corners, a closed stroke of the four corners. Purple Pen's
-/// rectangles are axis-parallel; the corner radius of the file is not drawn (core ADR 0059).
+/// rectangles are axis-parallel; the corner radius of the file is drawn with
+/// [`super::SpecialLooks`] only.
 pub(super) fn rectangle(a: Pt, b: Pt, width: f64) -> Shape {
     let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
     let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
@@ -109,15 +173,18 @@ pub(super) fn rectangle(a: Pt, b: Pt, width: f64) -> Shape {
 /// The ellipse inscribed in the box between two opposite corners, a closed stroke of
 /// [`CIRCLE_SEGMENTS`] points; its four extremes lie on the sides of the box.
 pub(super) fn ellipse(a: Pt, b: Pt, width: f64) -> Shape {
+    stroke(ellipse_path(a, b), true, width)
+}
+
+pub(super) fn ellipse_path(a: Pt, b: Pt) -> Vec<Pt> {
     let centre = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
     let (rx, ry) = ((a.0 - b.0).abs() / 2.0, (a.1 - b.1).abs() / 2.0);
-    let path = (0..CIRCLE_SEGMENTS)
+    (0..CIRCLE_SEGMENTS)
         .map(|i| {
             let t = (i as f64 * DEG_PER_SEGMENT).to_radians();
             (centre.0 + rx * t.cos(), centre.1 + ry * t.sin())
         })
-        .collect();
-    stroke(path, true, width)
+        .collect()
 }
 
 /// The angle ranges in `[0, 360)` that `gaps` (degrees from +x towards +y) leave of a circle, merged.
@@ -410,6 +477,43 @@ pub(super) fn crossing_point(centre: Pt, size: f64, angle: f64, width: f64) -> V
         .into()
 }
 
+/// [`crossing_point`] with a straight stretch of `stretch` mm between the two halves of each line.
+pub(super) fn stretched_crossing_point(
+    centre: Pt,
+    size: f64,
+    angle: f64,
+    stretch: f64,
+    width: f64,
+) -> Vec<Shape> {
+    if stretch <= 0.0 || size <= 0.0 {
+        return crossing_point(centre, size, angle, width);
+    }
+    let scale = size / 3000.0;
+    let h = stretch / 2.0 / scale;
+    // The curve of `crossing_point` cut in the middle.
+    [1.0, -1.0]
+        .map(|side| {
+            let y = |v: f64| side * v;
+            let path = [
+                (-1500.0 - h, y(950.0), true),
+                (-1000.0 - h, y(812.5), false),
+                (-500.0 - h, y(743.75), false),
+                (-h, y(743.75), false),
+                (h, y(743.75), true),
+                (500.0 + h, y(743.75), false),
+                (1000.0 + h, y(812.5), false),
+                (1500.0 + h, y(950.0), false),
+            ];
+            stroke(oom_path(&path, centre, angle, scale), false, width)
+        })
+        .into()
+}
+
+/// An upright cross of two bars `length` long and `bar` wide, as the registration mark.
+pub(super) fn upright_cross(centre: Pt, length: f64, bar: f64) -> Vec<Shape> {
+    first_aid(centre, length, bar)
+}
+
 /// First aid (ISOM 2017-2 712): an upright cross of two bars `length` long and `bar` wide.
 pub(super) fn first_aid(centre: Pt, length: f64, bar: f64) -> Vec<Shape> {
     let h = length / 2.0;
@@ -538,6 +642,17 @@ pub(super) fn number(text: &str, centre: Pt, height: f64) -> Shape {
 
 /// `text` in Arimo of font size `size`, one shape per line, its first line's top at `top_left`.
 pub(super) fn text_lines(text: &str, top_left: Pt, size: f64) -> Vec<Shape> {
+    styled_lines(text, top_left, size, false, false)
+}
+
+/// [`text_lines`] in the bold or italic face.
+pub(super) fn styled_lines(
+    text: &str,
+    top_left: Pt,
+    size: f64,
+    bold: bool,
+    italic: bool,
+) -> Vec<Shape> {
     text.lines()
         .enumerate()
         .filter(|(_, l)| !l.trim().is_empty())
@@ -547,8 +662,8 @@ pub(super) fn text_lines(text: &str, top_left: Pt, size: f64) -> Vec<Shape> {
                 top_left.1 + (fonts::ASCENT + i as f64 * fonts::LINE_SPACING) * size,
             ),
             size,
-            bold: false,
-            italic: false,
+            bold,
+            italic,
             text: l.to_string(),
             rotation: 0.0,
             stroke: None,
