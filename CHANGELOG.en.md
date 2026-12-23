@@ -7,6 +7,15 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-render`: `overprint::overprint_with_looks` draws special objects as Purple Pen does: lines, rectangles, ellipses and texts with the colour, width, line kind, corner radius, typeface and size of the course file, and the registration mark, optional crossing point, temporary construction and image. `overprint` and `overprint_styled` draw as before (ADR 0063).
+- `freemapper-render`: `Overprint::own` (shapes in their own colour and images) and `Overprint::tinted` (shapes in a share of the course colour).
+
+### Changed
+
+- Breaking: a struct literal of `Overprint` that names every field needs `..Overprint::default()`.
+
 ## [0.50.0] - 2026-12-23
 
 ### Added

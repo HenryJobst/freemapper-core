@@ -169,6 +169,7 @@ fn tiny_page() -> RenderedPage {
                 cmyk: [0.0, 1.0, 0.0, 0.0],
             },
             cut: false,
+            ..Overprint::default()
         },
         map_clips: vec![MapClip::new(
             frame,

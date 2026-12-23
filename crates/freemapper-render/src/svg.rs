@@ -422,6 +422,26 @@ impl Svg {
         Ok(())
     }
 
+    /// Paints `item` in its own colours when it shows in `view`.
+    fn sheet_item(&mut self, item: &SheetItem, view: PaperBox) -> Result<(), SvgError> {
+        match item {
+            SheetItem::Shape { colour, shape } if visible(shape, view) => {
+                self.paint(colour.cmyk, shape, false)
+            }
+            SheetItem::Shape { .. } => Ok(()),
+            SheetItem::Image { rect: at, image } => {
+                let b = (
+                    (at.min.0.min(at.max.0), at.min.1.min(at.max.1)),
+                    (at.min.0.max(at.max.0), at.min.1.max(at.max.1)),
+                );
+                if overlaps(b, view) {
+                    self.image(*at, image)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// `image` stretched over `rect`, as a PNG data URI.
     fn image(&mut self, rect: PaperBox, image: &Arc<RasterImage>) -> Result<(), SvgError> {
         self.charge(0)?;
@@ -616,6 +636,17 @@ fn write_within(page: &RenderedPage, view: &SvgView, max_units: usize) -> Result
             &page.colours,
             &shown(&items[split..], map_box),
         )?;
+        for item in &overprint.own {
+            svg.sheet_item(item, map_box)?;
+        }
+        svg.run(
+            overprint
+                .tinted
+                .iter()
+                .filter(|s| visible(&s.shape, map_box))
+                .map(|s| (overprint.tint(s.share), &s.shape)),
+            true,
+        )?;
         svg.run(
             overprint
                 .upper
@@ -629,22 +660,7 @@ fn write_within(page: &RenderedPage, view: &SvgView, max_units: usize) -> Result
 
     // The sheet layer: over the whole page, in its own colours.
     for item in &page.sheet {
-        match item {
-            SheetItem::Shape { colour, shape } => {
-                if visible(shape, rect) {
-                    svg.paint(colour.cmyk, shape, false)?;
-                }
-            }
-            SheetItem::Image { rect: at, image } => {
-                let b = (
-                    (at.min.0.min(at.max.0), at.min.1.min(at.max.1)),
-                    (at.min.0.max(at.max.0), at.min.1.max(at.max.1)),
-                );
-                if overlaps(b, rect) {
-                    svg.image(*at, image)?;
-                }
-            }
-        }
+        svg.sheet_item(item, rect)?;
     }
     svg.out.push_str("</svg>\n");
     if svg.not_finite {
@@ -667,6 +683,51 @@ mod tests {
         assert_eq!(svg.out, "0,0,1,1.5,0.123,0,12.346,1000000,-2.25,");
         svg.num(f64::NAN);
         assert!(svg.not_finite);
+    }
+
+    #[test]
+    fn own_items_and_tints_lie_under_the_upper_purple() {
+        let stroke = |y: f64| Shape::Stroke {
+            path: vec![(1.0, y), (9.0, y)],
+            closed: false,
+            width: 0.5,
+            cap: crate::page::Cap::Flat,
+            join: crate::page::Join::Miter,
+        };
+        let full = PaperBox {
+            min: (0.0, 0.0),
+            max: (10.0, 10.0),
+        };
+        let image = Arc::new(RasterImage::new(1, 1, vec![255, 0, 0], None).unwrap());
+        let page = RenderedPage {
+            primitives: Vec::new(),
+            clip: full,
+            map_clips: Vec::new(),
+            overprint: crate::page::Overprint {
+                upper: vec![stroke(3.0)],
+                own: vec![
+                    SheetItem::Image { rect: full, image },
+                    SheetItem::Shape {
+                        colour: crate::page::DirectColour::BLACK,
+                        shape: stroke(1.0),
+                    },
+                ],
+                tinted: vec![crate::page::TintedShape {
+                    share: 0.5,
+                    shape: stroke(2.0),
+                }],
+                ..Default::default()
+            },
+            page_mm: (10.0, 10.0),
+            centre_mm: (0.0, 0.0),
+            colours: Vec::new(),
+            sheet: Vec::new(),
+        };
+        let svg = write_svg(&page, &SvgView::default()).unwrap();
+        let at = |what: &str| svg.find(what).unwrap_or_else(|| panic!("{what} in {svg}"));
+        let places = [at("<image"), at("M1 1"), at("M1 2"), at("M1 3")];
+        assert!(places.is_sorted(), "{places:?} in {svg}");
+        assert_eq!(svg.matches(MULTIPLY).count(), 2, "{svg}");
     }
 
     #[test]

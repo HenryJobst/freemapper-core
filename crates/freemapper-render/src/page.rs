@@ -158,8 +158,21 @@ pub struct Overprint {
     /// primitives, just before the upper layer.
     pub below_priority: Option<i32>,
     pub colour: DirectColour,
+    /// Special objects in their own colours and images, first painted first: over the map primitives and under
+    /// [`Overprint::tinted`], inside the frame and without Multiply (core ADR 0063).
+    pub own: Vec<SheetItem>,
+    /// Shapes in a share of the course colour, painted with Multiply under the upper layer.
+    pub tinted: Vec<TintedShape>,
     /// A limit left out some of the shapes (hatch lines, dashes or crosses).
     pub cut: bool,
+}
+
+/// A shape in a share of the course colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TintedShape {
+    /// 0 (none) to 1 (the full colour).
+    pub share: f64,
+    pub shape: Shape,
 }
 
 impl Default for Overprint {
@@ -170,6 +183,8 @@ impl Default for Overprint {
             upper: Vec::new(),
             below_priority: None,
             colour: DirectColour::BLACK,
+            own: Vec::new(),
+            tinted: Vec::new(),
             cut: false,
         }
     }
@@ -178,7 +193,15 @@ impl Default for Overprint {
 impl Overprint {
     /// Nothing to paint.
     pub fn is_empty(&self) -> bool {
-        self.lower.is_empty() && self.upper.is_empty()
+        self.lower.is_empty()
+            && self.upper.is_empty()
+            && self.own.is_empty()
+            && self.tinted.is_empty()
+    }
+
+    /// The colour of a shape in `share` of the course colour.
+    pub(crate) fn tint(&self, share: f64) -> [f64; 4] {
+        self.colour.cmyk.map(|v| v * share)
     }
 }
 
