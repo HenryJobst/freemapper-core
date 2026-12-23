@@ -144,4 +144,4 @@ hier unverändert, mit denselben Code-Bezeichnern. Eine Bibliothek, die einen Be
 | Ellipse | ellipse | Sonderobjekt aus zwei Ecken, die ihr Rechteck aufspannen, mit der Darstellung einer Linie; Purple Pens `ellipse` (ADR 0059) | `Special::Ellipse` |
 | Zusatzdaten | extras | was eine `.ppen`-Datei über das Modell hinaus enthält (Ereigniseinstellungen, Stanzbild, Texte, Kartenausgabe), als eigene Struktur neben dem Ereignis (ADR 0060) | `PpenExtras` |
 | Stanzbild | punch pattern | quadratisches Raster aus 0 und 1 (Größe 1 bis 32), das der Posten auf der Stempelkarte hat | `PunchPattern` |
-| Kartenausgabe | map issue point | Posten am Anfang der Bahn, an dem die Karte ausgegeben wird; Purple Pens `map-issue`, im Modell ein Start mit Ort (ADR 0060) | `ControlExtras::map_issue`, `MapIssueAt` |
+| Kartenausgabe | map issue point | Posten am Anfang der Bahn, an dem die Karte ausgegeben wird; Purple Pens `map-issue`, im Modell ein Start mit Ort (ADR 0060, 0062) | `Control::map_issue`, `ControlExtras::map_issue`, `MapIssueAt` |

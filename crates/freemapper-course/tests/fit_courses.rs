@@ -66,6 +66,7 @@ fn control(code: &str, xy: Option<(f64, f64)>, geo: Option<(f64, f64)>) -> Contr
         position: xy.map(|(x_mm, y_mm)| RawPoint { x_mm, y_mm }),
         geo,
         description: None,
+        map_issue: None,
     }
 }
 

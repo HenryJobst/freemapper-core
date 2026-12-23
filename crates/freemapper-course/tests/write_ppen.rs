@@ -892,6 +892,7 @@ fn limits_are_checked_first() {
         position: None,
         geo: None,
         description: None,
+        map_issue: None,
     };
     let source = CourseSource {
         format: SourceFormat::PurplePen,

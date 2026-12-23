@@ -70,3 +70,4 @@ status to `Superseded by NNNN`.
 | [0059](0059-rectangle-and-ellipse-specials.md) | Rectangle and ellipse special objects | Accepted | 2026-12-18 |
 | [0060](0060-ppen-extras-beside-the-event.md) | Event settings, punch data and texts of a .ppen in PpenExtras | Accepted | 2026-12-18 |
 | [0061](0061-sport-in-the-contract.md) | The sport in the contract | Accepted, extends ADR 0018 | 2026-12-20 |
+| [0062](0062-map-issue-point-in-the-overprint.md) | The course overprint draws the map issue point | Accepted, extends ADR 0057 and 0060 | 2026-12-23 |

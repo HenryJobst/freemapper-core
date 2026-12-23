@@ -2323,6 +2323,15 @@ impl<'a> Patch<'a> {
                 (Some(kind), Some(at)) if !base_marked => Some(LegFlagPart { kind, at }),
                 _ => None,
             };
+            // The middle point of the marked route from a map issue point: an event that does not name it keeps the
+            // file's.
+            let issue_middle = u.from_issue && base_kind == Some(LegFlagKind::IssuePointMiddle);
+            let base_part = match (base_kind, pleg.flag_at) {
+                (Some(kind), Some(at)) if issue_middle && u.want_part.is_some() => {
+                    Some(LegFlagPart { kind, at })
+                }
+                _ => base_part,
+            };
             let same_flagging =
                 base_marked == u.leg.marked_route && same_part(base_part, u.want_part);
             let same_bends = same_points(&pleg.bends, &u.leg.bends);

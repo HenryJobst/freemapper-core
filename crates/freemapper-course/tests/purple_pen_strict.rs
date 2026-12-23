@@ -1407,6 +1407,7 @@ fn control(code: &str, kind: ControlKind, x: f64, y: f64) -> Control<RawPoint> {
         position: Some(pt(x, y)),
         geo: None,
         description: None,
+        map_issue: None,
     }
 }
 

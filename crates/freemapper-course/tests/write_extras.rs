@@ -1062,3 +1062,58 @@ fn map_issue_on_a_normal_control_is_refused() {
         r.map(|_| ())
     );
 }
+
+/// `extras.ppen` with a bend on the leg from the map issue point, where the point is drawn.
+fn middle_issue() -> String {
+    let base = fixture("extras.ppen").replace(
+        "map-issue-location=\"beginning\"",
+        "map-issue-location=\"middle\"",
+    );
+    let (ev, styles, extras) = read_ppen_full(base.as_bytes()).unwrap();
+    let mut ev = ev;
+    let a = ev.controls.iter().find(|c| c.code == "ISSUE1").unwrap();
+    let mut at = a.position.unwrap();
+    at.x_mm += 5.0;
+    ev.courses.truncate(1);
+    let leg = &mut ev.courses[0].legs[0];
+    leg.bends = vec![at];
+    leg.flag_part = Some(freemapper_course::LegFlagPart {
+        kind: freemapper_course::LegFlagKind::IssuePointMiddle,
+        at,
+    });
+    write_ppen_full(&ev, &styles, &extras, &options())
+        .unwrap()
+        .text
+}
+
+#[test]
+fn the_middle_point_of_a_map_issue_leg_is_read_and_written() {
+    let text = middle_issue();
+    assert!(
+        text.contains("<flagging kind=\"map-issue-middle\""),
+        "{text}"
+    );
+    let ev = freemapper_course::ppen::read_ppen(text.as_bytes()).unwrap();
+    let issue = ev.controls.iter().find(|c| c.code == "ISSUE1").unwrap();
+    assert_eq!(issue.map_issue, Some(MapIssueAt::Middle));
+    assert!(issue.is_map_issue());
+    let start = ev.controls.iter().find(|c| c.code == "STA1").unwrap();
+    assert!(!start.is_map_issue());
+    let leg = &ev.courses[0].legs[0];
+    assert!(leg.marked_route, "the leg is a marked route all the same");
+    let part = leg.flag_part.expect("the middle point");
+    assert_eq!(part.kind, freemapper_course::LegFlagKind::IssuePointMiddle);
+    assert_eq!(part.at, leg.bends[0]);
+}
+
+#[test]
+fn a_patch_keeps_the_middle_point_of_a_map_issue_leg() {
+    let text = middle_issue();
+    let (mut ev, styles, extras) = read_ppen_full(text.as_bytes()).unwrap();
+    let w = write_ppen_patch_full(text.as_bytes(), &ev, &styles, &extras, &own_ids()).unwrap();
+    assert_eq!(w.text, text, "nothing changed");
+    // An app that does not know the point leaves it out; the file keeps it.
+    ev.courses[0].legs[0].flag_part = None;
+    let w = write_ppen_patch_full(text.as_bytes(), &ev, &styles, &extras, &own_ids()).unwrap();
+    assert_eq!(w.text, text, "the file's point stays");
+}

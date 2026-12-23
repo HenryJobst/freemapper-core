@@ -41,7 +41,8 @@
 //!   (start and length along the leg) and `flagging`. A leg is a marked route when its flagging is `all`, or
 //!   when Purple Pen flags it on its own: from a map issue point, into a map exchange control, or into a
 //!   finish whose symbol is 14.1. A leg flagged in part (`beginning-part`, `end-part`, `map-issue-middle`, each
-//!   with its point `x` and `y`) is no marked route and keeps the kind and the point in [`Leg::flag_part`]; one
+//!   with its point `x` and `y`) is no marked route and keeps the kind and the point in [`Leg::flag_part`] (a leg
+//!   from a map issue point is a marked route and keeps `map-issue-middle` all the same); one
 //!   without its point, or of an unknown kind, is drawn as a normal leg and noted.
 //! - Special objects map to [`Special`]; see `special()`. The courses of a special are `courses/@all` or a
 //!   list of course ids; id 0 is the all-controls view and has no course of its own.
@@ -2012,6 +2013,7 @@ impl State {
                 } else {
                     None
                 },
+                map_issue: c.extras.map_issue,
             });
         }
 
