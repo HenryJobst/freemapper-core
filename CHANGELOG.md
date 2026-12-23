@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.50.0] - 2026-12-23
+
 ### Hinzugefügt
 
 - `freemapper-course`: `Control::map_issue` und `Control::is_map_issue` sagen, dass ein Start eine Kartenausgabe ist und wo auf der Pflichtstrecke zum Start sie liegt. Die Strecke ab einer Kartenausgabe behält in `Leg::flag_part` den Punkt in ihrer Mitte (`map-issue-middle`), und der Schreiber schreibt ihn (ADR 0062).

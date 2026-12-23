@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-23
+
 ### Added
 
 - `freemapper-course`: `Control::map_issue` and `Control::is_map_issue` say that a start is a map issue point and where on the marked route to the start it is. The leg from a map issue point keeps the point in its middle (`map-issue-middle`) in `Leg::flag_part`, and the writer writes it (ADR 0062).
