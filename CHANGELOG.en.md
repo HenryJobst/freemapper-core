@@ -7,6 +7,11 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-render`: `overprint::overprint_with_course_look` draws bold and outlined control numbers, a dot in the centre of each control circle and larger or smaller map issue points and forbidden crosses, as the appearance settings of a course file ask (`CourseLook`). `stop_symbols_with_look` and `number_size_styled` measure the same. The present functions draw as before (ADR 0064).
+- `freemapper-course`: `read_ppen_with_appearance` reads courses, styles and appearance settings without failing on punch patterns or long texts of the file's own. A bad setting comes back as an error of its own, and the courses stay readable (ADR 0064).
+
 ## [0.51.0] - 2026-12-23
 
 ### Added

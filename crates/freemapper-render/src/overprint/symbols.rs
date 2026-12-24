@@ -8,9 +8,9 @@
 use std::f64::consts::{FRAC_PI_4, PI};
 use std::sync::Arc;
 
-use crate::fonts::{self, FontFace};
+use crate::fonts;
 use crate::geometry::flatten_cubic;
-use crate::page::{Cap, Join, Pt, Shape};
+use crate::page::{Cap, FillRule, Join, Pt, Shape};
 
 /// Segments of a full circle; an arc gets one per this many degrees or part of it.
 const CIRCLE_SEGMENTS: usize = 72;
@@ -245,6 +245,17 @@ pub(super) fn circle(centre: Pt, r: f64, width: f64, gaps: &[(f64, f64)]) -> Vec
             stroke(path, false, width)
         })
         .collect()
+}
+
+/// A filled circle.
+pub(super) fn disc(centre: Pt, r: f64) -> Shape {
+    let ring = (0..CIRCLE_SEGMENTS)
+        .map(|i| polar(centre, r, i as f64 * DEG_PER_SEGMENT.to_radians()))
+        .collect();
+    Shape::Fill {
+        rings: vec![ring],
+        rule: FillRule::EvenOdd,
+    }
 }
 
 /// The circumradius of an equilateral triangle of side `side`: where a leg leaves the start.
@@ -620,23 +631,29 @@ pub(super) fn hatch(
 }
 
 /// Font size, width and digit height of `text` set so its digits are `height` tall (Arimo regular).
-pub(super) fn number_metrics(text: &str, height: f64) -> (f64, f64, f64) {
-    let face = FontFace::Regular;
+pub(super) fn number_metrics(text: &str, height: f64, bold: bool) -> (f64, f64, f64) {
+    let face = fonts::face(bold, false);
     let size = height / fonts::cap_height(face);
     (size, fonts::text_width(text, face) * size, height)
 }
 
-/// A control number with its digits `height` tall, centred on `centre`.
-pub(super) fn number(text: &str, centre: Pt, height: f64) -> Shape {
-    let (size, w, h) = number_metrics(text, height);
+/// A control number with its digits `height` tall, centred on `centre`; with `stroke` its outline of that width.
+pub(super) fn number(
+    text: &str,
+    centre: Pt,
+    height: f64,
+    bold: bool,
+    stroke: Option<f64>,
+) -> Shape {
+    let (size, w, h) = number_metrics(text, height, bold);
     Shape::Text {
         origin: (centre.0 - w / 2.0, centre.1 + h / 2.0),
         size,
-        bold: false,
+        bold,
         italic: false,
         text: text.to_string(),
         rotation: 0.0,
-        stroke: None,
+        stroke,
     }
 }
 
@@ -891,11 +908,11 @@ mod tests {
     fn a_control_number_is_centred_on_its_point() {
         let Shape::Text {
             origin, size, text, ..
-        } = number("12", (10.0, 20.0), 4.0)
+        } = number("12", (10.0, 20.0), 4.0, false, None)
         else {
             panic!("text")
         };
-        let (_, w, h) = number_metrics("12", 4.0);
+        let (_, w, h) = number_metrics("12", 4.0, false);
         assert_eq!(text, "12");
         assert!(near(origin.0, 10.0 - w / 2.0));
         // The baseline lies half the digit height below the centre.

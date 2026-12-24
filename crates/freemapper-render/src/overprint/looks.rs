@@ -3,6 +3,7 @@
 //! Special objects with the look their course file gives them, as Purple Pen draws them (`CourseObject.cs`,
 //! `CourseLayout.cs`; core ADR 0063).
 
+use super::CourseLook;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -77,6 +78,7 @@ pub(super) struct Sheet<'a, F> {
     pub sizes: &'a Scaled,
     pub course_factor: f64,
     pub geometry: f64,
+    pub look: &'a CourseLook,
 }
 
 /// Draws the special object number `index` with its look. `false` when its look adds nothing to the plain
@@ -127,8 +129,8 @@ pub(super) fn draw<F: Fn(MapCoord) -> Pt>(
         }
         Special::RegistrationMark { pt, .. } => o.upper.extend(symbols::upright_cross(
             page(pt),
-            REGISTRATION_MARK_MM * f,
-            THIN_LINE_MM * f,
+            REGISTRATION_MARK_MM * sheet.look.circle_ratio * f,
+            THIN_LINE_MM * sheet.look.line_ratio * f,
         )),
         Special::OptionalCrossing {
             pt,

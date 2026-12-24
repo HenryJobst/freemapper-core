@@ -114,6 +114,32 @@ pub fn read_ppen_full(bytes: &[u8]) -> Result<(RawEvent, SpecialStyles, PpenExtr
         .map(|(event, _, styles, extras)| (event, styles, extras))
 }
 
+/// Reads a `.ppen` like [`read_ppen_styled`] and also returns the settings of its `course-appearance` element,
+/// `None` without one. Unlike [`read_ppen_full`] it reads no other extra, so it refuses no file that
+/// `read_ppen_styled` reads. A setting that is no finite number or no boolean makes the inner result an error that
+/// names it; the event and the styles are still good. `descriptions_purple` and `ocad_overprint` stay `None`.
+#[allow(clippy::type_complexity)]
+pub fn read_ppen_with_appearance(
+    bytes: &[u8],
+) -> Result<
+    (
+        RawEvent,
+        SpecialStyles,
+        Result<Option<Appearance>, CourseError>,
+    ),
+    CourseError,
+> {
+    let mut state = State {
+        appearance: Some(Ok(None)),
+        ..State::default()
+    };
+    drive(bytes, &mut state)?;
+    let appearance = state.appearance.take().unwrap_or(Ok(None));
+    state
+        .finish_styled()
+        .map(|(event, _, styles)| (event, styles, appearance))
+}
+
 /// Parses the bytes of a Purple Pen `.ppen` file, and keeps the courses with forks and loops that
 /// [`read_ppen`] leaves out as [`Variations`]. The event is the one `read_ppen` returns. The variation courses
 /// have their own point and text budgets, so this may use up to a second budget; a course that exceeds it is
@@ -520,6 +546,8 @@ struct State {
     special: Option<PSpecial>,
     /// The caller wants [`PpenExtras`] (`read_ppen_full`); the other readers skip all of it.
     keep_extras: bool,
+    /// The `course-appearance` read for `read_ppen_with_appearance`; `None` when the caller does not want it.
+    appearance: Option<Result<Option<Appearance>, CourseError>>,
     /// The event-level extras read so far.
     extras: EventExtras,
     /// `event/custom-symbol-text` and its open `text`, and how many texts the event has.
@@ -926,7 +954,7 @@ impl State {
         self.stack.last().map_or("", String::as_str)
     }
 
-    /// The look of a `course-appearance` element (only read when the extras are kept).
+    /// The look of a `course-appearance` element (only read when the caller wants it).
     fn appearance_of(&self, e: &BytesStart<'_>) -> Result<Appearance, CourseError> {
         let f = |n: &str| float(e, n, "course-appearance");
         let a = Appearance {
@@ -1030,6 +1058,9 @@ impl State {
                 ocad_overprint: keep.ocad_overprint,
                 ..a
             });
+        }
+        if self.appearance.is_some() {
+            self.appearance = Some(self.appearance_of(e).map(Some));
         }
         Ok(())
     }
