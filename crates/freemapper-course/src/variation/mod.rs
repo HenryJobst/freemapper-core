@@ -118,6 +118,18 @@ pub enum Shape {
     LoopAtStart,
 }
 
+impl VariationCourse {
+    /// The course-controls; node 0 is the first one.
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+
+    /// The forks and loops of the course, in the order the walk found them.
+    pub fn splits(&self) -> &[Split] {
+        &self.splits
+    }
+}
+
 impl std::fmt::Display for Shape {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -183,18 +195,25 @@ pub struct VariationCourse {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SplitKind {
+#[non_exhaustive]
+pub enum SplitKind {
+    /// The runners split up and meet again at the join.
     Fork,
+    /// The runners run a loop body any number of times, then leave at the exit.
     Loop,
 }
 
 /// One course-control of a variation course.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Node {
+#[non_exhaustive]
+pub struct Node {
     /// Purple Pen's course-control id.
     pub cc: i64,
+    /// Purple Pen's control id.
     pub control_id: i64,
+    /// The stop as the course shows it.
     pub stop: Stop,
+    /// The next node along the course, as an index into [`VariationCourse::nodes`].
     pub next: Option<usize>,
     /// The group this node is a member of, as an index into the course's splits.
     pub split: Option<usize>,
@@ -202,9 +221,13 @@ pub(crate) struct Node {
 
 /// A fork or loop: the members in file order and the join (fork) or the exit (loop).
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Split {
+#[non_exhaustive]
+pub struct Split {
+    /// Fork or loop.
     pub kind: SplitKind,
+    /// The join of a fork, the exit of a loop, as an index into [`VariationCourse::nodes`].
     pub end: usize,
+    /// The members in file order, as indices into [`VariationCourse::nodes`].
     pub members: Vec<usize>,
 }
 

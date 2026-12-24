@@ -7,6 +7,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-course`: `VariationCourse::nodes()` and `splits()` expose the graph of a course with forks and loops, with the now public types `variation::Node`, `Split` and `SplitKind`. The graph is read-only; nothing writes it yet.
+
 ## [0.53.0] - 2026-12-24
 
 ### Added
