@@ -55,6 +55,7 @@ pub use ppen::write::{
     AssignedIds, Deletions, DescriptionStandard, KeptObject, LineEnding, MapStandard, PatchOptions,
     PpenMap, PpenWriteError, ScratchOptions, WriteNote, Written, write_ppen, write_ppen_full,
     write_ppen_patch, write_ppen_patch_full, write_ppen_patch_styled, write_ppen_styled,
+    write_ppen_variations,
 };
 pub use ppen::{
     course_obj_ratio, read_ppen, read_ppen_descriptions, read_ppen_full, read_ppen_styled,

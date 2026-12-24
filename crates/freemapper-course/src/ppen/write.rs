@@ -42,10 +42,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use out::{Body, Child, Element, Style, num, text_ok, write_element};
 
-use super::{DEFAULT_PRINT_SCALE, MAX_GAP_SCALES, ROOT, gap_key};
+use super::{DEFAULT_PRINT_SCALE, MAX_COURSE_CONTROLS, MAX_GAP_SCALES, ROOT, gap_key};
 use crate::CourseError;
 use crate::extras::{ControlExtras, EventExtras, PpenExtras, StopExtras};
 use crate::model::*;
+use crate::variation::{LegEnd, SplitKind, VariationCourse, make_leg};
 
 /// Why an event could not be written as a `.ppen`.
 #[derive(Debug, thiserror::Error)]
@@ -168,12 +169,16 @@ pub struct Written {
     pub notes: Vec<WriteNote>,
 }
 
-/// The Purple Pen ids of the written objects, parallel to the event's `controls`, `courses` and `specials`.
+/// The Purple Pen ids of the written objects, parallel to the event's `controls`, `courses` and `specials`
+/// (and to the variation courses).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AssignedIds {
     pub controls: Vec<u32>,
     pub courses: Vec<u32>,
     pub specials: Vec<u32>,
+    /// The ids of the variation courses handed to [`write_ppen_variations`], parallel to them. Empty for
+    /// the other functions.
+    pub variation_courses: Vec<u32>,
 }
 
 /// An object of a patch's base file that the event did not mention, kept as it was.
@@ -275,18 +280,61 @@ pub fn write_ppen_full(
     extras: &PpenExtras,
     options: &ScratchOptions,
 ) -> Result<Written, PpenWriteError> {
+    write_ppen_variations(event, &[], styles, extras, options)
+}
+
+/// Writes `event` and its variation courses as a new `.ppen` file like [`write_ppen_full`]. A variation
+/// course is a course with forks and loops (see [`crate::variation`]); it is not part of
+/// `event.courses`, which holds the plain courses. Each is written with its graph: the course-controls with
+/// `variation`, `variation-end` and the `<variation>` children, in the order of its nodes, with its legs and
+/// the circle gaps of its stops.
+///
+/// - A variation course sits among the courses at its `index`: after that many plain courses (a larger
+///   index goes last), several with one index in the order given. The `order` of the courses counts on from
+///   1 in that sequence.
+/// - Course ids are those of [`assign_ids`](Written::ids) for all courses together, the plain ones first,
+///   and come back in [`AssignedIds::variation_courses`]. The course-controls of the variation courses are
+///   numbered after those of the plain courses, node by node; `Node::cc` is not written (a file from scratch
+///   has no ids to keep). Read back, the course equals the given one but for `id` and the `cc` of its nodes.
+/// - The controls come from `event.controls`: each node's `Stop::control` names one, and every `control_id` of
+///   the course names one control only. Legs and circle gaps share their rules with the plain courses
+///   (a leg or the gaps of a control that two courses draw differently are refused). The `extras` of
+///   stops (text lines) do not reach variation courses.
+/// - The course data of the variation course (climb, length, title, load, hide, first control number, print
+///   scale) is written as for a plain course.
+///
+/// Only a [`VariationCourse`] that [`from_graph`](VariationCourse::from_graph) or the reader made can be
+/// handed in, so the graph is one the reader walks; nothing is written for a graph that was not accepted.
+pub fn write_ppen_variations(
+    event: &RawEvent,
+    variations: &[VariationCourse],
+    styles: &SpecialStyles,
+    extras: &PpenExtras,
+    options: &ScratchOptions,
+) -> Result<Written, PpenWriteError> {
     let options = &effective_options(options, &extras.event)?;
     check_limits(event)?;
+    check_variation_limits(event, variations)?;
     extras::check_extras(extras, event)?;
     let map_scale = event
         .source
         .map_scale
         .filter(|s| *s > 0)
         .ok_or_else(|| PpenWriteError::Invalid("the event has no map scale".into()))?;
+    let mut course_ids = assign_ids(
+        event
+            .courses
+            .iter()
+            .map(|c| c.id)
+            .chain(variations.iter().map(|v| v.id)),
+        "course",
+    )?;
+    let variation_ids = course_ids.split_off(event.courses.len());
     let ids = AssignedIds {
         controls: assign_ids(event.controls.iter().map(|c| c.id), "control")?,
-        courses: assign_ids(event.courses.iter().map(|c| c.id), "course")?,
+        courses: course_ids,
         specials: assign_ids(event.specials.iter().map(Special::id), "special object")?,
+        variation_courses: variation_ids,
     };
     let issue: Vec<bool> = event
         .controls
@@ -296,6 +344,7 @@ pub fn write_ppen_full(
         .collect();
     let plan = Plan::new(
         event,
+        variations,
         Frame {
             ids,
             map_scale: Some(f64::from(map_scale)),
@@ -328,14 +377,28 @@ pub fn write_ppen_full(
             extras.controls.get(&i),
         )?));
     }
-    for (i, c) in event.courses.iter().enumerate() {
-        let first = plan.cc_ids[i].first().copied();
-        children.push(Child::Element(course_element(
-            c,
-            plan.ids.courses[i],
-            i + 1,
-            first,
-        )?));
+    let sequence = course_sequence(event.courses.len(), variations);
+    for (pos, entry) in sequence.iter().enumerate() {
+        match *entry {
+            Entry::Course(i) => {
+                let first = plan.cc_ids[i].first().copied();
+                children.push(Child::Element(course_element(
+                    &event.courses[i],
+                    plan.ids.courses[i],
+                    pos + 1,
+                    first,
+                )?));
+            }
+            Entry::Variation(i) => {
+                let first = plan.var_cc_ids[i].first().copied();
+                children.push(Child::Element(course_element(
+                    &course_data(&variations[i]),
+                    plan.ids.variation_courses[i],
+                    pos + 1,
+                    first,
+                )?));
+            }
+        }
     }
     for (ci, course) in event.courses.iter().enumerate() {
         let ids = &plan.cc_ids[ci];
@@ -348,6 +411,29 @@ pub fn write_ppen_full(
                 exchange(stop, &event.controls[control]),
                 ids.get(si + 1).copied(),
                 extras.stops.get(&(ci, si)),
+            )?));
+        }
+    }
+    for (vi, v) in variations.iter().enumerate() {
+        for (ni, node) in v.nodes().iter().enumerate() {
+            let control = plan.var_controls[vi][ni];
+            let ids = &plan.var_cc_ids[vi];
+            let split = node.split.map(|si| {
+                let s = &v.splits()[si];
+                SplitOut {
+                    kind: s.kind,
+                    end: ids[s.end],
+                    members: s.members.iter().map(|&m| ids[m]).collect(),
+                }
+            });
+            children.push(Child::Element(course_control_element_split(
+                ids[ni],
+                plan.ids.controls[control],
+                &node.stop,
+                exchange(&node.stop, &event.controls[control]),
+                node.next.map(|n| ids[n]),
+                None,
+                split.as_ref(),
             )?));
         }
     }
@@ -365,7 +451,7 @@ pub fn write_ppen_full(
             next_leg,
             plan.ids.controls[leg.from],
             plan.ids.controls[leg.to],
-            leg.leg,
+            &leg.leg,
             leg.flagging,
             leg.part,
         )?));
@@ -514,6 +600,96 @@ fn check_limits(ev: &RawEvent) -> Result<(), PpenWriteError> {
     Ok(())
 }
 
+/// The courses of an event with variation courses, in file order.
+#[derive(Debug, Clone, Copy)]
+enum Entry {
+    Course(usize),
+    Variation(usize),
+}
+
+/// A variation course goes after as many plain courses as its `index` says, a larger index last.
+fn course_sequence(plain: usize, variations: &[VariationCourse]) -> Vec<Entry> {
+    let mut out = Vec::with_capacity(plain + variations.len());
+    let place = |out: &mut Vec<Entry>, at: usize| {
+        for (vi, v) in variations.iter().enumerate() {
+            if v.index.min(plain) == at {
+                out.push(Entry::Variation(vi));
+            }
+        }
+    };
+    for ci in 0..plain {
+        place(&mut out, ci);
+        out.push(Entry::Course(ci));
+    }
+    place(&mut out, plain);
+    out
+}
+
+/// The course data of a variation course as a [`Course`] without stops, for the `<course>` element.
+fn course_data(v: &VariationCourse) -> Course<RawPoint> {
+    Course {
+        id: v.id,
+        name: v.name.clone(),
+        family: None,
+        kind: v.kind,
+        legs: Vec::new(),
+        stops: Vec::new(),
+        climb_m: v.climb_m,
+        length_m: v.length_m,
+        print_scale_hint: v.print_scale_hint,
+        course_obj_ratio: v.course_obj_ratio,
+        secondary_title: v.secondary_title.clone(),
+        load: v.load,
+        hide_from_reports: v.hide_from_reports,
+        first_control_number: v.first_control_number,
+        score_column: v.score_column,
+    }
+}
+
+/// The reader's limits for the variation courses, on top of those of the event.
+fn check_variation_limits(
+    ev: &RawEvent,
+    variations: &[VariationCourse],
+) -> Result<(), PpenWriteError> {
+    if ev.courses.len() + variations.len() > MAX_COURSES {
+        return Err(PpenWriteError::Limit(format!(
+            "more than {MAX_COURSES} courses"
+        )));
+    }
+    let mut points = 0usize;
+    for v in variations {
+        if v.name.chars().count() > MAX_NAME_LEN {
+            return Err(PpenWriteError::Limit(format!(
+                "course name longer than {MAX_NAME_LEN} characters"
+            )));
+        }
+        if v.nodes().len() > MAX_COURSE_CONTROLS {
+            return Err(PpenWriteError::Limit(format!(
+                "more than {MAX_COURSE_CONTROLS} course controls"
+            )));
+        }
+        for n in v.nodes() {
+            if n.stop.control.chars().count() > MAX_CODE_LEN
+                || n.stop.circle_gaps.len() > MAX_POINTS_PER_PATH
+            {
+                return Err(PpenWriteError::Limit(
+                    "a stop of a variation course is too large".into(),
+                ));
+            }
+            points = points.saturating_add(n.stop.circle_gaps.len());
+        }
+        for (_, l) in v.legs() {
+            points = points.saturating_add(l.bends.len() + l.gaps.len());
+        }
+    }
+    if points > MAX_TOTAL_POINTS {
+        return Err(PpenWriteError::Limit(format!(
+            "more than {MAX_TOTAL_POINTS} points, gaps and special points in all courses together"
+        )));
+    }
+    Ok(())
+}
+
 /// The points of a special object, all rings together.
 fn special_points(s: &Special<RawPoint>) -> usize {
     match s {
@@ -541,7 +717,7 @@ fn special_points(s: &Special<RawPoint>) -> usize {
 struct LegUse<'a> {
     from: usize,
     to: usize,
-    leg: &'a Leg<RawPoint>,
+    leg: std::borrow::Cow<'a, Leg<RawPoint>>,
     /// Purple Pen flags the leg on its own (`QueryEvent.GetLegFlagging`).
     implied: bool,
     /// The leg starts at a map issue point.
@@ -647,6 +823,11 @@ struct Plan<'a> {
     cc_ids: Vec<Vec<u32>>,
     /// Per course and stop, the index of the control.
     stop_controls: Vec<Vec<usize>>,
+    /// Per variation course, the ids of its course-controls by node, numbered after those of the other
+    /// courses.
+    var_cc_ids: Vec<Vec<u32>>,
+    /// Per variation course and node, the index of the control.
+    var_controls: Vec<Vec<usize>>,
     /// Per control, its circle gaps by scale and the course that set them first.
     circle_gaps: Vec<ControlGaps<'a>>,
     /// Every use of a pair of controls once, in first-use order.
@@ -656,7 +837,11 @@ struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    fn new(ev: &'a RawEvent, frame: Frame<'a>) -> Result<Plan<'a>, PpenWriteError> {
+    fn new(
+        ev: &'a RawEvent,
+        variations: &'a [VariationCourse],
+        frame: Frame<'a>,
+    ) -> Result<Plan<'a>, PpenWriteError> {
         let Frame {
             ids,
             map_scale,
@@ -679,6 +864,8 @@ impl<'a> Plan<'a> {
             ids,
             cc_ids: Vec::with_capacity(ev.courses.len()),
             stop_controls: Vec::with_capacity(ev.courses.len()),
+            var_cc_ids: Vec::new(),
+            var_controls: Vec::new(),
             circle_gaps: vec![BTreeMap::new(); ev.controls.len()],
             legs: Vec::new(),
             special_courses: Vec::with_capacity(ev.specials.len()),
@@ -712,90 +899,20 @@ impl<'a> Plan<'a> {
                         course.name, stop.control
                     ))
                 })?;
-                check_stop(course, stop, &ev.controls[ci])?;
-                match plan.circle_gaps[ci].get(&key) {
-                    Some((gaps, first)) if !same_ranges(gaps, &stop.circle_gaps) => {
-                        return Err(PpenWriteError::SharedCircleGaps {
-                            control: stop.control.clone(),
-                            scale: key,
-                            first: first.to_string(),
-                            second: course.name.clone(),
-                        });
-                    }
-                    Some(_) => {}
-                    None => {
-                        let written = plan.circle_gaps[ci].values().filter(|(g, _)| !g.is_empty());
-                        if !stop.circle_gaps.is_empty() && written.count() >= MAX_GAP_SCALES {
-                            return Err(PpenWriteError::Limit(format!(
-                                "circle gaps for more than {MAX_GAP_SCALES} scales at control {}",
-                                stop.control
-                            )));
-                        }
-                        plan.circle_gaps[ci].insert(key, (&stop.circle_gaps, &course.name));
-                    }
-                }
+                check_stop(&course.name, stop, &ev.controls[ci])?;
+                plan.add_gaps(ci, stop, key, &course.name)?;
                 controls.push(ci);
             }
             for (i, w) in controls.windows(2).enumerate() {
-                let (from, to) = (w[0], w[1]);
                 let leg = course.legs.get(i).unwrap_or(&NO_LEG);
-                let target = &ev.controls[to];
-                let symbol = target
-                    .description
-                    .as_ref()
-                    .and_then(|d| d.columns[0].as_deref())
-                    .or(kept_symbols[to]);
-                // Purple Pen flags these legs on its own (`QueryEvent.GetLegFlagging`).
-                let implied = map_issue[from]
-                    || target.kind == ControlKind::MapExchange
-                    || (target.kind == ControlKind::Finish && symbol == Some("14.1"));
-                if implied && !leg.marked_route {
-                    plan.notes.push(WriteNote::FlaggingImplied {
-                        course: course.name.clone(),
-                        from: ev.controls[from].code.clone(),
-                        to: target.code.clone(),
-                    });
-                }
-                // A partial flagging goes with a leg that is no marked route, and Purple Pen refuses one whose
-                // point is not a bend of the leg (`Leg.Validate`). The marked route from a map issue point keeps the
-                // place of the point.
-                let part = leg.flag_part.filter(|p| {
-                    !(leg.marked_route || implied)
-                        || (map_issue[from] && p.kind == LegFlagKind::IssuePointMiddle)
-                });
-                let kept = part.filter(|p| {
-                    leg.bends.iter().any(|b| {
-                        b.x_mm as f32 == p.at.x_mm as f32 && b.y_mm as f32 == p.at.y_mm as f32
-                    })
-                });
-                let use_ = LegUse {
-                    from,
-                    to,
-                    leg,
-                    implied,
-                    from_issue: map_issue[from],
-                    flagging: leg.marked_route && !implied,
-                    want_part: part,
-                    part: kept,
-                    course: &course.name,
-                };
-                match leg_index.get(&(from, to)) {
-                    Some(&li) => {
-                        let first = &plan.legs[li];
-                        if !first.same(&use_) {
-                            return Err(PpenWriteError::SharedLeg {
-                                from: ev.controls[from].code.clone(),
-                                to: target.code.clone(),
-                                first: first.course.to_string(),
-                                second: course.name.clone(),
-                            });
-                        }
-                    }
-                    None => {
-                        leg_index.insert((from, to), plan.legs.len());
-                        plan.legs.push(use_);
-                    }
-                }
+                plan.add_leg(
+                    ev,
+                    (w[0], w[1]),
+                    std::borrow::Cow::Borrowed(leg),
+                    &course.name,
+                    (&map_issue, &kept_symbols),
+                    &mut leg_index,
+                )?;
             }
             let mut ccs = Vec::with_capacity(course.stops.len());
             for _ in &course.stops {
@@ -806,13 +923,93 @@ impl<'a> Plan<'a> {
             plan.stop_controls.push(controls);
         }
 
+        for v in variations {
+            let key = gap_key(item_scaling, map_scale, v.print_scale_hint.map(f64::from));
+            // A control id of the file names one control of the event.
+            let mut by_id: HashMap<i64, usize> = HashMap::new();
+            let mut controls = Vec::with_capacity(v.nodes().len());
+            for node in v.nodes() {
+                let &ci = by_code.get(node.stop.control.as_str()).ok_or_else(|| {
+                    PpenWriteError::Invalid(format!(
+                        "course {} visits control {}, which the event does not have",
+                        v.name, node.stop.control
+                    ))
+                })?;
+                if *by_id.entry(node.control_id).or_insert(ci) != ci {
+                    return Err(PpenWriteError::Invalid(format!(
+                        "course {} gives control id {} to two controls",
+                        v.name, node.control_id
+                    )));
+                }
+                check_stop(&v.name, &node.stop, &ev.controls[ci])?;
+                plan.add_gaps(ci, &node.stop, key, &v.name)?;
+                controls.push(ci);
+            }
+            // The legs the course can run: from a node to the next one, and to every member of the group
+            // the next one belongs to.
+            let mut pairs: Vec<((usize, usize), (i64, i64))> = Vec::new();
+            for node in v.nodes() {
+                let Some(next) = node.next else { continue };
+                let targets = match v.nodes()[next].split {
+                    Some(si) => v.splits()[si].members.clone(),
+                    None => vec![next],
+                };
+                for t in targets {
+                    let ids = (node.control_id, v.nodes()[t].control_id);
+                    let at = (by_id[&ids.0], by_id[&ids.1]);
+                    if !pairs.iter().any(|(p, _)| *p == at) {
+                        pairs.push((at, ids));
+                    }
+                }
+            }
+            for ((a, b), (ida, idb)) in pairs {
+                let spec = v.leg(ida, idb);
+                let target = &ev.controls[b];
+                let symbol = target
+                    .description
+                    .as_ref()
+                    .and_then(|d| d.columns[0].as_deref())
+                    .or(kept_symbols[b]);
+                let end = |ci: usize, to: bool| LegEnd {
+                    map_issue: !to && map_issue[ci],
+                    map_exchange: to && ev.controls[ci].kind == ControlKind::MapExchange,
+                    finish_14_1: to
+                        && ev.controls[ci].kind == ControlKind::Finish
+                        && symbol == Some("14.1"),
+                };
+                let (leg, _) = make_leg(end(a, false), end(b, true), spec);
+                plan.add_leg(
+                    ev,
+                    (a, b),
+                    std::borrow::Cow::Owned(leg),
+                    &v.name,
+                    (&map_issue, &kept_symbols),
+                    &mut leg_index,
+                )?;
+            }
+            let mut ccs = Vec::with_capacity(v.nodes().len());
+            for _ in v.nodes() {
+                next_cc += 1;
+                ccs.push(next_cc);
+            }
+            plan.var_cc_ids.push(ccs);
+            plan.var_controls.push(controls);
+        }
+
         // Course names to ids; a name of two courses is ambiguous.
-        let mut by_name: HashMap<&str, Option<u32>> = HashMap::with_capacity(ev.courses.len());
+        let mut by_name: HashMap<&str, Option<u32>> =
+            HashMap::with_capacity(ev.courses.len() + variations.len());
         let named = ev
             .courses
             .iter()
             .map(|c| c.name.as_str())
             .zip(plan.ids.courses.iter().copied())
+            .chain(
+                variations
+                    .iter()
+                    .map(|v| v.name.as_str())
+                    .zip(plan.ids.variation_courses.iter().copied()),
+            )
             .chain(other_courses);
         for (name, id) in named {
             by_name
@@ -841,6 +1038,109 @@ impl<'a> Plan<'a> {
             plan.special_courses.push(list);
         }
         Ok(plan)
+    }
+
+    /// Records the circle gaps `stop` has at control `ci` under `key`; two courses must agree.
+    fn add_gaps(
+        &mut self,
+        ci: usize,
+        stop: &'a Stop,
+        key: i64,
+        course: &'a str,
+    ) -> Result<(), PpenWriteError> {
+        match self.circle_gaps[ci].get(&key) {
+            Some((gaps, first)) if !same_ranges(gaps, &stop.circle_gaps) => {
+                return Err(PpenWriteError::SharedCircleGaps {
+                    control: stop.control.clone(),
+                    scale: key,
+                    first: first.to_string(),
+                    second: course.to_string(),
+                });
+            }
+            Some(_) => {}
+            None => {
+                let written = self.circle_gaps[ci].values().filter(|(g, _)| !g.is_empty());
+                if !stop.circle_gaps.is_empty() && written.count() >= MAX_GAP_SCALES {
+                    return Err(PpenWriteError::Limit(format!(
+                        "circle gaps for more than {MAX_GAP_SCALES} scales at control {}",
+                        stop.control
+                    )));
+                }
+                self.circle_gaps[ci].insert(key, (&stop.circle_gaps, course));
+            }
+        }
+        Ok(())
+    }
+
+    /// Records the use of the leg from control `from` to control `to` (indices into the event's controls) in
+    /// `course`; a pair that another course drew differently is refused.
+    fn add_leg(
+        &mut self,
+        ev: &'a RawEvent,
+        (from, to): (usize, usize),
+        leg: std::borrow::Cow<'a, Leg<RawPoint>>,
+        course: &'a str,
+        (map_issue, kept_symbols): (&[bool], &[Option<&str>]),
+        leg_index: &mut HashMap<(usize, usize), usize>,
+    ) -> Result<(), PpenWriteError> {
+        let target = &ev.controls[to];
+        let symbol = target
+            .description
+            .as_ref()
+            .and_then(|d| d.columns[0].as_deref())
+            .or(kept_symbols[to]);
+        // Purple Pen flags these legs on its own (`QueryEvent.GetLegFlagging`).
+        let implied = map_issue[from]
+            || target.kind == ControlKind::MapExchange
+            || (target.kind == ControlKind::Finish && symbol == Some("14.1"));
+        if implied && !leg.marked_route {
+            self.notes.push(WriteNote::FlaggingImplied {
+                course: course.to_string(),
+                from: ev.controls[from].code.clone(),
+                to: target.code.clone(),
+            });
+        }
+        // A partial flagging goes with a leg that is no marked route, and Purple Pen refuses one whose
+        // point is not a bend of the leg (`Leg.Validate`). The marked route from a map issue point keeps the
+        // place of the point.
+        let part = leg.flag_part.filter(|p| {
+            !(leg.marked_route || implied)
+                || (map_issue[from] && p.kind == LegFlagKind::IssuePointMiddle)
+        });
+        let kept = part.filter(|p| {
+            leg.bends
+                .iter()
+                .any(|b| b.x_mm as f32 == p.at.x_mm as f32 && b.y_mm as f32 == p.at.y_mm as f32)
+        });
+        let use_ = LegUse {
+            from,
+            to,
+            flagging: leg.marked_route && !implied,
+            leg,
+            implied,
+            from_issue: map_issue[from],
+            want_part: part,
+            part: kept,
+            course,
+        };
+        match leg_index.get(&(from, to)) {
+            Some(&li) => {
+                let first = &self.legs[li];
+                if !first.same(&use_) {
+                    return Err(PpenWriteError::SharedLeg {
+                        from: ev.controls[from].code.clone(),
+                        to: target.code.clone(),
+                        first: first.course.to_string(),
+                        second: course.to_string(),
+                    });
+                }
+            }
+            None => {
+                leg_index.insert((from, to), self.legs.len());
+                self.legs.push(use_);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -872,11 +1172,11 @@ fn assign_ids(
 
 /// Refuses what a course-control cannot hold.
 fn check_stop(
-    course: &Course<RawPoint>,
+    course: &str,
     stop: &Stop,
     control: &Control<RawPoint>,
 ) -> Result<(), PpenWriteError> {
-    let at = || format!("course {}, control {}", course.name, stop.control);
+    let at = || format!("course {course}, control {}", stop.control);
     if stop.number.is_some() {
         return Err(PpenWriteError::Unsupported(format!(
             "{}: a number placement; convert it with offset_from_placement first",
@@ -1344,7 +1644,39 @@ fn course_control_element(
     next: Option<u32>,
     lines: Option<&StopExtras>,
 ) -> Result<Element, PpenWriteError> {
+    course_control_element_split(id, control, stop, exchange, next, lines, None)
+}
+
+/// The fork or loop a course-control is a member of, with the ids of its end and members.
+struct SplitOut {
+    kind: SplitKind,
+    end: u32,
+    members: Vec<u32>,
+}
+
+/// [`course_control_element`] for a course-control that may be a member of a fork or loop (`variation`,
+/// `variation-end` and the `<variation>` children).
+fn course_control_element_split(
+    id: u32,
+    control: u32,
+    stop: &Stop,
+    exchange: bool,
+    next: Option<u32>,
+    lines: Option<&StopExtras>,
+    split: Option<&SplitOut>,
+) -> Result<Element, PpenWriteError> {
     let mut attrs = vec![("id", id.to_string()), ("control", control.to_string())];
+    if let Some(s) = split {
+        attrs.push((
+            "variation",
+            match s.kind {
+                SplitKind::Fork => "fork",
+                SplitKind::Loop => "loop",
+            }
+            .into(),
+        ));
+        attrs.push(("variation-end", s.end.to_string()));
+    }
     if exchange {
         attrs.push(("map-exchange", "true".into()));
         if stop.map_flip {
@@ -1361,6 +1693,15 @@ fn course_control_element(
             vec![("course-control", n.to_string())],
             Body::Empty,
         ));
+    }
+    if let Some(s) = split {
+        for m in &s.members {
+            kids.push(el(
+                "variation",
+                vec![("course-control", m.to_string())],
+                Body::Empty,
+            ));
+        }
     }
     if let Some(o) = stop.number_text_at {
         let what = format!("number location of control {}", stop.control);

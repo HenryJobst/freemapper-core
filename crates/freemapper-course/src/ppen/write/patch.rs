@@ -1396,6 +1396,7 @@ impl<'a> Patch<'a> {
                 &base_ids(&v.course_objs),
                 "course",
             )?,
+            variation_courses: Vec::new(),
             specials: patch_ids(
                 &given(ev.specials.iter().map(Special::id).collect()),
                 &m.specials
@@ -1467,6 +1468,7 @@ impl<'a> Patch<'a> {
             .collect();
         let plan = Plan::new(
             ev,
+            &[],
             Frame {
                 ids,
                 map_scale: st.map_scale,
@@ -2306,7 +2308,7 @@ impl<'a> Patch<'a> {
                 if u.written() {
                     shared(self)?;
                     let id = self.next_leg.take()?;
-                    let e = leg_element(id, a, b, u.leg, u.flagging, u.part)?;
+                    let e = leg_element(id, a, b, &u.leg, u.flagging, u.part)?;
                     self.insert(Store::Leg, &e)?;
                 }
                 continue;
@@ -2345,7 +2347,7 @@ impl<'a> Patch<'a> {
                 self.plan.notes.push(note);
             }
             let id = u32::try_from(v.object(obj).id).unwrap_or(0);
-            let full = leg_element(id, a, b, u.leg, u.flagging, u.part)?;
+            let full = leg_element(id, a, b, &u.leg, u.flagging, u.part)?;
             let mut m = Merge::object(v.text, v.object(obj));
             for name in ["id", "start-control", "end-control"] {
                 m.attr(name, true, None);
