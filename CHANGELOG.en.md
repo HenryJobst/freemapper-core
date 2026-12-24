@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-24
+
 ### Added
 
 - `freemapper-course`: courses with forks and loops can be written (ADR 0066). `VariationCourse::from_graph` and `with_graph` build a course from `Node::new` and `Split::new` and check the graph as the reader does; course data and legs have accessors and `with_*` methods. `write_ppen_variations` writes them into a new file and `write_ppen_patch_variations` into an existing one: course-controls whose nodes name one of the base course keep their id, new ones get ids after the largest, and those no node names are deleted.

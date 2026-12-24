@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.55.0] - 2026-12-24
+
 ### Hinzugefügt
 
 - `freemapper-course`: Bahnen mit Gabelungen und Schleifen lassen sich schreiben (ADR 0066). `VariationCourse::from_graph` und `with_graph` bauen eine Bahn aus `Node::new` und `Split::new` und prüfen den Graphen wie der Leser; Bahndaten und Teilstücke haben Zugriffsmethoden und `with_*`. `write_ppen_variations` schreibt sie in eine neue Datei, `write_ppen_patch_variations` in eine vorhandene: Postenpunkte, deren Knoten eine Kennung der Basisbahn nennen, behalten sie, neue bekommen Kennungen nach der größten, nicht mehr genannte entfallen.
