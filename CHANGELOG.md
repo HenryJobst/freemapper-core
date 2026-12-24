@@ -7,10 +7,16 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.52.0] - 2026-12-24
+
 ### Hinzugefügt
 
 - `freemapper-render`: `overprint::overprint_with_course_look` zeichnet fette und umrandete Postennummern, einen Punkt in der Mitte jedes Postenkreises sowie größere oder kleinere Kartenausgabepunkte und Sperrkreuze, wie es die Darstellungseinstellungen einer Bahndatei verlangen (`CourseLook`). `stop_symbols_with_look` und `number_size_styled` messen genauso. Die bisherigen Funktionen zeichnen wie zuvor (ADR 0064).
 - `freemapper-course`: `read_ppen_with_appearance` liest Bahnen, Stile und Darstellungseinstellungen, ohne an Lochmustern oder langen eigenen Texten zu scheitern. Eine ungültige Einstellung kommt als eigener Fehler zurück, die Bahnen bleiben lesbar (ADR 0064).
+
+### Geändert
+
+- `freemapper-render`: Die Kreuze einer verbotenen Strecke haben immer 0,35 mm Linienbreite (mal Bahnfaktor), wie in Purple Pen. Vorher nahmen sie `line_width_mm`. Mit den Regelprofilen ändert sich nichts, denn dort sind es ebenfalls 0,35 mm.
 
 ## [0.51.0] - 2026-12-23
 
