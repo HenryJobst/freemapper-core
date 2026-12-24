@@ -8,6 +8,7 @@ use freemapper_course::{
     DescriptionStandard, LineEnding, MapStandard, PpenMap, PpenWriteError, RawEvent,
     ScratchOptions, SpecialStyles, read_ppen_with_variations, write_ppen_variations,
 };
+use freemapper_course::{PatchOptions, write_ppen_patch, write_ppen_patch_variations};
 
 const FILES: [&str; 6] = [
     "fork.ppen",
@@ -195,4 +196,250 @@ fn a_node_that_names_a_control_the_event_lacks_is_refused() {
     ev.controls.retain(|c| c.code != "33");
     let r = write(&ev, &v.courses);
     assert!(matches!(r, Err(PpenWriteError::Invalid(_))), "{r:?}");
+}
+
+fn text(path: &str) -> String {
+    String::from_utf8(file(path)).unwrap()
+}
+
+fn patch(
+    base: &str,
+    ev: &RawEvent,
+    v: &[VariationCourse],
+    opts: &PatchOptions,
+) -> Result<freemapper_course::Written, PpenWriteError> {
+    write_ppen_patch_variations(
+        base.as_bytes(),
+        ev,
+        v,
+        &SpecialStyles::default(),
+        &PpenExtras::default(),
+        opts,
+    )
+}
+
+fn own_ids() -> PatchOptions {
+    PatchOptions {
+        ids_from_base: true,
+        ..PatchOptions::default()
+    }
+}
+
+#[test]
+fn a_patch_with_the_graph_the_reader_read_gives_the_file_back() {
+    for f in FILES {
+        let base = text(f);
+        let (ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+        for opts in [PatchOptions::default(), own_ids()] {
+            let w = patch(&base, &ev, &v.courses, &opts).unwrap_or_else(|e| panic!("{f}: {e}"));
+            // The files of Purple Pen come back byte for byte; the hand-made fixtures lack elements that
+            // Purple Pen requires, which the patch adds.
+            if f.starts_with("ppen/") {
+                assert_eq!(w.text, base, "{f}");
+            }
+            // Every course-control keeps its bytes.
+            let ccs = |t: &str| -> Vec<String> {
+                t.lines()
+                    .filter(|l| l.contains("<course-control"))
+                    .map(str::to_string)
+                    .collect()
+            };
+            assert_eq!(ccs(&w.text), ccs(&base), "{f}");
+            assert_eq!(w.ids.variation_courses.len(), v.courses.len(), "{f}");
+        }
+    }
+}
+
+#[test]
+fn a_base_variation_course_that_nobody_names_stays_as_it_is() {
+    let base = text("ppen/variations.ppen");
+    let (ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+    assert!(v.courses.len() > 1);
+    let w = patch(&base, &ev, &v.courses[..1], &PatchOptions::default()).unwrap();
+    assert_eq!(w.text, base);
+    // The same through the old function, which has no variation courses at all.
+    let old = write_ppen_patch(base.as_bytes(), &ev, &PatchOptions::default()).unwrap();
+    assert_eq!(old.text, base);
+}
+
+#[test]
+fn a_patch_with_an_edited_graph_reads_back_equal() {
+    for (f, keep_ids) in [("fork.ppen", true), ("fork.ppen", false)] {
+        let base = text(f);
+        let (ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+        let c = &v.courses[0];
+        let join = c.nodes().iter().position(|n| n.cc == 7).unwrap();
+        let last = c.nodes().iter().position(|n| n.cc == 8).unwrap();
+        let mut nodes = c.nodes().to_vec();
+        nodes.push(Node::new(
+            30,
+            nodes[join].control_id,
+            nodes[join].stop.clone(),
+            Some(last),
+        ));
+        let at = nodes.len() - 1;
+        let mut splits = c.splits().to_vec();
+        splits.push(Split::new(SplitKind::Fork, last, vec![join, at]));
+        let edited = c.with_graph(nodes, splits).unwrap();
+        let opts = if keep_ids {
+            own_ids()
+        } else {
+            PatchOptions::default()
+        };
+        let w = patch(&base, &ev, std::slice::from_ref(&edited), &opts).unwrap();
+        let (_, back) = read_back(&w.text);
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].count(), edited.count());
+        assert_eq!(back[0].codes().unwrap(), edited.codes().unwrap());
+        for code in edited.codes().unwrap() {
+            let (a, b) = (
+                edited.expand(&code).unwrap(),
+                back[0].expand(&code).unwrap(),
+            );
+            assert_eq!((a.stops, a.legs), (b.stops, b.legs), "{code}");
+        }
+        // The course-controls that stay keep their ids; only new ones come after the largest.
+        for old in [1, 2, 3, 4, 5, 7, 8] {
+            assert!(
+                w.text.contains(&format!("<course-control id=\"{old}\"")),
+                "{old}"
+            );
+        }
+        assert!(w.text.contains("<course-control id=\"23\""));
+        // The plain course is untouched.
+        assert!(w.text.contains("<course-control id=\"20\" control=\"1\">"));
+    }
+}
+
+#[test]
+fn a_patch_deletes_the_course_controls_of_nodes_that_are_gone() {
+    let base = text("fork.ppen");
+    let (ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+    let c = &v.courses[0];
+    // Turn the fork into a loop-free course by dropping the second branch: nodes 3 and 5 go.
+    let keep: Vec<usize> = c
+        .nodes()
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.cc != 3 && n.cc != 5)
+        .map(|(i, _)| i)
+        .collect();
+    let remap = |i: usize| keep.iter().position(|k| *k == i);
+    let nodes: Vec<Node> = keep
+        .iter()
+        .map(|&i| {
+            let n = &c.nodes()[i];
+            Node::new(n.cc, n.control_id, n.stop.clone(), n.next.and_then(remap))
+        })
+        .collect();
+    // The member 2 no longer forks: its `next` goes straight to cc 4.
+    let edited = c.with_graph(nodes, Vec::new()).unwrap();
+    let w = patch(
+        &base,
+        &ev,
+        std::slice::from_ref(&edited),
+        &PatchOptions::default(),
+    )
+    .unwrap();
+    assert!(!w.text.contains("<course-control id=\"3\""));
+    assert!(!w.text.contains("<course-control id=\"5\""));
+    assert!(!w.text.contains("variation"));
+    let (_, back) = read_ppen_with_variations(w.text.as_bytes()).unwrap();
+    assert!(back.courses.is_empty(), "no fork is left");
+}
+
+#[test]
+fn a_variation_course_without_a_base_course_is_added() {
+    let base = text("fork.ppen");
+    let (ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+    let c = &v.courses[0];
+    let made = VariationCourse::from_graph("Neu", c.nodes().to_vec(), c.splits().to_vec()).unwrap();
+    let both = [c.clone(), made];
+    let w = patch(&base, &ev, &both, &PatchOptions::default()).unwrap();
+    let (_, back) = read_back(&w.text);
+    assert_eq!(back.len(), 2);
+    let new = back.iter().find(|b| b.name == "Neu").unwrap();
+    assert_eq!(new.count(), c.count());
+    // The old course keeps its bytes: the new one only adds.
+    assert!(
+        w.text
+            .starts_with(&base[..base.find("</course-scribe-event>").unwrap().min(200)])
+    );
+}
+
+#[test]
+fn naming_a_plain_course_of_the_base_as_a_variation_course_is_refused() {
+    let base = text("fork.ppen");
+    let (mut ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+    ev.courses.clear();
+    let c = &v.courses[0];
+    let made =
+        VariationCourse::from_graph("Plain", c.nodes().to_vec(), c.splits().to_vec()).unwrap();
+    let r = patch(&base, &ev, &[made], &PatchOptions::default());
+    assert!(matches!(r, Err(PpenWriteError::Unsupported(_))), "{r:?}");
+}
+
+#[test]
+fn an_event_course_with_the_name_of_a_base_variation_course_is_still_refused() {
+    let base = text("fork.ppen");
+    let (mut ev, _) = read_ppen_with_variations(base.as_bytes()).unwrap();
+    ev.courses[0].name = "Gabel".into();
+    let r = write_ppen_patch(base.as_bytes(), &ev, &PatchOptions::default());
+    assert!(matches!(r, Err(PpenWriteError::Unsupported(_))), "{r:?}");
+}
+
+#[test]
+fn legs_and_circle_gaps_of_a_patched_variation_course_are_kept_or_changed() {
+    let base = text("fork.ppen");
+    let (ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+    let c = &v.courses[0];
+    let bend = freemapper_course::RawPoint {
+        x_mm: 3.0,
+        y_mm: 4.0,
+    };
+    let with = c
+        .clone()
+        .with_leg(3, 5, LegSpec::new(vec![bend], vec![(1.0, 2.0)]))
+        .unwrap();
+    let w = patch(
+        &base,
+        &ev,
+        std::slice::from_ref(&with),
+        &PatchOptions::default(),
+    )
+    .unwrap();
+    let (_, back) = read_back(&w.text);
+    assert_eq!(back[0].leg(3, 5).unwrap().bends, vec![bend]);
+    // Patching the result again with what it reads as gives the same bytes.
+    let (ev2, v2) = read_ppen_with_variations(w.text.as_bytes()).unwrap();
+    let again = patch(&w.text, &ev2, &v2.courses, &PatchOptions::default()).unwrap();
+    assert_eq!(again.text, w.text);
+}
+
+#[test]
+fn a_patch_changes_the_course_data_of_a_real_variation_course_and_nothing_else() {
+    for f in [
+        "ppen/variations.ppen",
+        "ppen/relay.ppen",
+        "ppen/gaffle.ppen",
+    ] {
+        let base = text(f);
+        let (ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+        let mut courses = v.courses.clone();
+        courses[0] = courses[0]
+            .clone()
+            .with_secondary_title(Some("Neuer Titel".into()))
+            .with_load(Some(77));
+        let w = patch(&base, &ev, &courses, &PatchOptions::default()).unwrap();
+        let (_, back) = read_back(&w.text);
+        assert_eq!(back[0].secondary_title(), Some("Neuer Titel"), "{f}");
+        assert_eq!(back[0].load(), Some(77), "{f}");
+        assert_eq!(back[0].nodes(), v.courses[0].nodes(), "{f}");
+        assert_eq!(back.len(), v.courses.len(), "{f}");
+        assert_ne!(w.text, base, "{f}");
+        // The other courses did not change.
+        for (a, b) in v.courses.iter().zip(&back).skip(1) {
+            assert_eq!(a, b, "{f}");
+        }
+    }
 }

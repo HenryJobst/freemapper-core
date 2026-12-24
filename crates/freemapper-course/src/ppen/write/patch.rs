@@ -15,10 +15,11 @@ use super::base::{Base, Object, Span, Store, base_text, parse_base};
 use super::extras::{self as extras_out, Attrs};
 use super::out::{Body, Child, Element, Style, escape_attr, escape_text, write_element};
 use super::{
-    AssignedIds, Frame, KeptObject, MAX_ID, Plan, PpenWriteError, Written, check_limits,
-    circle_gaps_element, control_element, course_control_element, course_element, courses_element,
-    directive_element, directive_symbols, exchange, leg_element, same_part, same_points,
-    same_ranges, special_element, wants_map_issue,
+    AssignedIds, Entry, Frame, KeptObject, MAX_ID, Plan, PpenWriteError, SplitOut, Written,
+    check_limits, check_variation_limits, circle_gaps_element, control_element,
+    course_control_element, course_control_element_split, course_data, course_element,
+    course_sequence, courses_element, directive_element, directive_symbols, exchange, leg_element,
+    same_part, same_points, same_ranges, special_element, wants_map_issue,
 };
 use crate::CourseError;
 use crate::extras::{ControlExtras, CustomSymbol, EventExtras, PpenExtras, StopExtras};
@@ -27,6 +28,7 @@ use crate::ppen::{
     DEFAULT_PRINT_SCALE, GapRules, MAX_GAP_SCALES, PControl, PKind, State, gap_key, read_ppen_full,
     read_ppen_styled, scale, special_read,
 };
+use crate::variation::{SplitKind, VariationCourse};
 use crate::xml::{drive, xml_err};
 
 /// What a patch does beyond writing the event into the base file.
@@ -113,6 +115,38 @@ pub fn write_ppen_patch_full(
     extras: &PpenExtras,
     options: &PatchOptions,
 ) -> Result<Written, PpenWriteError> {
+    write_ppen_patch_variations(base, event, &[], styles, extras, options)
+}
+
+/// Writes `event` and its variation courses into `base` like [`write_ppen_patch_full`]. A variation course
+/// (a course with forks and loops, see [`crate::variation`]) is matched to the course of the base file with
+/// its name, or, with [`PatchOptions::ids_from_base`], its id, and its course-control graph is rewritten from
+/// the given [`VariationCourse`]:
+///
+/// - A course-control whose `Node::cc` is one of the base course's keeps its id and, field by field, its
+///   bytes: the element is rewritten only where control, map exchange, flip, points, `next`, number
+///   location or the fork or loop it belongs to changed. Any other node gets a new id after the largest
+///   course-control id of the base file. A course-control of the base course that no node names is deleted.
+///   With the graph the reader read, the file comes back byte for byte.
+/// - The course data, the legs the course runs and the circle gaps of its stops are merged as for a plain
+///   course, and the rules for legs and circle gaps that other courses of the file share apply.
+/// - A variation course that no base course matches is added as a new course. A base variation course that
+///   no variation course names stays as it is, and so do the base courses that an event course does not
+///   name. A name that matches a plain course of the base file, or that an event course carries too, is
+///   refused.
+/// - The position of the course among the others follows its [`VariationCourse::index`] as for a new file;
+///   a matched course keeps its `order` while the sequence stays the base's.
+///
+/// The ids of the variation courses come back in [`AssignedIds::variation_courses`]. An event course that
+/// matches a variation course of the base file is still refused: pass the course as a variation course.
+pub fn write_ppen_patch_variations(
+    base: &[u8],
+    event: &RawEvent,
+    variations: &[VariationCourse],
+    styles: &SpecialStyles,
+    extras: &PpenExtras,
+    options: &PatchOptions,
+) -> Result<Written, PpenWriteError> {
     let text = base_text(base)?;
     let parsed = parse_base(text)?;
     // The extras of the file are read only when there is something to compare them with, so that a patch
@@ -126,9 +160,19 @@ pub fn write_ppen_patch_full(
     let mut st = State::default();
     drive(base, &mut st)?;
     check_limits(event)?;
+    check_variation_limits(event, variations)?;
     extras_out::check_extras(extras, event)?;
     let view = View::new(text, &parsed, &st, &reader, &reader_styles)?;
-    Patch::new(event, styles, extras, &base_extras, &view, options)?.write()
+    Patch::new(
+        event,
+        variations,
+        styles,
+        extras,
+        &base_extras,
+        &view,
+        options,
+    )?
+    .write()
 }
 
 fn mismatch() -> PpenWriteError {
@@ -263,6 +307,29 @@ impl<'a> View<'a> {
 
     fn object(&self, i: usize) -> &'a Object<'a> {
         &self.base.objects[i]
+    }
+
+    /// The course-control ids of base course `bi`: the first one, then what its `next` links, groups and
+    /// joins lead to, each once.
+    fn graph_ccs(&self, bi: usize) -> Vec<i64> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut todo: Vec<i64> = self.st.courses[bi].first.into_iter().collect();
+        while let Some(id) = todo.pop() {
+            let Some(cc) = self.st.ccs.get(&id) else {
+                continue;
+            };
+            if !seen.insert(id) {
+                continue;
+            }
+            out.push(id);
+            if let Some(s) = &cc.split {
+                todo.extend(s.members.iter().rev());
+                todo.extend(s.end);
+            }
+            todo.extend(cc.next);
+        }
+        out
     }
 
     fn course_label(&self, bi: usize) -> &str {
@@ -465,6 +532,8 @@ fn parts(
 struct Matches {
     controls: Vec<Option<usize>>,
     courses: Vec<Option<usize>>,
+    /// The base course of each variation course.
+    variations: Vec<Option<usize>>,
     specials: Vec<Option<usize>>,
     /// The event's ids are used: the caller says they come from the base file, and they agree with it
     /// wherever a code or name also matches.
@@ -473,6 +542,7 @@ struct Matches {
 
 fn match_objects(
     ev: &RawEvent,
+    variations: &[VariationCourse],
     v: &View<'_>,
     ids_from_base: bool,
 ) -> Result<Matches, PpenWriteError> {
@@ -507,6 +577,13 @@ fn match_objects(
         }
     }
     for c in &ev.courses {
+        if let (Some(id), Some(list)) = (c.id, by_name.get(c.name.as_str()))
+            && !list.iter().any(|&bi| st.courses[bi].id == i64::from(id))
+        {
+            trusted = false;
+        }
+    }
+    for c in variations {
         if let (Some(id), Some(list)) = (c.id, by_name.get(c.name.as_str()))
             && !list.iter().any(|&bi| st.courses[bi].id == i64::from(id))
         {
@@ -604,7 +681,47 @@ fn match_objects(
         {
             return Err(PpenWriteError::Unsupported(format!(
                 "course {} matches course {} of the base file, which has forks or loops (Purple Pen \
-                 variations); the patch does not rewrite those",
+                 variations); hand it to the patch as a variation course",
+                c.name,
+                v.course_label(bi)
+            )));
+        }
+    }
+
+    // Variation courses: by name, then by id.
+    let mut names: HashSet<&str> = ev.courses.iter().map(|c| c.name.as_str()).collect();
+    let mut matched = vec![None; variations.len()];
+    for c in variations {
+        if !names.insert(c.name.as_str()) {
+            return Err(PpenWriteError::Invalid(format!(
+                "two courses of the event are named {}",
+                c.name
+            )));
+        }
+    }
+    for (vi, c) in variations.iter().enumerate() {
+        if let Some(list) = by_name.get(c.name.as_str())
+            && let Some(&bi) = list.iter().find(|&&bi| !taken[bi])
+        {
+            take(vi, bi, &mut taken, &mut matched);
+        }
+    }
+    for (vi, c) in variations.iter().enumerate() {
+        if matched[vi].is_none()
+            && !by_name.contains_key(c.name.as_str())
+            && let Some(&bi) = given(c.id).and_then(|id| v.course_by_id.get(&id))
+            && !taken[bi]
+        {
+            take(vi, bi, &mut taken, &mut matched);
+        }
+    }
+    for (vi, c) in variations.iter().enumerate() {
+        if let Some(bi) = matched[vi]
+            && v.chains[bi].is_some()
+        {
+            return Err(PpenWriteError::Unsupported(format!(
+                "variation course {} matches course {} of the base file, which has no forks or loops; \
+                 the patch does not turn a plain course into a variation course",
                 c.name,
                 v.course_label(bi)
             )));
@@ -645,6 +762,7 @@ fn match_objects(
     Ok(Matches {
         controls,
         courses,
+        variations: matched,
         specials,
         trusted,
     })
@@ -1321,6 +1439,13 @@ enum Edit {
 
 struct Patch<'a> {
     ev: &'a RawEvent,
+    variations: &'a [VariationCourse],
+    /// The course data of each variation course as a course without stops.
+    var_data: Vec<Course<RawPoint>>,
+    /// Per variation course: the ids of its course-controls by node.
+    var_cc_ids: Vec<Vec<u32>>,
+    /// Per variation course: its `order`, and whether that is the base value.
+    var_orders: Vec<(usize, bool)>,
     styles: &'a SpecialStyles,
     /// What the model leaves out, and what the base file has of it.
     extras: &'a PpenExtras,
@@ -1363,6 +1488,7 @@ struct Patch<'a> {
 impl<'a> Patch<'a> {
     fn new(
         ev: &'a RawEvent,
+        variations: &'a [VariationCourse],
         styles: &'a SpecialStyles,
         extras: &'a PpenExtras,
         base_extras: &'a PpenExtras,
@@ -1371,7 +1497,7 @@ impl<'a> Patch<'a> {
     ) -> Result<Patch<'a>, PpenWriteError> {
         let st = v.st;
         let delete = &options.delete;
-        let m = match_objects(ev, v, options.ids_from_base)?;
+        let m = match_objects(ev, variations, v, options.ids_from_base)?;
         let given = |ids: Vec<Option<u32>>| -> Vec<Option<u32>> {
             ids.into_iter().map(|i| i.filter(|_| m.trusted)).collect()
         };
@@ -1387,15 +1513,7 @@ impl<'a> Patch<'a> {
                 &base_ids(&v.control_objs),
                 "control",
             )?,
-            courses: patch_ids(
-                &given(ev.courses.iter().map(|c| c.id).collect()),
-                &m.courses
-                    .iter()
-                    .map(|b| b.map(|b| st.courses[b].id))
-                    .collect::<Vec<_>>(),
-                &base_ids(&v.course_objs),
-                "course",
-            )?,
+            courses: Vec::new(),
             variation_courses: Vec::new(),
             specials: patch_ids(
                 &given(ev.specials.iter().map(Special::id).collect()),
@@ -1408,8 +1526,33 @@ impl<'a> Patch<'a> {
             )?,
         };
 
+        let mut ids = ids;
+        ids.courses = patch_ids(
+            &given(
+                ev.courses
+                    .iter()
+                    .map(|c| c.id)
+                    .chain(variations.iter().map(|c| c.id))
+                    .collect(),
+            ),
+            &m.courses
+                .iter()
+                .chain(&m.variations)
+                .map(|b| b.map(|b| st.courses[b].id))
+                .collect::<Vec<_>>(),
+            &base_ids(&v.course_objs),
+            "course",
+        )?;
+        ids.variation_courses = ids.courses.split_off(ev.courses.len());
+
         // Deleted courses first: the course lists of special objects must not name them.
-        let matched_courses: HashSet<usize> = m.courses.iter().flatten().copied().collect();
+        let matched_courses: HashSet<usize> = m
+            .courses
+            .iter()
+            .chain(&m.variations)
+            .flatten()
+            .copied()
+            .collect();
         let mut deleted_courses = HashSet::new();
         for &id in &delete.courses {
             let &bi = v.course_by_id.get(&i64::from(id)).ok_or_else(|| {
@@ -1468,7 +1611,7 @@ impl<'a> Patch<'a> {
             .collect();
         let plan = Plan::new(
             ev,
-            &[],
+            variations,
             Frame {
                 ids,
                 map_scale: st.map_scale,
@@ -1503,19 +1646,40 @@ impl<'a> Patch<'a> {
         for &bi in &deleted_courses {
             deleted_ccs.extend(v.chains[bi].iter().flatten());
         }
+        // A variation course keeps the course-control of a node that names one of its base course.
+        let mut var_cc_ids = Vec::with_capacity(variations.len());
+        let mut var_base_ccs: Vec<i64> = Vec::new();
+        for (vi, c) in variations.iter().enumerate() {
+            let base: Vec<i64> = m.variations[vi]
+                .map(|bi| v.graph_ccs(bi))
+                .unwrap_or_default();
+            let mut kept = HashSet::new();
+            let mut ids = Vec::with_capacity(c.nodes().len());
+            for node in c.nodes() {
+                ids.push(if base.contains(&node.cc) && kept.insert(node.cc) {
+                    u32::try_from(node.cc).unwrap_or(0)
+                } else {
+                    next_cc.take()?
+                });
+            }
+            deleted_ccs.extend(base.iter().filter(|id| !kept.contains(id)));
+            var_base_ccs.extend(&base);
+            var_cc_ids.push(ids);
+        }
 
         // Controls the output still visits: the event's stops, and the course-controls left as they are.
         let mut rewritten: HashSet<i64> = deleted_ccs.iter().copied().collect();
         for bi in m.courses.iter().flatten() {
             rewritten.extend(v.chains[*bi].iter().flatten());
         }
+        rewritten.extend(&var_base_ccs);
         let mut visited: HashSet<i64> = st
             .ccs
             .iter()
             .filter(|(id, _)| !rewritten.contains(id))
             .map(|(_, cc)| cc.control)
             .collect();
-        for stops in &plan.stop_controls {
+        for stops in plan.stop_controls.iter().chain(&plan.var_controls) {
             visited.extend(stops.iter().map(|&ci| i64::from(plan.ids.controls[ci])));
         }
         let matched_controls: HashSet<usize> = m.controls.iter().flatten().copied().collect();
@@ -1560,10 +1724,18 @@ impl<'a> Patch<'a> {
             let o = st.courses[bi].order;
             (if o <= 0 { i64::MAX } else { o }, bi)
         };
+        let sequence = course_sequence(ev.courses.len(), variations);
+        let seq_matches: Vec<Option<usize>> = sequence
+            .iter()
+            .map(|e| match *e {
+                Entry::Course(i) => m.courses[i],
+                Entry::Variation(i) => m.variations[i],
+            })
+            .collect();
         let mut last = None;
         let mut new_seen = false;
         let mut in_order = true;
-        for b in &m.courses {
+        for b in &seq_matches {
             match b {
                 Some(bi) => {
                     let r = base_rank(*bi);
@@ -1573,12 +1745,12 @@ impl<'a> Patch<'a> {
                 None => new_seen = true,
             }
         }
-        let mut orders = Vec::with_capacity(ev.courses.len());
+        let mut seq_orders = Vec::with_capacity(sequence.len());
         let mut kept_orders = HashMap::new();
         if in_order {
             let mut next = st.courses.iter().map(|c| c.order).max().unwrap_or(0).max(0);
-            for b in &m.courses {
-                orders.push(match b {
+            for b in &seq_matches {
+                seq_orders.push(match b {
                     Some(bi) => (usize::try_from(st.courses[*bi].order).unwrap_or(0), true),
                     None => {
                         // Purple Pen keeps the order as an `int`.
@@ -1597,9 +1769,9 @@ impl<'a> Patch<'a> {
             }
         } else {
             let mut n = 0usize;
-            for b in &m.courses {
+            for b in &seq_matches {
                 n += 1;
-                orders.push((n, b.is_some_and(|bi| st.courses[bi].order == n as i64)));
+                seq_orders.push((n, b.is_some_and(|bi| st.courses[bi].order == n as i64)));
             }
             let mut kept = kept_courses.clone();
             kept.sort_by_key(|&bi| base_rank(bi));
@@ -1608,6 +1780,14 @@ impl<'a> Patch<'a> {
                 if st.courses[bi].order != n as i64 {
                     kept_orders.insert(bi, n);
                 }
+            }
+        }
+        let mut orders = vec![(0, false); ev.courses.len()];
+        let mut var_orders = vec![(0, false); variations.len()];
+        for (e, o) in sequence.iter().zip(seq_orders) {
+            match *e {
+                Entry::Course(i) => orders[i] = o,
+                Entry::Variation(i) => var_orders[i] = o,
             }
         }
 
@@ -1663,7 +1843,12 @@ impl<'a> Patch<'a> {
             .description_standard
             .clone()
             .unwrap_or_else(|| v.standard.clone());
+        let var_data = variations.iter().map(course_data).collect();
         Ok(Patch {
+            variations,
+            var_data,
+            var_cc_ids,
+            var_orders,
             styles,
             extras,
             base_extras,
@@ -1861,6 +2046,13 @@ impl<'a> Patch<'a> {
             keys.insert(s.round() as i64);
         }
         for c in &self.ev.courses {
+            keys.insert(
+                c.print_scale_hint
+                    .map_or(DEFAULT_PRINT_SCALE, f64::from)
+                    .round() as i64,
+            );
+        }
+        for c in self.variations {
             keys.insert(
                 c.print_scale_hint
                     .map_or(DEFAULT_PRINT_SCALE, f64::from)
@@ -2083,116 +2275,19 @@ impl<'a> Patch<'a> {
             let id = self.plan.ids.courses[ei];
             let first = self.cc_ids[ei].first().copied();
             let (order, same_order) = self.orders[ei];
-            let Some(bi) = self.m.courses[ei] else {
-                let e = course_element(ec, id, order, first)?;
-                self.insert(Store::Course, &e)?;
-                self.course_controls(ei, &[])?;
-                continue;
-            };
-            let pc = &v.st.courses[bi];
-            let same_kind = pc.kind == ec.kind;
-            let same_name = pc.name == ec.name;
-            let same_title = pc.secondary_title == ec.secondary_title;
-            let same_first_id = pc.first == first.map(i64::from);
-            // The number counts only where the course has a first control.
-            let same_number = first.is_none() || pc.first_number == ec.first_control_number;
-            let same_first = same_first_id && same_number;
-            let same_load = pc.load == ec.load;
-            let same_hide = pc.hide_from_reports == ec.hide_from_reports;
-            // A normal course's column means nothing and writes nothing, so a difference there rewrites the same text.
-            let same_score_column = pc.score_column == ec.score_column;
-            // Without `options/@print-scale` (or a hint) the scale is Purple Pen's default.
-            let default_scale = DEFAULT_PRINT_SCALE as u32;
-            let same_scale = pc.print_scale.map_or(Some(default_scale), scale)
-                == Some(ec.print_scale_hint.unwrap_or(default_scale));
-            let same_climb = f32o(pc.climb) == f32o(ec.climb_m);
-            let same_length = f32o(pc.length) == f32o(ec.length_m);
-            let obj = v.course_objs[bi];
-            // A base `<options>` without `description-kind` (as the 0.4.0 writer wrote it) does not load in
-            // Purple Pen, so it is repaired even when nothing else changed.
-            let repair = options_lack_description_kind(v.text, v.object(obj))?;
-            let same_options = same_scale
-                && same_climb
-                && same_length
-                && same_load
-                && same_hide
-                && same_score_column
-                && !repair;
-            if !(same_kind && same_name && same_title && same_first && same_order && same_options) {
-                let full = course_element(ec, id, order, first)?;
-                let mut m = Merge::object(v.text, v.object(obj));
-                m.attr("id", true, None);
-                m.attr("kind", same_kind, attr_of(&full, "kind"));
-                m.attr("order", same_order, attr_of(&full, "order"));
-                let mut kids = Kids::of(full);
-                // The name is merged like `first` and `options`: its attributes (`hide-variations-on-map`)
-                // stay.
-                let new_name = kids.take("name");
-                match (same_name, m.find_kid("name")) {
-                    (true, _) => m.kids(&["name"], true, Vec::new()),
-                    (false, Some(i)) => {
-                        let t = with_text(v.text, &m.base_kids[i].0, "name", &ec.name)?;
-                        m.replace_kid(i, t);
-                    }
-                    (false, None) => m.kids(&["name"], false, new_name),
-                }
-                m.kids(
-                    &["secondary-title"],
-                    same_title,
-                    kids.take("secondary-title"),
-                );
-                let new_first = kids.take("first");
-                match (same_first, m.find_kid("first"), first) {
-                    (true, _, _) => m.kids(&["first"], true, Vec::new()),
-                    (false, Some(i), Some(f)) => {
-                        let mut s = Merge::sub(v.text, &m.base_kids[i].0)?;
-                        s.attr("course-control", same_first_id, Some(f.to_string()));
-                        s.attr(
-                            "control-number",
-                            same_number,
-                            attr_of(&new_first[0], "control-number"),
-                        );
-                        if let Some(t) = s.finish("first", 2, self.style) {
-                            m.replace_kid(i, t);
-                        }
-                    }
-                    (false, Some(i), None) => m.drop_kid(i),
-                    (false, None, _) => m.kids(&["first"], false, new_first),
-                }
-                let new_options = kids.take("options");
-                match (same_options, m.find_kid("options")) {
-                    (true, _) => m.kids(&["options"], true, Vec::new()),
-                    (false, Some(i)) => {
-                        let built = new_options.first();
-                        let get = |name: &str| built.and_then(|e| attr_of(e, name));
-                        let mut s = Merge::sub(v.text, &m.base_kids[i].0)?;
-                        // `print-scale` is required: never dropped, and added where the base lacks it.
-                        let has_scale = s.base_attrs.iter().any(|(k, _)| *k == "print-scale");
-                        let print_scale = ec.print_scale_hint.unwrap_or(default_scale).to_string();
-                        s.attr("print-scale", same_scale && has_scale, Some(print_scale));
-                        s.attr("climb", same_climb, get("climb"));
-                        s.attr("load", same_load, get("load"));
-                        s.attr("course-length", same_length, get("course-length"));
-                        s.attr("hide-from-reports", same_hide, get("hide-from-reports"));
-                        s.attr("score-column", same_score_column, get("score-column"));
-                        // `description-kind` is required as well: the base's value stays, and one is
-                        // added where the base lacks it (Purple Pen reads an empty value as missing).
-                        let has_kind = s
-                            .base_attrs
-                            .iter()
-                            .any(|(k, v)| *k == "description-kind" && !v.is_empty());
-                        s.attr("description-kind", has_kind, get("description-kind"));
-                        if let Some(t) = s.finish("options", 2, self.style) {
-                            m.replace_kid(i, t);
-                        }
-                    }
-                    (false, None) => m.kids(&["options"], false, new_options),
-                }
-                let merged = m.finish(Store::Course.element(), 1, self.style);
-                self.replace(obj, merged)?;
-            }
-            let chain = v.chains[bi].as_deref().unwrap_or(&[]);
+            let base = self.m.courses[ei];
+            self.course(ec, (id, first, order, same_order), base)?;
+            let chain = base.and_then(|bi| v.chains[bi].as_deref()).unwrap_or(&[]);
             self.course_controls(ei, chain)?;
+        }
+        for vi in 0..self.variations.len() {
+            let ec = self.var_data[vi].clone();
+            let id = self.plan.ids.variation_courses[vi];
+            let first = self.var_cc_ids[vi].first().copied();
+            let (order, same_order) = self.var_orders[vi];
+            let base = self.m.variations[vi];
+            self.course(&ec, (id, first, order, same_order), base)?;
+            self.variation_controls(vi, base)?;
         }
         for (&bi, &order) in &self.kept_orders.clone() {
             let obj = v.course_objs[bi];
@@ -2208,6 +2303,124 @@ impl<'a> Patch<'a> {
             if let Some(&obj) = v.cc_objs.get(&id) {
                 self.edit(obj, Edit::Drop)?;
             }
+        }
+        Ok(())
+    }
+
+    /// The `<course>` element of `ec` (id, first course-control, order, whether the order is the base's), merged
+    /// into base course `base` or new.
+    fn course(
+        &mut self,
+        ec: &Course<RawPoint>,
+        (id, first, order, same_order): (u32, Option<u32>, usize, bool),
+        base: Option<usize>,
+    ) -> Result<(), PpenWriteError> {
+        let v = self.v;
+        let Some(bi) = base else {
+            let e = course_element(ec, id, order, first)?;
+            return self.insert(Store::Course, &e);
+        };
+        let pc = &v.st.courses[bi];
+        let same_kind = pc.kind == ec.kind;
+        let same_name = pc.name == ec.name;
+        let same_title = pc.secondary_title == ec.secondary_title;
+        let same_first_id = pc.first == first.map(i64::from);
+        // The number counts only where the course has a first control.
+        let same_number = first.is_none() || pc.first_number == ec.first_control_number;
+        let same_first = same_first_id && same_number;
+        let same_load = pc.load == ec.load;
+        let same_hide = pc.hide_from_reports == ec.hide_from_reports;
+        // A normal course's column means nothing and writes nothing, so a difference there rewrites the same text.
+        let same_score_column = pc.score_column == ec.score_column;
+        // Without `options/@print-scale` (or a hint) the scale is Purple Pen's default.
+        let default_scale = DEFAULT_PRINT_SCALE as u32;
+        let same_scale = pc.print_scale.map_or(Some(default_scale), scale)
+            == Some(ec.print_scale_hint.unwrap_or(default_scale));
+        let same_climb = f32o(pc.climb) == f32o(ec.climb_m);
+        let same_length = f32o(pc.length) == f32o(ec.length_m);
+        let obj = v.course_objs[bi];
+        // A base `<options>` without `description-kind` (as the 0.4.0 writer wrote it) does not load in
+        // Purple Pen, so it is repaired even when nothing else changed.
+        let repair = options_lack_description_kind(v.text, v.object(obj))?;
+        let same_options = same_scale
+            && same_climb
+            && same_length
+            && same_load
+            && same_hide
+            && same_score_column
+            && !repair;
+        if !(same_kind && same_name && same_title && same_first && same_order && same_options) {
+            let full = course_element(ec, id, order, first)?;
+            let mut m = Merge::object(v.text, v.object(obj));
+            m.attr("id", true, None);
+            m.attr("kind", same_kind, attr_of(&full, "kind"));
+            m.attr("order", same_order, attr_of(&full, "order"));
+            let mut kids = Kids::of(full);
+            // The name is merged like `first` and `options`: its attributes (`hide-variations-on-map`)
+            // stay.
+            let new_name = kids.take("name");
+            match (same_name, m.find_kid("name")) {
+                (true, _) => m.kids(&["name"], true, Vec::new()),
+                (false, Some(i)) => {
+                    let t = with_text(v.text, &m.base_kids[i].0, "name", &ec.name)?;
+                    m.replace_kid(i, t);
+                }
+                (false, None) => m.kids(&["name"], false, new_name),
+            }
+            m.kids(
+                &["secondary-title"],
+                same_title,
+                kids.take("secondary-title"),
+            );
+            let new_first = kids.take("first");
+            match (same_first, m.find_kid("first"), first) {
+                (true, _, _) => m.kids(&["first"], true, Vec::new()),
+                (false, Some(i), Some(f)) => {
+                    let mut s = Merge::sub(v.text, &m.base_kids[i].0)?;
+                    s.attr("course-control", same_first_id, Some(f.to_string()));
+                    s.attr(
+                        "control-number",
+                        same_number,
+                        attr_of(&new_first[0], "control-number"),
+                    );
+                    if let Some(t) = s.finish("first", 2, self.style) {
+                        m.replace_kid(i, t);
+                    }
+                }
+                (false, Some(i), None) => m.drop_kid(i),
+                (false, None, _) => m.kids(&["first"], false, new_first),
+            }
+            let new_options = kids.take("options");
+            match (same_options, m.find_kid("options")) {
+                (true, _) => m.kids(&["options"], true, Vec::new()),
+                (false, Some(i)) => {
+                    let built = new_options.first();
+                    let get = |name: &str| built.and_then(|e| attr_of(e, name));
+                    let mut s = Merge::sub(v.text, &m.base_kids[i].0)?;
+                    // `print-scale` is required: never dropped, and added where the base lacks it.
+                    let has_scale = s.base_attrs.iter().any(|(k, _)| *k == "print-scale");
+                    let print_scale = ec.print_scale_hint.unwrap_or(default_scale).to_string();
+                    s.attr("print-scale", same_scale && has_scale, Some(print_scale));
+                    s.attr("climb", same_climb, get("climb"));
+                    s.attr("load", same_load, get("load"));
+                    s.attr("course-length", same_length, get("course-length"));
+                    s.attr("hide-from-reports", same_hide, get("hide-from-reports"));
+                    s.attr("score-column", same_score_column, get("score-column"));
+                    // `description-kind` is required as well: the base's value stays, and one is
+                    // added where the base lacks it (Purple Pen reads an empty value as missing).
+                    let has_kind = s
+                        .base_attrs
+                        .iter()
+                        .any(|(k, v)| *k == "description-kind" && !v.is_empty());
+                    s.attr("description-kind", has_kind, get("description-kind"));
+                    if let Some(t) = s.finish("options", 2, self.style) {
+                        m.replace_kid(i, t);
+                    }
+                }
+                (false, None) => m.kids(&["options"], false, new_options),
+            }
+            let merged = m.finish(Store::Course.element(), 1, self.style);
+            self.replace(obj, merged)?;
         }
         Ok(())
     }
@@ -2279,6 +2492,110 @@ impl<'a> Patch<'a> {
                 &["description-text-line"],
                 same_lines,
                 kids.take("description-text-line"),
+            );
+            let merged = m.finish(Store::CourseControl.element(), 1, self.style);
+            self.replace(obj, merged)?;
+        }
+        Ok(())
+    }
+
+    /// The course-controls of variation course `vi`; `base` is its course in the base file. A node that names a
+    /// course-control of the base course keeps it and is merged; every other node is new.
+    fn variation_controls(&mut self, vi: usize, base: Option<usize>) -> Result<(), PpenWriteError> {
+        let v = self.v;
+        let course: &'a VariationCourse = &self.variations[vi];
+        let base_ids: HashSet<i64> = base
+            .map(|bi| v.graph_ccs(bi))
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let ids = self.var_cc_ids[vi].clone();
+        for (ni, node) in course.nodes().iter().enumerate() {
+            let ci = self.plan.var_controls[vi][ni];
+            let control = self.plan.ids.controls[ci];
+            let exchange = exchange(&node.stop, &self.ev.controls[ci]);
+            let id = ids[ni];
+            let next = node.next.map(|n| ids[n]);
+            let split = node.split.map(|si| {
+                let s = &course.splits()[si];
+                SplitOut {
+                    kind: s.kind,
+                    end: ids[s.end],
+                    members: s.members.iter().map(|&m| ids[m]).collect(),
+                }
+            });
+            let full = course_control_element_split(
+                id,
+                control,
+                &node.stop,
+                exchange,
+                next,
+                None,
+                split.as_ref(),
+            )?;
+            let bid = i64::from(id);
+            let (Some(pcc), Some(&obj)) = (
+                v.st.ccs.get(&bid).filter(|_| base_ids.contains(&bid)),
+                v.cc_objs.get(&bid),
+            ) else {
+                self.insert(Store::CourseControl, &full)?;
+                continue;
+            };
+            let same_control = pcc.control == i64::from(control);
+            let same_exchange = pcc.map_exchange == exchange;
+            let same_flip = (pcc.map_flip && pcc.map_exchange) == node.stop.map_flip;
+            let same_points = pcc.points == node.stop.points;
+            let same_next = pcc.next == next.map(i64::from);
+            let same_number = pcc.number_at.map(|o| (bits(o.dx_mm), bits(o.dy_mm)))
+                == node
+                    .stop
+                    .number_text_at
+                    .map(|o| (bits(o.dx_mm), bits(o.dy_mm)));
+            let same_split = match (&pcc.split, &split) {
+                (None, None) => true,
+                (Some(b), Some(n)) => {
+                    b.kind.as_deref()
+                        == Some(match n.kind {
+                            SplitKind::Fork => "fork",
+                            SplitKind::Loop => "loop",
+                        })
+                        && b.end == Some(i64::from(n.end))
+                        && b.members
+                            .iter()
+                            .copied()
+                            .eq(n.members.iter().map(|m| i64::from(*m)))
+                }
+                _ => false,
+            };
+            if same_control
+                && same_exchange
+                && same_flip
+                && same_points
+                && same_next
+                && same_number
+                && same_split
+            {
+                continue;
+            }
+            let mut m = Merge::object(v.text, v.object(obj));
+            m.attr("id", true, None);
+            m.attr("control", same_control, attr_of(&full, "control"));
+            m.attr("variation", same_split, attr_of(&full, "variation"));
+            m.attr("variation-end", same_split, attr_of(&full, "variation-end"));
+            m.attr(
+                "map-exchange",
+                same_exchange,
+                attr_of(&full, "map-exchange"),
+            );
+            m.attr("map-flip", same_flip, attr_of(&full, "map-flip"));
+            m.attr("points", same_points, attr_of(&full, "points"));
+            let mut kids = Kids::of(full);
+            m.kids(&["next"], same_next, kids.take("next"));
+            m.kids(&["variation"], same_split, kids.take("variation"));
+            m.kids(
+                &["number-location"],
+                same_number,
+                kids.take("number-location"),
             );
             let merged = m.finish(Store::CourseControl.element(), 1, self.style);
             self.replace(obj, merged)?;

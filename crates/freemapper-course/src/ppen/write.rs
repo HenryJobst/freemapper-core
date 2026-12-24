@@ -36,6 +36,7 @@ mod patch;
 
 pub use patch::{
     Deletions, PatchOptions, write_ppen_patch, write_ppen_patch_full, write_ppen_patch_styled,
+    write_ppen_patch_variations,
 };
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -960,6 +961,16 @@ impl<'a> Plan<'a> {
                     if !pairs.iter().any(|(p, _)| *p == at) {
                         pairs.push((at, ids));
                     }
+                }
+            }
+            // The legs the file gave data for count too, between any two controls of the course.
+            let mut keys: Vec<(i64, i64)> = v.legs().map(|(k, _)| k).collect();
+            keys.sort_unstable();
+            for (ida, idb) in keys {
+                if let (Some(&a), Some(&b)) = (by_id.get(&ida), by_id.get(&idb))
+                    && !pairs.iter().any(|(p, _)| *p == (a, b))
+                {
+                    pairs.push(((a, b), (ida, idb)));
                 }
             }
             for ((a, b), (ida, idb)) in pairs {
