@@ -7,6 +7,15 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-course`: `read_ppen_descriptions` liest die Texte der Postenbeschreibung aus einer `.ppen`: die Darstellung je Bahn (Symbole, Text oder beides), eigene Texte und Textzeilen der Posten, Textzeilen einzelner Besuche und eigene Symboltexte. `VariationCourse::visits` nennt zu jedem Posten einer Variante den Besuch, zu dem diese Zeilen gehören (ADR 0065).
+- `freemapper-course`: `description_symbols::control_text` und `directive_text` bilden aus den Symbolen einen Satz auf Deutsch oder Englisch, nach den Regeln von Purple Pen und mit den eigenen Symboltexten der Datei. `custom_symbol_text` liefert den Text für die Legende (ADR 0065).
+
+### Behoben
+
+- `freemapper-course`: Eigene Symboltexte in der alten Form einer `.ppen` behalten bei Symbolen der Spalte E (8.x) den Bezug zum Objekt: Der Leser ergänzt den Platzhalter `{0}`, wie Purple Pen es tut (ADR 0065).
+
 ## [0.52.0] - 2026-12-24
 
 ### Hinzugefügt

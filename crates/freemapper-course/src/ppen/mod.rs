@@ -66,6 +66,7 @@ use std::collections::{HashMap, HashSet};
 use quick_xml::events::BytesStart;
 
 use super::CourseError;
+use super::description_texts::{ControlTexts, DescriptionKind, DescriptionTexts};
 use super::extras::{
     Appearance, ControlExtras, CustomSymbol, EventExtras, MAX_EXTRA_TEXT_CHARS, MAX_PUNCH_SIZE,
     MAX_SYMBOL_TEXTS, MapIssueAt, PpenExtras, PunchCard, PunchPattern, PurpleBlend, StopExtras,
@@ -106,6 +107,7 @@ pub fn read_ppen_styled(bytes: &[u8]) -> Result<(RawEvent, SpecialStyles), Cours
 pub fn read_ppen_full(bytes: &[u8]) -> Result<(RawEvent, SpecialStyles, PpenExtras), CourseError> {
     let mut state = State {
         keep_extras: true,
+        keep_texts: true,
         ..State::default()
     };
     drive(bytes, &mut state)?;
@@ -138,6 +140,20 @@ pub fn read_ppen_with_appearance(
     state
         .finish_styled()
         .map(|(event, _, styles)| (event, styles, appearance))
+}
+
+/// Reads the texts of the control descriptions of a `.ppen` ([`DescriptionTexts`]). A text longer than
+/// [`MAX_EXTRA_TEXT_CHARS`], more than [`MAX_SYMBOL_TEXTS`] symbol texts and an unusable attribute of a symbol text
+/// (`show-key`, `plural`, a name that is too long) are errors that name it, although
+/// [`read_ppen_styled`] reads such a file: a caller prints the courses without their texts then. Punch patterns
+/// and the look of the course are not looked at.
+pub fn read_ppen_descriptions(bytes: &[u8]) -> Result<DescriptionTexts, CourseError> {
+    let mut state = State {
+        keep_texts: true,
+        ..State::default()
+    };
+    drive(bytes, &mut state)?;
+    state.finish_texts()
 }
 
 /// Parses the bytes of a Purple Pen `.ppen` file, and keeps the courses with forks and loops that
@@ -365,6 +381,7 @@ struct PCourse {
     hide_from_reports: bool,
     first_number: u32,
     score_column: ScoreColumn,
+    description_kind: DescriptionKind,
 }
 
 /// The value of `options/@score-column`, read as Purple Pen does (`ReadScoreColumnAttribute`): `A`, `B`, `H` or
@@ -546,6 +563,8 @@ struct State {
     special: Option<PSpecial>,
     /// The caller wants [`PpenExtras`] (`read_ppen_full`); the other readers skip all of it.
     keep_extras: bool,
+    /// The caller wants the texts of the description (`read_ppen_full`, `read_ppen_descriptions`).
+    keep_texts: bool,
     /// The `course-appearance` read for `read_ppen_with_appearance`; `None` when the caller does not want it.
     appearance: Option<Result<Option<Appearance>, CourseError>>,
     /// The event-level extras read so far.
@@ -936,7 +955,7 @@ impl Handler for State {
         };
         let text = std::mem::take(&mut self.text);
         if known {
-            if self.keep_extras {
+            if self.keep_extras || self.keep_texts {
                 self.raw.clone_from(&text);
             }
             self.close(&name, text.trim())?;
@@ -1153,6 +1172,7 @@ impl State {
             hide_from_reports: false,
             first_number: 1,
             score_column: ScoreColumn::A,
+            description_kind: DescriptionKind::Symbols,
         });
         Ok(())
     }
@@ -1165,6 +1185,12 @@ impl State {
         let load = int(e, "load", "options")?.and_then(|n| u32::try_from(n).ok());
         let hide = boolean(e, "hide-from-reports", "options")?;
         let score_column = score_column(attr(e, "score-column")?.as_deref());
+        // Purple Pen refuses any other value; a course must not fail over it here.
+        let description_kind = match attr(e, "description-kind")?.as_deref().map(str::trim) {
+            Some("text") => DescriptionKind::Text,
+            Some("symbols-and-text") => DescriptionKind::SymbolsAndText,
+            _ => DescriptionKind::Symbols,
+        };
         if let Some(c) = self.course.as_mut() {
             if c.kind == CourseKind::Score {
                 c.score_column = score_column;
@@ -1174,6 +1200,7 @@ impl State {
             c.length = length;
             c.load = load;
             c.hide_from_reports = hide;
+            c.description_kind = description_kind;
         }
         Ok(())
     }
@@ -1257,10 +1284,10 @@ impl State {
                     top_to_bottom: opt_bool(e, "top-to-bottom", "punch-card")?,
                 });
             }
-            ("event", "custom-symbol-text") if self.keep_extras => self.open_symbol(e)?,
-            ("custom-symbol-text", "text") if self.keep_extras => self.open_symbol_text(e)?,
+            ("event", "custom-symbol-text") if self.keep_texts => self.open_symbol(e)?,
+            ("custom-symbol-text", "text") if self.keep_texts => self.open_symbol_text(e)?,
             ("control", "punch-pattern") if self.keep_extras => self.open_punch_pattern(e)?,
-            ("control" | "course-control", "description-text-line") if self.keep_extras => {
+            ("control" | "course-control", "description-text-line") if self.keep_texts => {
                 self.line_before = match attr(e, "location")?.as_deref().map(str::trim) {
                     Some("before") => Some(true),
                     Some("after") => Some(false),
@@ -1548,24 +1575,29 @@ impl State {
                     }
                 }
             }
-            ("custom-symbol-text", "text") if self.keep_extras => {
+            ("custom-symbol-text", "text") if self.keep_texts => {
                 let t = extra_text(&self.raw, "symbol text")?;
                 if let (Some(mut st), Some(sym)) = (self.symbol_text.take(), self.symbol.as_mut()) {
                     st.text = t;
                     sym.texts.push(st);
                 }
             }
-            ("event", "custom-symbol-text") if self.keep_extras => {
+            ("event", "custom-symbol-text") if self.keep_texts => {
                 if let Some(mut sym) = self.symbol.take() {
-                    // An older file has the text right inside the element, in English.
+                    // An older file has the text right inside the element, in English. The one of a look (8.x) has
+                    // no placeholder for the feature, so it gets one, as in Purple Pen.
                     if sym.texts.is_empty() && !text.is_empty() {
+                        let mut own = extra_text(text, "symbol text")?;
+                        if sym.iof_ref.starts_with("8.") {
+                            own.push_str(" {0}");
+                        }
                         sym.texts.push(SymbolText {
                             lang: "en".into(),
                             plural: false,
                             gender: String::new(),
                             case: String::new(),
                             modified_case: String::new(),
-                            text: extra_text(text, "symbol text")?,
+                            text: own,
                         });
                     }
                     self.extras
@@ -1597,13 +1629,13 @@ impl State {
                     });
                 }
             }
-            ("control", "description-text") if self.keep_extras => {
+            ("control", "description-text") if self.keep_texts => {
                 let t = extra_text(&self.raw, "description text")?;
                 if let Some(c) = self.control.as_mut() {
                     c.extras.description_text = Some(t);
                 }
             }
-            ("control", "description-text-line") if self.keep_extras => {
+            ("control", "description-text-line") if self.keep_texts => {
                 let t = extra_text(&self.raw, "description text line")?;
                 if let (Some(before), Some(c)) = (self.line_before.take(), self.control.as_mut()) {
                     if before {
@@ -1613,7 +1645,7 @@ impl State {
                     }
                 }
             }
-            ("course-control", "description-text-line") if self.keep_extras => {
+            ("course-control", "description-text-line") if self.keep_texts => {
                 let t = extra_text(&self.raw, "description text line")?;
                 if let (Some(before), Some((_, c))) = (self.line_before.take(), self.cc.as_mut()) {
                     if before {
@@ -1763,23 +1795,8 @@ impl State {
             .map(|(event, variations, styles, _)| (event, variations, styles))
     }
 
-    fn finish_full(
-        mut self,
-    ) -> Result<(RawEvent, Variations, SpecialStyles, PpenExtras), CourseError> {
-        if !self.stack.is_empty() || !self.seen_root {
-            return Err(CourseError::Xml("unexpected end of file".into()));
-        }
-        let rules = self.gap_rules();
-        if let Some(c) = self.controls.iter().find(|c| c.gaps.len() > MAX_GAP_SCALES) {
-            return Err(CourseError::Limit(format!(
-                "circle gaps for more than {MAX_GAP_SCALES} scales at control id {}",
-                c.id
-            )));
-        }
-        let mut budget = MAX_TOTAL_POINTS;
-        let standard = self.standard.clone().unwrap_or_else(|| "2004".into());
-
-        // Codes: a normal control's own code, else the code Purple Pen's IOF XML export gives it.
+    /// The code of every control: a normal control's own code, else the code Purple Pen's IOF XML export gives it.
+    fn codes(&self) -> Result<Vec<String>, CourseError> {
         let mut used: HashSet<String> = HashSet::new();
         for c in &self.controls {
             if c.kind == PKind::Normal
@@ -1821,6 +1838,76 @@ impl State {
             };
             codes.push(code);
         }
+        Ok(codes)
+    }
+
+    /// The texts of the descriptions. Call it on a file the other readers accept: it checks the chains only as
+    /// far as it walks them, and a chain that breaks off or runs in a loop ends there.
+    fn finish_texts(mut self) -> Result<DescriptionTexts, CourseError> {
+        if !self.stack.is_empty() || !self.seen_root {
+            return Err(CourseError::Xml("unexpected end of file".into()));
+        }
+        let mut out = DescriptionTexts {
+            symbols: self.extras.symbol_texts.take().unwrap_or_default(),
+            ..DescriptionTexts::default()
+        };
+        for pc in &self.courses {
+            let Ok(id) = u32::try_from(pc.id) else {
+                continue;
+            };
+            out.kinds.insert(id, pc.description_kind);
+            let mut visits = Vec::new();
+            let mut seen = HashSet::new();
+            let mut next = pc.first;
+            let mut plain = true;
+            while let Some((cc_id, cc)) = next.and_then(|n| Some((n, self.ccs.get(&n)?))) {
+                if !seen.insert(cc_id) || visits.len() >= MAX_STOPS_PER_COURSE {
+                    break;
+                }
+                plain &= cc.split.is_none();
+                visits.push(cc_id);
+                next = cc.next;
+            }
+            if plain {
+                out.stops.insert(id, visits);
+            }
+        }
+        let codes = self.codes()?;
+        for (c, code) in std::mem::take(&mut self.controls).into_iter().zip(codes) {
+            let texts = ControlTexts {
+                description: c.extras.description_text,
+                before: c.extras.text_before,
+                after: c.extras.text_after,
+            };
+            if texts != ControlTexts::default() {
+                out.controls.insert(code, texts);
+            }
+        }
+        out.visits = std::mem::take(&mut self.ccs)
+            .into_iter()
+            .filter(|(_, cc)| cc.lines != StopExtras::default())
+            .map(|(id, cc)| (id, cc.lines))
+            .collect();
+        Ok(out)
+    }
+
+    fn finish_full(
+        mut self,
+    ) -> Result<(RawEvent, Variations, SpecialStyles, PpenExtras), CourseError> {
+        if !self.stack.is_empty() || !self.seen_root {
+            return Err(CourseError::Xml("unexpected end of file".into()));
+        }
+        let rules = self.gap_rules();
+        if let Some(c) = self.controls.iter().find(|c| c.gaps.len() > MAX_GAP_SCALES) {
+            return Err(CourseError::Limit(format!(
+                "circle gaps for more than {MAX_GAP_SCALES} scales at control id {}",
+                c.id
+            )));
+        }
+        let mut budget = MAX_TOTAL_POINTS;
+        let standard = self.standard.clone().unwrap_or_else(|| "2004".into());
+
+        let codes = self.codes()?;
         let index: HashMap<i64, usize> = self
             .controls
             .iter()

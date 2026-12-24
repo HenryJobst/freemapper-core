@@ -33,6 +33,7 @@ use std::sync::OnceLock;
 
 use quick_xml::events::BytesStart;
 
+use super::textify::{Word, best};
 use crate::CourseError;
 use crate::xml::{Handler, attr, drive, local, number};
 
@@ -70,6 +71,16 @@ const UNITS_PER_CELL: f64 = 200.0;
 pub enum TextLang {
     De,
     En,
+}
+
+impl TextLang {
+    /// The code Purple Pen uses for the language.
+    pub fn code(self) -> &'static str {
+        match self {
+            TextLang::De => "de",
+            TextLang::En => "en",
+        }
+    }
 }
 
 /// A description standard of the IOF.
@@ -154,6 +165,42 @@ pub(super) struct Entry {
     pub(super) geometry: SymbolGeometry,
     pub(super) text_de: Option<String>,
     pub(super) text_en: Option<String>,
+    pub(super) words: SymbolWords,
+}
+
+/// What a sentence needs of a symbol: its German and English texts with their grammar.
+#[derive(Debug, Default)]
+pub(super) struct SymbolWords {
+    pub(super) id: String,
+    pub(super) kind: char,
+    /// A size in column F is a depth (`size-is-depth`), not a height.
+    pub(super) size_is_depth: bool,
+    texts: Vec<TextCandidate>,
+}
+
+impl SymbolWords {
+    pub(super) fn best(&self, lang: TextLang, plural: bool, gender: &str, case: &str) -> Word<'_> {
+        let all = self.texts.iter().map(|t| Word {
+            lang: &t.lang,
+            plural: t.plural,
+            gender: &t.gender,
+            case: &t.case,
+            modified_case: &t.modified_case,
+            text: &t.text,
+        });
+        best(all, lang.code(), plural, gender, case)
+    }
+}
+
+/// The words of symbol `id`; with a standard only if the symbol belongs to it.
+pub(super) fn words(id: &str, standard: Option<Standard>) -> Option<&'static SymbolWords> {
+    let db = db()?;
+    db.by_id
+        .get(id)?
+        .iter()
+        .map(|&i| &db.entries[i])
+        .find(|e| standard.is_none_or(|s| e.in_standard(s.purple_pen())))
+        .map(|e| &e.words)
 }
 
 impl Entry {
@@ -289,16 +336,20 @@ struct Shape {
     points: Vec<Pt>,
 }
 
+#[derive(Debug)]
 struct TextCandidate {
     lang: String,
     plural: bool,
-    has_case: bool,
+    gender: String,
+    case: String,
+    modified_case: String,
     text: String,
 }
 
 struct SymbolBuilder {
     id: String,
     standards: Option<Vec<String>>,
+    size_is_depth: bool,
     geometry: SymbolGeometry,
     texts: Vec<TextCandidate>,
     /// Points read, and points in the geometry; each is capped at `MAX_POINTS_PER_SYMBOL`.
@@ -401,6 +452,16 @@ impl SymbolBuilder {
         Ok(Entry {
             text_de: best_text(&self.texts, "de"),
             text_en: best_text(&self.texts, "en"),
+            words: SymbolWords {
+                id: self.id.clone(),
+                kind: self.geometry.kind,
+                size_is_depth: self.size_is_depth,
+                texts: self
+                    .texts
+                    .into_iter()
+                    .filter(|t| matches!(t.lang.as_str(), "de" | "en"))
+                    .collect(),
+            },
             id: self.id,
             standards: self.standards,
             geometry: self.geometry,
@@ -425,7 +486,7 @@ fn best_text(texts: &[TextCandidate], lang: &str) -> Option<String> {
                 (false, true) => 50,
                 (false, false) => 100,
             };
-            l + if t.plural { 10 } else { 0 } + u32::from(t.has_case)
+            l + if t.plural { 10 } else { 0 } + u32::from(!t.case.is_empty())
         })
         .map(|t| t.text.clone())
 }
@@ -525,6 +586,7 @@ impl Reader {
         self.symbol = Some(SymbolBuilder {
             id,
             standards,
+            size_is_depth: attr(e, "size-is-depth")?.is_some_and(|v| v.trim() == "true"),
             geometry: SymbolGeometry {
                 kind,
                 width: if kind >= 'T' { 8.0 } else { 1.0 },
@@ -544,11 +606,13 @@ impl Reader {
             Some("true" | "1") => true,
             Some(other) => return Err(bad(format!("bad plural value {other:?}"))),
         };
-        let has_case = attr(e, "case")?.is_some_and(|c| !c.is_empty());
+        let grammar = |name: &str| Ok::<_, CourseError>(attr(e, name)?.unwrap_or_default());
         self.text = Some(TextCandidate {
             lang,
             plural,
-            has_case,
+            gender: grammar("gender")?,
+            case: grammar("case")?,
+            modified_case: grammar("modified-case")?,
             text: String::new(),
         });
         Ok(())
