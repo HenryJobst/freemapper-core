@@ -884,6 +884,7 @@ fn build_variation_course(
         print_scale_hint: pc.print_scale.and_then(scale),
         kind: pc.kind,
         climb_m: pc.climb,
+        length_m: pc.length,
         secondary_title: pc
             .secondary_title
             .as_deref()
