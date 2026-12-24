@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.54.0] - 2026-12-24
+
 ### Hinzugefügt
 
 - `freemapper-course`: `VariationCourse::nodes()` und `splits()` geben den Graphen einer Bahn mit Gabelungen und Schleifen frei, dazu die jetzt öffentlichen Typen `variation::Node`, `Split` und `SplitKind`. Der Graph ist nur lesbar; geschrieben wird er noch nicht.
