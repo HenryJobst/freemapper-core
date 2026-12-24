@@ -10,8 +10,10 @@
 //! replace the texts of a symbol ([`CustomSymbol`]); then its gender and case count too.
 //!
 //! Differences from Purple Pen: sizes have the decimal separator of the text's language, not of the computer;
-//! an unknown symbol id adds nothing; a placeholder a pattern may not have stays as written, where .NET would throw;
-//! and 15.6 (map flip) has a German text, which the embedded file lacks.
+//! an unknown symbol id adds nothing; a placeholder a pattern may not have stays as written, where .NET would throw,
+//! and so does a doubled brace; "between" works in its form for two like features; 15.6 (map flip) has a German text,
+//! which the embedded file lacks (5.26, railroad tracks, stays English); and sizes and sentences have limits
+//! (`MAX_SIZES`, `MAX_NUMBER_LEN`, `MAX_SENTENCE_LEN`).
 
 use super::db::{Standard, SymbolWords, TextLang, words};
 use crate::extras::CustomSymbol;
@@ -21,10 +23,14 @@ use crate::model::{ControlKind, Description};
 const MAX_SIZES: usize = 8;
 /// Longest number of a size, in characters; a longer one stays as written.
 const MAX_NUMBER_LEN: usize = 12;
+/// Longest filled pattern in bytes; the rest is cut. The own texts of an event may repeat `{0}` and nest, so without
+/// a limit a small file could ask for any amount of memory.
+const MAX_SENTENCE_LEN: usize = 40_000;
 
 /// The sentence for a control's row. `own` is the control's own text (`description-text`), which replaces it; an
-/// empty one counts as none. A start and a map exchange begin with "Start: ". A finish, a crossing point and a map
-/// issue point have [`directive_text`] instead, and give an empty text here.
+/// empty one counts as none. A start and a map exchange begin with "Start: ". A finish and a crossing point have
+/// [`directive_text`] instead, and give an empty text here. So has a map issue point, but the reader delivers it as a
+/// start (`Control::map_issue`), so the caller must tell the two apart.
 pub fn control_text(
     kind: ControlKind,
     description: Option<&Description>,
@@ -138,15 +144,18 @@ fn own_words(c: &CustomSymbol) -> impl Iterator<Item = Word<'_>> {
 }
 
 /// `pattern` with `{0}`, `{1}` … replaced by `args`, once and from left to right, so that a brace in an argument stays
-/// text. Any other brace stays as written.
+/// text. Any other brace stays as written. The result ends after [`MAX_SENTENCE_LEN`] bytes.
 fn fill(pattern: &str, args: &[&str]) -> String {
     let mut out = String::new();
     let mut rest = pattern;
     while let Some(at) = rest.find('{') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
+        // An index has few digits, so a text full of open braces is not searched to its end for each.
         let arg = rest
-            .find('}')
+            .bytes()
+            .take(8)
+            .position(|b| b == b'}')
             .and_then(|end| Some((end, args.get(rest[1..end].parse::<usize>().ok()?)?)));
         match arg {
             Some((end, arg)) => {
@@ -158,8 +167,15 @@ fn fill(pattern: &str, args: &[&str]) -> String {
                 rest = &rest[1..];
             }
         }
+        if out.len() > MAX_SENTENCE_LEN {
+            break;
+        }
     }
     out.push_str(rest);
+    if out.len() > MAX_SENTENCE_LEN {
+        let end = (0..=MAX_SENTENCE_LEN).rfind(|&i| out.is_char_boundary(i));
+        out.truncate(end.unwrap_or(0));
+    }
     out
 }
 
@@ -376,7 +392,7 @@ impl Textifier<'_> {
     }
 
     /// `GetTextFromSize`: "2x4" is "2m by 4m", "5.0m" is "5m high". `|` binds loosest, then `/`, then `x`. A text in
-    /// another form stays as written.
+    /// another form stays as written, but for an `m` at its end, which goes as in Purple Pen ("Baum" gives "Bau").
     fn size_text(
         &self,
         size: &str,
@@ -501,6 +517,21 @@ mod tests {
     fn de(columns: &str, f: &str) -> String {
         let d = d(columns, f);
         control_text(ControlKind::Control, Some(&d), None, &[], TextLang::De)
+    }
+
+    /// Own texts that repeat their placeholder and nest: the sentence stays small, and a cut keeps whole letters.
+    #[test]
+    fn nested_placeholders_cannot_grow_without_limit() {
+        let many = "ü{0}".repeat(2_500);
+        let symbols = ["5.2", "8.4", "0.1N", "11.1N"].map(|id| own(id, &[("en", false, &many)]));
+        let d = d("0.1N 5.2 8.4 - 11.1N -", "");
+        let t = control_text(ControlKind::Control, Some(&d), None, &symbols, TextLang::En);
+        assert!(
+            t.len() > 1_000 && t.len() <= MAX_SENTENCE_LEN,
+            "{}",
+            t.len()
+        );
+        assert_eq!(fill(&"{".repeat(9), &["x"]), "{".repeat(9));
     }
 
     /// The expectations of Purple Pen's `TextifierTests.cs` at the commit above, for the controls of its event.

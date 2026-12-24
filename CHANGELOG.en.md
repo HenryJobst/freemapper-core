@@ -12,6 +12,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `freemapper-course`: `read_ppen_descriptions` reads the texts of the control description from a `.ppen`: the form per course (symbols, text or both), own texts and text lines of controls, text lines of single visits and own symbol texts. `VariationCourse::visits` names the visit behind each stop of a variation, which these lines belong to (ADR 0065).
 - `freemapper-course`: `description_symbols::control_text` and `directive_text` turn the symbols into a sentence in German or English, by the rules of Purple Pen and with the own symbol texts of the file. `custom_symbol_text` gives the text for the key (ADR 0065).
 
+### Fixed
+
+- `freemapper-course`: own symbol texts in the old form of a `.ppen` keep their link to the feature for column E symbols (8.x): the reader adds the placeholder `{0}`, as Purple Pen does (ADR 0065).
+
 ## [0.52.0] - 2026-12-24
 
 ### Added

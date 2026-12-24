@@ -103,6 +103,39 @@ fn a_text_over_the_limit_is_named_and_a_broken_punch_pattern_does_not_matter() {
 }
 
 /// `visits` names the course-controls `expand` walks through, one per stop.
+/// The code of the control of course-control `visit`, straight from the file ("Start" and "Finish" have none).
+fn control_of(src: &str, visit: i64) -> String {
+    let after = |text: &str, from: &str| text.split_once(from).unwrap().1.to_string();
+    let cc = after(src, &format!("<course-control id=\"{visit}\""));
+    let id = after(&cc, "control=\"");
+    let id = id.split('"').next().unwrap();
+    let control = after(src, &format!("<control id=\"{id}\""));
+    let control = control.split("</control>").next().unwrap();
+    match control.split_once("<code>") {
+        Some((_, code)) => code.split('<').next().unwrap().to_string(),
+        None => String::new(),
+    }
+}
+
+/// An own text in the old form, right inside the element: a look gets the placeholder it lacks.
+#[test]
+fn an_old_text_of_a_look_keeps_the_feature() {
+    let src = fixture("ppen/extras.ppen").replacen(
+        "<custom-symbol-text iof-2004-ref=\"5.2\">",
+        "<custom-symbol-text iof-2004-ref=\"8.7\">very wet</custom-symbol-text>\n    \
+         <custom-symbol-text iof-2004-ref=\"5.4\">old wall</custom-symbol-text>\n    \
+         <custom-symbol-text iof-2004-ref=\"5.2\">",
+        1,
+    );
+    let t = texts(&src);
+    let text = |id: &str| {
+        let s = t.symbols.iter().find(|s| s.iof_ref == id).unwrap();
+        s.texts[0].text.clone()
+    };
+    assert_eq!(text("8.7"), "very wet {0}");
+    assert_eq!(text("5.4"), "old wall");
+}
+
 #[test]
 fn the_visits_of_a_variation_follow_its_stops() {
     let src = fixture("ppen/gaffle.ppen");
@@ -117,6 +150,16 @@ fn the_visits_of_a_variation_follow_its_stops() {
             let stops = course.expand(&code).unwrap().stops;
             let visits = course.visits(&code).unwrap();
             assert_eq!(visits.len(), stops.len(), "{code}");
+            // The visit is the course-control that names the stop's control.
+            for (visit, stop) in visits.iter().zip(&stops) {
+                let control = control_of(&src, *visit);
+                let start_or_finish = ["STA", "FIN"].iter().any(|s| stop.control.starts_with(s));
+                assert_eq!(control.is_empty(), start_or_finish, "{code}: {visit}");
+                assert!(
+                    start_or_finish || control == stop.control,
+                    "{code}: {visit}"
+                );
+            }
             assert!(seen.insert(visits), "{code}: a route of its own");
             routes += 1;
         }

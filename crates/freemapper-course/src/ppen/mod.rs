@@ -143,7 +143,8 @@ pub fn read_ppen_with_appearance(
 }
 
 /// Reads the texts of the control descriptions of a `.ppen` ([`DescriptionTexts`]). A text longer than
-/// [`MAX_EXTRA_TEXT_CHARS`] and more than [`MAX_SYMBOL_TEXTS`] symbol texts are errors that name it, although
+/// [`MAX_EXTRA_TEXT_CHARS`], more than [`MAX_SYMBOL_TEXTS`] symbol texts and an unusable attribute of a symbol text
+/// (`show-key`, `plural`, a name that is too long) are errors that name it, although
 /// [`read_ppen_styled`] reads such a file: a caller prints the courses without their texts then. Punch patterns
 /// and the look of the course are not looked at.
 pub fn read_ppen_descriptions(bytes: &[u8]) -> Result<DescriptionTexts, CourseError> {
@@ -1583,15 +1584,20 @@ impl State {
             }
             ("event", "custom-symbol-text") if self.keep_texts => {
                 if let Some(mut sym) = self.symbol.take() {
-                    // An older file has the text right inside the element, in English.
+                    // An older file has the text right inside the element, in English. The one of a look (8.x) has
+                    // no placeholder for the feature, so it gets one, as in Purple Pen.
                     if sym.texts.is_empty() && !text.is_empty() {
+                        let mut own = extra_text(text, "symbol text")?;
+                        if sym.iof_ref.starts_with("8.") {
+                            own.push_str(" {0}");
+                        }
                         sym.texts.push(SymbolText {
                             lang: "en".into(),
                             plural: false,
                             gender: String::new(),
                             case: String::new(),
                             modified_case: String::new(),
-                            text: extra_text(text, "symbol text")?,
+                            text: own,
                         });
                     }
                     self.extras
