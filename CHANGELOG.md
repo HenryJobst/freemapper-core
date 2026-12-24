@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.53.0] - 2026-12-24
+
 ### Hinzugefügt
 
 - `freemapper-course`: `read_ppen_descriptions` liest die Texte der Postenbeschreibung aus einer `.ppen`: die Darstellung je Bahn (Symbole, Text oder beides), eigene Texte und Textzeilen der Posten, Textzeilen einzelner Besuche und eigene Symboltexte. `VariationCourse::visits` nennt zu jedem Posten einer Variante den Besuch, zu dem diese Zeilen gehören (ADR 0065).
