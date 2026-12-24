@@ -118,7 +118,207 @@ pub enum Shape {
     LoopAtStart,
 }
 
+impl Node {
+    /// A course-control with Purple Pen's course-control id `cc` at the control `control_id`, followed by
+    /// node `next` (an index into the nodes of the course). Whether it belongs to a fork or loop is not
+    /// stated here: [`VariationCourse::from_graph`] takes that from the [`Split`] that lists it.
+    pub fn new(cc: i64, control_id: i64, stop: Stop, next: Option<usize>) -> Node {
+        Node {
+            cc,
+            control_id,
+            stop,
+            next,
+            split: None,
+        }
+    }
+}
+
+impl Split {
+    /// A fork or loop. `end` is the join of a fork or the exit of a loop, `members` the members in file
+    /// order (a loop lists its exit first). All are indices into the nodes of the course.
+    pub fn new(kind: SplitKind, end: usize, members: Vec<usize>) -> Split {
+        Split { kind, end, members }
+    }
+}
+
 impl VariationCourse {
+    /// A course from a graph: `nodes` (node 0 is the first course-control) and `splits`. Everything else is
+    /// empty, and `index` 0: set the position with [`VariationCourse::index`], the rest with the `with_*`
+    /// methods.
+    ///
+    /// The graph goes through the walk the reader runs, so a course that was made here can be read back:
+    /// every branch runs from its start to the join exactly once, no node is used twice, every node is
+    /// reached, groups nest at most [`MAX_SPLIT_DEPTH`] deep, there are at most [`MAX_BRANCH_LETTERS`]
+    /// branches, and a shape that no Purple Pen sample shows is refused ([`VariationError::Unverified`]).
+    /// The course-control ids (`Node::cc`) must be unique; they are the ids the file holds and, for a new
+    /// file, only names. The `split` field of a node is ignored: the splits say which nodes are members.
+    /// The splits come back in the order of the walk, as the reader gives them.
+    pub fn from_graph(
+        name: impl Into<String>,
+        nodes: Vec<Node>,
+        splits: Vec<Split>,
+    ) -> Result<VariationCourse, VariationError> {
+        let (nodes, splits) = check_graph(nodes, splits)?;
+        let ends = nodes.iter().map(|n| (n.control_id, LegEnd::NONE)).collect();
+        Ok(VariationCourse {
+            id: None,
+            name: name.into(),
+            index: 0,
+            print_scale_hint: None,
+            kind: CourseKind::Normal,
+            climb_m: None,
+            length_m: None,
+            secondary_title: None,
+            load: None,
+            hide_from_reports: false,
+            first_control_number: 1,
+            score_column: crate::ScoreColumn::A,
+            course_obj_ratio: None,
+            nodes,
+            splits,
+            legs: HashMap::new(),
+            ends,
+        })
+    }
+
+    /// This course with another graph, checked as [`from_graph`](Self::from_graph) checks it. Name, position,
+    /// course data and the legs stay; a leg whose controls the new graph no longer visits is dropped.
+    pub fn with_graph(
+        &self,
+        nodes: Vec<Node>,
+        splits: Vec<Split>,
+    ) -> Result<VariationCourse, VariationError> {
+        let (nodes, splits) = check_graph(nodes, splits)?;
+        let used: HashSet<i64> = nodes.iter().map(|n| n.control_id).collect();
+        let mut ends: HashMap<i64, LegEnd> =
+            nodes.iter().map(|n| (n.control_id, LegEnd::NONE)).collect();
+        for (id, end) in &self.ends {
+            if let Some(e) = ends.get_mut(id) {
+                *e = *end;
+            }
+        }
+        let legs = self
+            .legs
+            .iter()
+            .filter(|((a, b), _)| used.contains(a) && used.contains(b))
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
+        Ok(VariationCourse {
+            nodes,
+            splits,
+            legs,
+            ends,
+            ..self.clone()
+        })
+    }
+
+    /// The leg between two controls of the course (Purple Pen's ids, as [`Node::control_id`]), if the file
+    /// or the caller gave it data.
+    pub fn leg(&self, from: i64, to: i64) -> Option<&LegSpec> {
+        self.legs.get(&(from, to))
+    }
+
+    /// The legs with data, by pair of control ids, in no particular order.
+    pub fn legs(&self) -> impl Iterator<Item = ((i64, i64), &LegSpec)> {
+        self.legs.iter().map(|(k, v)| (*k, v))
+    }
+
+    /// Sets the leg from control `from` to control `to`, both visited by the graph. A leg between other
+    /// controls is refused with [`VariationError::Control`] naming `from`.
+    pub fn with_leg(
+        mut self,
+        from: i64,
+        to: i64,
+        leg: LegSpec,
+    ) -> Result<VariationCourse, VariationError> {
+        for id in [from, to] {
+            if !self.nodes.iter().any(|n| n.control_id == id) {
+                return Err(VariationError::Control { id });
+            }
+        }
+        self.legs.insert((from, to), leg);
+        Ok(self)
+    }
+
+    /// Removes the leg data between two controls.
+    #[must_use]
+    pub fn without_leg(mut self, from: i64, to: i64) -> VariationCourse {
+        self.legs.remove(&(from, to));
+        self
+    }
+
+    /// The climb in metres.
+    pub fn climb_m(&self) -> Option<f64> {
+        self.climb_m
+    }
+
+    /// The length the course states (`course-length`), in metres.
+    pub fn length_m(&self) -> Option<f64> {
+        self.length_m
+    }
+
+    /// The second title line.
+    pub fn secondary_title(&self) -> Option<&str> {
+        self.secondary_title.as_deref()
+    }
+
+    /// The expected number of starters.
+    pub fn load(&self) -> Option<u32> {
+        self.load
+    }
+
+    /// Reports leave the course out.
+    pub fn hide_from_reports(&self) -> bool {
+        self.hide_from_reports
+    }
+
+    /// The number of the first control.
+    pub fn first_control_number(&self) -> u32 {
+        self.first_control_number
+    }
+
+    /// Sets the climb in metres.
+    #[must_use]
+    pub fn with_climb_m(mut self, climb_m: Option<f64>) -> VariationCourse {
+        self.climb_m = climb_m;
+        self
+    }
+
+    /// Sets the length the course states, in metres.
+    #[must_use]
+    pub fn with_length_m(mut self, length_m: Option<f64>) -> VariationCourse {
+        self.length_m = length_m;
+        self
+    }
+
+    /// Sets the second title line.
+    #[must_use]
+    pub fn with_secondary_title(mut self, title: Option<String>) -> VariationCourse {
+        self.secondary_title = title;
+        self
+    }
+
+    /// Sets the expected number of starters.
+    #[must_use]
+    pub fn with_load(mut self, load: Option<u32>) -> VariationCourse {
+        self.load = load;
+        self
+    }
+
+    /// Sets whether reports leave the course out.
+    #[must_use]
+    pub fn with_hide_from_reports(mut self, hide: bool) -> VariationCourse {
+        self.hide_from_reports = hide;
+        self
+    }
+
+    /// Sets the number of the first control (at least 1; the writer refuses 0).
+    #[must_use]
+    pub fn with_first_control_number(mut self, number: u32) -> VariationCourse {
+        self.first_control_number = number;
+        self
+    }
+
     /// The course-controls; node 0 is the first one.
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
@@ -179,6 +379,7 @@ pub struct VariationCourse {
     pub print_scale_hint: Option<u32>,
     pub(crate) kind: CourseKind,
     pub(crate) climb_m: Option<f64>,
+    pub(crate) length_m: Option<f64>,
     pub(crate) secondary_title: Option<String>,
     pub(crate) load: Option<u32>,
     pub(crate) hide_from_reports: bool,
@@ -246,14 +447,36 @@ pub(crate) struct RawSplit {
     pub members: Vec<i64>,
 }
 
-/// The data of one `leg` element.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct LegSpec {
+/// The data of one `leg` element, as the file has it.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub struct LegSpec {
+    /// The `kind` of the `flagging` child: `all`, `beginning-part`, `end-part`, `map-issue-middle`.
     pub flagging: Option<String>,
     /// `flagging/@x` and `@y`: where a partial flagging stops, starts or sits.
     pub flag_at: Option<RawPoint>,
+    /// The bends, in map millimetres in the frame of the file.
     pub bends: Vec<RawPoint>,
+    /// The gaps as start and end along the leg.
     pub gaps: Vec<(f64, f64)>,
+}
+
+impl LegSpec {
+    /// A leg with `bends` and `gaps`, no flagging.
+    pub fn new(bends: Vec<RawPoint>, gaps: Vec<(f64, f64)>) -> LegSpec {
+        LegSpec {
+            bends,
+            gaps,
+            ..LegSpec::default()
+        }
+    }
+
+    /// The leg as a marked route (`flagging kind="all"`).
+    #[must_use]
+    pub fn marked(mut self) -> LegSpec {
+        self.flagging = Some("all".into());
+        self
+    }
 }
 
 /// What decides whether Purple Pen flags a leg on its own.
@@ -263,6 +486,14 @@ pub(crate) struct LegEnd {
     pub map_exchange: bool,
     /// A finish whose symbol is 14.1.
     pub finish_14_1: bool,
+}
+
+impl LegEnd {
+    pub(crate) const NONE: LegEnd = LegEnd {
+        map_issue: false,
+        map_exchange: false,
+        finish_14_1: false,
+    };
 }
 
 /// The leg from a control `a` to a control `b`, and the flagging value to note when the file's flagging is one
@@ -305,6 +536,15 @@ pub(crate) fn make_leg(
 
 /// Checks the graph of `raw` (node 0 is the first course-control) and resolves ids to indices.
 pub(crate) fn link(raw: Vec<RawNode>) -> Result<(Vec<Node>, Vec<Split>), VariationError> {
+    link_with(raw, false)
+}
+
+/// [`link`]; with `strict`, a node the walk never reaches is an error (a graph handed in by a caller has
+/// no reader that left such nodes out).
+pub(crate) fn link_with(
+    raw: Vec<RawNode>,
+    strict: bool,
+) -> Result<(Vec<Node>, Vec<Split>), VariationError> {
     // Node 0 is where the walk starts.
     if raw.is_empty() {
         return Err(VariationError::Undefined { id: 0 });
@@ -349,11 +589,76 @@ pub(crate) fn link(raw: Vec<RawNode>) -> Result<(Vec<Node>, Vec<Split>), Variati
         unverified: None,
     };
     w.chain(Some(0), None, 0)?;
+    if strict && let Some(n) = (0..w.nodes.len()).find(|n| !w.visited.contains(n)) {
+        return Err(VariationError::Unreachable { id: w.cc(n) });
+    }
     // Only a course that can be walked is checked against the samples.
     if let Some(shape) = w.unverified {
         return Err(VariationError::Unverified { shape });
     }
     Ok((w.nodes, w.splits))
+}
+
+/// A graph handed in by a caller, checked as the reader checks one it read. The nodes keep their order; the
+/// splits come in the order of the walk.
+fn check_graph(
+    nodes: Vec<Node>,
+    splits: Vec<Split>,
+) -> Result<(Vec<Node>, Vec<Split>), VariationError> {
+    let len = nodes.len();
+    let mut seen = HashSet::new();
+    for n in &nodes {
+        if !seen.insert(n.cc) {
+            return Err(VariationError::UsedTwice { id: n.cc });
+        }
+    }
+    let ccs: Vec<i64> = nodes.iter().map(|n| n.cc).collect();
+    let cc = |i: usize| ccs.get(i).copied();
+    let mut shape: Vec<Option<RawSplit>> = Vec::new();
+    shape.resize_with(len, || None);
+    for sp in &splits {
+        let least = if sp.kind == SplitKind::Loop { 2 } else { 1 };
+        let first = sp.members.first().and_then(|&m| cc(m)).unwrap_or(0);
+        if sp.members.len() < least {
+            return Err(VariationError::MissingBranches { id: first });
+        }
+        let end = cc(sp.end).ok_or(VariationError::Undefined { id: 0 })?;
+        let members = sp
+            .members
+            .iter()
+            .map(|&m| cc(m).ok_or(VariationError::Undefined { id: 0 }))
+            .collect::<Result<Vec<_>, _>>()?;
+        for &m in &sp.members {
+            if shape[m].is_some() {
+                return Err(VariationError::Mismatch { id: ccs[m] });
+            }
+            shape[m] = Some(RawSplit {
+                kind: sp.kind,
+                end,
+                members: members.clone(),
+            });
+        }
+    }
+    let mut raw = Vec::with_capacity(len);
+    for (n, split) in nodes.into_iter().zip(shape) {
+        let next = match n.next {
+            None => None,
+            Some(i) => Some(cc(i).ok_or(VariationError::Undefined { id: n.cc })?),
+        };
+        raw.push(RawNode {
+            cc: n.cc,
+            control_id: n.control_id,
+            stop: n.stop,
+            next,
+            split,
+        });
+    }
+    let (nodes, out) = link_with(raw, true)?;
+    if out.len() != splits.len() {
+        // A group the walk never met.
+        return Err(VariationError::Unreachable { id: ccs[0] });
+    }
+    Ok((nodes, out))
 }
 
 /// The shapes Purple Pen's samples show with their expected codes (`variations.ppen`, `relay.ppen` and
@@ -604,5 +909,146 @@ mod tests {
     #[test]
     fn an_empty_node_list_is_an_error_not_a_panic() {
         assert_eq!(link(Vec::new()), Err(VariationError::Undefined { id: 0 }));
+    }
+
+    /// Every variation course of the fixtures that Purple Pen's samples and the tests hold.
+    fn all_fixture_courses() -> Vec<VariationCourse> {
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let files = [
+            "fork.ppen",
+            "loop.ppen",
+            "ppen/variations.ppen",
+            "ppen/relay.ppen",
+            "ppen/gaffle.ppen",
+            "pp-examples.ppen",
+        ];
+        let mut out = Vec::new();
+        for f in files {
+            let path = format!("{dir}/tests/fixtures/courses/{f}");
+            let (_, v) = read_ppen_with_variations(&std::fs::read(path).unwrap()).unwrap();
+            out.extend(v.courses);
+        }
+        assert!(out.len() >= 6, "the fixtures hold few variation courses");
+        out
+    }
+
+    #[test]
+    fn a_graph_read_from_a_fixture_is_accepted_again_unchanged() {
+        for c in all_fixture_courses() {
+            let again = VariationCourse::from_graph(
+                c.name.clone(),
+                c.nodes().to_vec(),
+                c.splits().to_vec(),
+            )
+            .unwrap();
+            assert_eq!(again.nodes(), c.nodes(), "{}", c.name);
+            assert_eq!(again.splits(), c.splits(), "{}", c.name);
+            let with = c
+                .with_graph(c.nodes().to_vec(), c.splits().to_vec())
+                .unwrap();
+            assert_eq!(with, c, "{}", c.name);
+        }
+    }
+
+    #[test]
+    fn the_defaults_of_from_graph_are_empty() {
+        let c = course("fork.ppen");
+        let n = VariationCourse::from_graph("X", c.nodes().to_vec(), c.splits().to_vec()).unwrap();
+        assert_eq!(n.name, "X");
+        assert_eq!((n.id, n.index, n.print_scale_hint), (None, 0, None));
+        assert_eq!((n.climb_m(), n.length_m(), n.load()), (None, None, None));
+        assert_eq!(n.secondary_title(), None);
+        assert!(!n.hide_from_reports());
+        assert_eq!(n.first_control_number(), 1);
+        assert_eq!(n.legs().count(), 0);
+        // The other methods of the course still work on it.
+        assert_eq!(n.count(), c.count());
+        assert!(n.expand("A").is_ok());
+    }
+
+    fn pieces() -> (Vec<Node>, Vec<Split>) {
+        let c = course("fork.ppen");
+        (c.nodes().to_vec(), c.splits().to_vec())
+    }
+
+    #[test]
+    fn a_graph_the_reader_would_refuse_is_refused_with_the_readers_error() {
+        // Twice the same course-control id.
+        let (mut nodes, splits) = pieces();
+        nodes[1].cc = nodes[0].cc;
+        assert!(matches!(
+            VariationCourse::from_graph("X", nodes, splits),
+            Err(VariationError::UsedTwice { .. })
+        ));
+        // A `next` that points out of the course.
+        let (mut nodes, splits) = pieces();
+        nodes[0].next = Some(99);
+        assert!(matches!(
+            VariationCourse::from_graph("X", nodes, splits),
+            Err(VariationError::Undefined { .. })
+        ));
+        // A node used by the trunk and by a branch.
+        let (mut nodes, splits) = pieces();
+        let last = nodes.len() - 1;
+        nodes[last].next = Some(0);
+        assert!(VariationCourse::from_graph("X", nodes, splits).is_err());
+        // No nodes.
+        assert_eq!(
+            VariationCourse::from_graph("X", Vec::new(), Vec::new()),
+            Err(VariationError::Undefined { id: 0 })
+        );
+        // A node nobody reaches.
+        let (mut nodes, splits) = pieces();
+        let stop = nodes[0].stop.clone();
+        nodes.push(Node::new(500, 9, stop, None));
+        assert!(matches!(
+            VariationCourse::from_graph("X", nodes, splits),
+            Err(VariationError::Unreachable { id: 500 })
+        ));
+        // A group that no node lists.
+        let (nodes, mut splits) = pieces();
+        splits.push(Split::new(SplitKind::Fork, 0, vec![0]));
+        assert!(VariationCourse::from_graph("X", nodes, splits).is_err());
+    }
+
+    #[test]
+    fn a_shape_no_sample_shows_is_refused_as_unverified() {
+        // A loop at the start: the exit is node 0, one body of one stop, then the rest of the course.
+        let stop = course("fork.ppen").nodes()[0].stop.clone();
+        let node = |cc, next| Node::new(cc, cc, stop.clone(), next);
+        let nodes = vec![
+            node(1, Some(3)),
+            node(2, Some(2)),
+            node(3, Some(0)),
+            node(4, None),
+        ];
+        let splits = vec![Split::new(SplitKind::Loop, 0, vec![0, 1])];
+        let r = VariationCourse::from_graph("X", nodes, splits);
+        assert_eq!(
+            r,
+            Err(VariationError::Unverified {
+                shape: Shape::LoopAtStart
+            })
+        );
+    }
+
+    #[test]
+    fn with_graph_drops_the_legs_of_controls_that_are_gone() {
+        let c = course("fork.ppen");
+        let first = c.nodes()[0].control_id;
+        let second = c.nodes()[1].control_id;
+        let c = c
+            .with_leg(first, second, LegSpec::new(Vec::new(), vec![(1.0, 2.0)]))
+            .unwrap();
+        assert!(c.leg(first, second).is_some());
+        assert!(matches!(
+            c.clone().with_leg(first, 999, LegSpec::default()),
+            Err(VariationError::Control { id: 999 })
+        ));
+        let same = c
+            .with_graph(c.nodes().to_vec(), c.splits().to_vec())
+            .unwrap();
+        assert!(same.leg(first, second).is_some());
+        assert!(same.without_leg(first, second).leg(first, second).is_none());
     }
 }
