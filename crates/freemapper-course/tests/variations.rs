@@ -1278,3 +1278,21 @@ fn first_codes_start_the_code_list_of_fork_courses() {
         assert_eq!(c.first_codes(10), codes[..n], "{name}");
     }
 }
+
+#[test]
+fn the_graph_of_a_variation_course_can_be_read() {
+    use freemapper_course::variation::SplitKind;
+    // `relay.ppen` `TwoWayBranch`: a fork of two branches somewhere on the trunk.
+    let c = course_of("ppen/relay.ppen", "TwoWayBranch");
+    let (nodes, splits) = (c.nodes(), c.splits());
+    assert_eq!(splits.len(), 1);
+    assert_eq!(splits[0].kind, SplitKind::Fork);
+    assert_eq!(splits[0].members.len(), 2);
+    // Every member belongs to the group, and the join is a node of the course.
+    for m in &splits[0].members {
+        assert_eq!(nodes[*m].split, Some(0));
+    }
+    assert!(splits[0].end < nodes.len());
+    // Node 0 is the first course-control and carries its control code.
+    assert!(!nodes[0].stop.control.is_empty());
+}
