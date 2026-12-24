@@ -23,6 +23,7 @@
 // freemapper-print's; "courseplan" means freemapper-courseplan.
 
 pub mod description_symbols;
+pub mod description_texts;
 pub mod extras;
 #[cfg(feature = "fit")]
 pub mod fit;
@@ -35,6 +36,7 @@ pub mod ppen;
 pub mod variation;
 pub mod xml;
 
+pub use description_texts::{ControlTexts, DescriptionKind, DescriptionTexts};
 pub use extras::PpenExtras;
 #[cfg(feature = "fit")]
 pub use fit::{Fit, FitError, FitNote, MapGrid, SkipReason, fit};
@@ -55,8 +57,8 @@ pub use ppen::write::{
     write_ppen_patch, write_ppen_patch_full, write_ppen_patch_styled, write_ppen_styled,
 };
 pub use ppen::{
-    course_obj_ratio, read_ppen, read_ppen_full, read_ppen_styled, read_ppen_with_appearance,
-    read_ppen_with_variations,
+    course_obj_ratio, read_ppen, read_ppen_descriptions, read_ppen_full, read_ppen_styled,
+    read_ppen_with_appearance, read_ppen_with_variations,
 };
 pub use variation::{
     CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, RefusedCourse, Shape,

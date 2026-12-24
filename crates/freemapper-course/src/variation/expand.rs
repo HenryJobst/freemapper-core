@@ -40,26 +40,7 @@ impl VariationCourse {
     /// file. Each leg copies its bends and gaps; the copies are bounded by the number of stops, which is
     /// bounded by the course-controls the reader accepted.
     pub fn expand(&self, code: &str) -> Result<Course<RawPoint>, CodeError> {
-        let path = self.variation_path(code)?;
-        let mut chosen = path.into_iter();
-        let mut visited: Vec<usize> = Vec::new();
-        let mut cur = Some(0);
-        while let Some(n) = cur {
-            // At a group the route takes the member the path names; elsewhere the node itself.
-            let at = if self.nodes[n].split.is_some() {
-                let cc = chosen.next();
-                // `variation_path` came from the same walk, so the path always names a node.
-                self.nodes
-                    .iter()
-                    .position(|m| Some(m.cc) == cc)
-                    .unwrap_or(n)
-            } else {
-                n
-            };
-            visited.push(at);
-            self.check_len(visited.len(), code)?;
-            cur = self.nodes[at].next;
-        }
+        let visited = self.route(code)?;
         let stops = visited
             .iter()
             .map(|&i| self.nodes[i].stop.clone())
@@ -89,6 +70,39 @@ impl VariationCourse {
             first_control_number: self.first_control_number,
             score_column: self.score_column,
         })
+    }
+
+    /// Purple Pen's ids of the course-controls the variation `code` runs through, one per stop of
+    /// [`expand`](Self::expand) and in the same order. They are the keys of
+    /// [`DescriptionTexts::visits`](crate::DescriptionTexts). The errors are those of `expand`.
+    pub fn visits(&self, code: &str) -> Result<Vec<i64>, CodeError> {
+        let route = self.route(code)?;
+        Ok(route.into_iter().map(|i| self.nodes[i].cc).collect())
+    }
+
+    /// The nodes the variation `code` visits, in running order.
+    fn route(&self, code: &str) -> Result<Vec<usize>, CodeError> {
+        let path = self.variation_path(code)?;
+        let mut chosen = path.into_iter();
+        let mut visited: Vec<usize> = Vec::new();
+        let mut cur = Some(0);
+        while let Some(n) = cur {
+            // At a group the route takes the member the path names; elsewhere the node itself.
+            let at = if self.nodes[n].split.is_some() {
+                let cc = chosen.next();
+                // `variation_path` came from the same walk, so the path always names a node.
+                self.nodes
+                    .iter()
+                    .position(|m| Some(m.cc) == cc)
+                    .unwrap_or(n)
+            } else {
+                n
+            };
+            visited.push(at);
+            self.check_len(visited.len(), code)?;
+            cur = self.nodes[at].next;
+        }
+        Ok(visited)
     }
 
     /// Refuses a route of `len` stops past [`MAX_STOPS_PER_COURSE`].
