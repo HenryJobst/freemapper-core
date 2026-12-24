@@ -4,15 +4,17 @@
 //! upper purple of IOF "Printing and Colour Definitions" Rev. 4 (spec §5.9, ADR 0034). The PDF writer paints
 //! both layers in the course colour with the blend mode Multiply.
 
+mod course_look;
 mod looks;
 mod symbols;
 
 use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::PI;
 
+pub use self::course_look::CourseLook;
 pub use self::looks::SpecialLooks;
 pub use crate::page::Overprint;
-use crate::page::{DirectColour, MapClip, PaperBox, Primitive, Pt, RenderColour, Shape};
+use crate::page::{DirectColour, MapClip, PaperBox, Primitive, Pt, RenderColour, Shape, SheetItem};
 use freemapper_course::extras::MapIssueAt;
 use freemapper_course::{
     Control, ControlKind, Course, CourseFilter, CourseKind, FittedEvent, Leg, LegFlagKind, Special,
@@ -231,8 +233,20 @@ pub fn control_count(course: &Course<MapCoord>, event: &FittedEvent) -> usize {
 /// The width and height of the box of control number `text` with digits `height` tall (Arimo regular), as
 /// [`overprint`] draws it.
 pub fn number_size(text: &str, height: f64) -> (f64, f64) {
-    let (_, w, h) = symbols::number_metrics(text, height);
-    (w, h)
+    number_size_styled(text, height, &CourseLook::default(), 1.0)
+}
+
+/// [`number_size`] in the face `look` gives, with its outline, which grows by `course_factor`; `height` is the
+/// height on the page already.
+pub fn number_size_styled(
+    text: &str,
+    height: f64,
+    look: &CourseLook,
+    course_factor: f64,
+) -> (f64, f64) {
+    let (_, w, h) = symbols::number_metrics(text, height, look.number_bold);
+    let outline = 2.0 * look.number_outline_mm * course_factor;
+    (w + outline, h + outline)
 }
 
 /// The course symbols of `course` on the page, as obstacles for control numbers: per stop on the map its index,
@@ -246,7 +260,26 @@ pub fn stop_symbols(
     sizes: &CourseSymbolSizes,
     course_factor: f64,
 ) -> Vec<(usize, Pt, f64)> {
-    let s = Scaled::new(sizes, course_factor);
+    stop_symbols_with_look(
+        course,
+        event,
+        to_page,
+        sizes,
+        course_factor,
+        &CourseLook::default(),
+    )
+}
+
+/// [`stop_symbols`] as [`overprint_with_course_look`] draws them.
+pub fn stop_symbols_with_look(
+    course: &Course<MapCoord>,
+    event: &FittedEvent,
+    to_page: impl Fn(MapCoord) -> Pt,
+    sizes: &CourseSymbolSizes,
+    course_factor: f64,
+    look: &CourseLook,
+) -> Vec<(usize, Pt, f64)> {
+    let s = Scaled::new(sizes, course_factor).with_circle_ratio(look.circle_ratio);
     placed_stops(course, event, &to_page)
         .iter()
         .enumerate()
@@ -525,6 +558,14 @@ impl Scaled {
             issue_width: MAP_ISSUE_WIDTH_MM * f,
         }
     }
+
+    /// The point symbols of fixed size times `ratio`.
+    fn with_circle_ratio(mut self, ratio: f64) -> Self {
+        self.forbidden_cross *= ratio;
+        self.issue_length *= ratio;
+        self.issue_width *= ratio;
+        self
+    }
 }
 
 /// A stop drawn on the page.
@@ -628,7 +669,35 @@ pub fn overprint_with_looks(
     style: ScoreLabelStyle,
     looks: Option<SpecialLooks<'_>>,
 ) -> Overprint {
-    let s = Scaled::new(sizes, course_factor);
+    overprint_with_course_look(
+        course,
+        event,
+        numbers,
+        to_page,
+        sizes,
+        course_factor,
+        style,
+        looks,
+        &CourseLook::default(),
+    )
+}
+
+/// [`overprint_with_looks`] with the look the course file gives its courses: bold and outlined numbers, a dot in the
+/// centre of each control circle and larger or smaller symbols of fixed size (core ADR 0064). The sizes in `sizes`
+/// and the colour are the caller's, which applies the file's ratios to them.
+#[allow(clippy::too_many_arguments)]
+pub fn overprint_with_course_look(
+    course: &Course<MapCoord>,
+    event: &FittedEvent,
+    numbers: &[(String, Pt)],
+    to_page: impl Fn(MapCoord) -> Pt,
+    sizes: &CourseSymbolSizes,
+    course_factor: f64,
+    style: ScoreLabelStyle,
+    looks: Option<SpecialLooks<'_>>,
+    look: &CourseLook,
+) -> Overprint {
+    let s = Scaled::new(sizes, course_factor).with_circle_ratio(look.circle_ratio);
     // The geometry factor, from the transform itself: page mm per map mm.
     let geometry = symbols::dist(
         to_page(MapCoord::new(0, 0)),
@@ -652,6 +721,12 @@ pub fn overprint_with_looks(
 
     for (i, p) in placed.iter().enumerate() {
         let Some(p) = p else { continue };
+        let circled = p.kind == ControlKind::Control
+            || (p.kind == ControlKind::MapExchange && p.control.kind == ControlKind::Control);
+        if circled && look.center_dot_mm > 0.0 {
+            let r = look.center_dot_mm / 2.0 * course_factor;
+            o.upper.push(symbols::disc(p.at, r));
+        }
         // The direction a start or map exchange triangle points in: along the leg to the next stop (to its
         // first bend, if it has one), else north.
         let ahead = leg_points(i)
@@ -773,8 +848,26 @@ pub fn overprint_with_looks(
             .position(|(j, (code, _))| !used[j] && *code == control.code);
         if let Some(j) = found {
             used[j] = true;
-            o.upper
-                .push(symbols::number(&text, numbers[j].1, s.number_height));
+            let number = |stroke| {
+                symbols::number(
+                    &text,
+                    numbers[j].1,
+                    s.number_height,
+                    look.number_bold,
+                    stroke,
+                )
+            };
+            if look.number_outline_mm > 0.0 {
+                // The white covers the map under the digits too, as in Purple Pen.
+                let width = 2.0 * look.number_outline_mm * course_factor;
+                o.own.extend(
+                    [number(Some(width)), number(None)].map(|shape| SheetItem::Shape {
+                        colour: DirectColour::WHITE,
+                        shape,
+                    }),
+                );
+            }
+            o.upper.push(number(None));
         }
     }
     o.cut = budget.cut;
@@ -991,7 +1084,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn control(code: &str, kind: ControlKind, at_mm: Option<(i32, i32)>) -> Control<MapCoord> {
+    pub(crate) fn control(
+        code: &str,
+        kind: ControlKind,
+        at_mm: Option<(i32, i32)>,
+    ) -> Control<MapCoord> {
         Control {
             id: None,
             code: code.to_string(),

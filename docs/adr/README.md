@@ -72,3 +72,4 @@ status to `Superseded by NNNN`.
 | [0061](0061-sport-in-the-contract.md) | The sport in the contract | Accepted, extends ADR 0018 | 2026-12-20 |
 | [0062](0062-map-issue-point-in-the-overprint.md) | The course overprint draws the map issue point | Accepted, extends ADR 0057 and 0060 | 2026-12-23 |
 | [0063](0063-special-objects-with-the-look-of-the-file.md) | Special objects with the look of the course file | Accepted, extends ADR 0054 and 0059 | 2026-12-23 |
+| [0064](0064-the-look-of-the-courses-from-the-file.md) | The look of the courses from the course file | Accepted, extends ADR 0060 and 0063 | 2026-12-24 |

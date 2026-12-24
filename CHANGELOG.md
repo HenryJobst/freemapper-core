@@ -7,6 +7,10 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-render`: `overprint::overprint_with_course_look` zeichnet fette und umrandete Postennummern, einen Punkt in der Mitte jedes Postenkreises sowie größere oder kleinere Kartenausgabepunkte und Sperrkreuze, wie es die Darstellungseinstellungen einer Bahndatei verlangen (`CourseLook`). `stop_symbols_with_look` und `number_size_styled` messen genauso. Die bisherigen Funktionen zeichnen wie zuvor (ADR 0064).
+
 ## [0.51.0] - 2026-12-23
 
 ### Hinzugefügt
