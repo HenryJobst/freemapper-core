@@ -10,7 +10,7 @@ apply them itself. Bold and outlined numbers, the dot in a control circle and th
 a map issue point and the crosses of a forbidden route, are out of its reach.
 
 ## Decision
-- `CourseLook` holds these four things. `overprint_with_course_look`, `stop_symbols_with_look` and
+- `CourseLook` holds these four things and the factor for the lines of the registration mark. It is `non_exhaustive`. `overprint_with_course_look`, `stop_symbols_with_look` and
   `number_size_styled` take it. The functions without it keep their signatures and draw what they drew before.
 - The renderer takes the values as they are. The app sets the limits and decides which settings of the file apply.
 - Shapes follow Purple Pen (`CourseObject.cs`, `SymDef.cs` at 201417f). The dot is upper purple, in every control circle
@@ -18,7 +18,10 @@ a map issue point and the crosses of a forbidden route, are out of its reach.
   and the inside of the digits is white too. Both grow with the course factor.
 - The outline is painted through `Overprint::own`, over the map and without Multiply, since Multiply cannot paint
   white. The number itself stays in the upper layer.
-- `circle_ratio` makes the crosses of a forbidden route larger. Their distance stays.
+- `circle_ratio` makes the crosses of a forbidden route larger, with their lines. Their distance stays, and wider
+  course lines do not change them.
+- `read_ppen_with_appearance` reads the settings and no other extra. `read_ppen_full` refuses a file for a punch
+  pattern or a text that has nothing to do with the look. A bad setting comes back as an error beside the event.
 
 ## Consequences
 - An outline covers the lower purple under it, as in Purple Pen, but no upper purple. A number over a hatch shows the

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use super::super::SpecialLooks;
 use freemapper_course::extras::MapIssueAt;
 use freemapper_course::{ControlKind, CourseFilter, CourseKind, FittedEvent, Special};
 use freemapper_omap::MapCoord;
@@ -182,7 +183,7 @@ fn an_outline_widens_the_box_of_a_number_on_every_side() {
 
 #[test]
 fn the_circle_ratio_grows_the_crosses_of_a_forbidden_route_but_not_their_number() {
-    let crosses = |ratio: f64| -> Vec<f64> {
+    let crosses = |ratio: f64| -> Vec<(f64, f64)> {
         let look = CourseLook {
             circle_ratio: ratio,
             ..CourseLook::default()
@@ -191,8 +192,8 @@ fn the_circle_ratio_grows_the_crosses_of_a_forbidden_route_but_not_their_number(
             .upper
             .iter()
             .filter_map(|s| match s {
-                Shape::Stroke { path, .. } if path.len() == 2 && path[0].1 > 80.0 => {
-                    Some((path[0].0 - path[1].0).hypot(path[0].1 - path[1].1))
+                Shape::Stroke { path, width, .. } if path.len() == 2 && path[0].1 > 80.0 => {
+                    Some(((path[0].0 - path[1].0).hypot(path[0].1 - path[1].1), *width))
                 }
                 _ => None,
             })
@@ -200,7 +201,8 @@ fn the_circle_ratio_grows_the_crosses_of_a_forbidden_route_but_not_their_number(
     };
     let (plain, large) = (crosses(1.0), crosses(1.5));
     assert_eq!((plain.len(), large.len()), (12, 12));
-    assert!(plain.iter().all(|l| near(*l, 3.0)) && large.iter().all(|l| near(*l, 4.5)));
+    assert!(plain.iter().all(|(l, w)| near(*l, 3.0) && near(*w, 0.35)));
+    assert!(large.iter().all(|(l, w)| near(*l, 4.5) && near(*w, 0.525)));
 }
 
 #[test]
@@ -235,4 +237,83 @@ fn the_circle_ratio_grows_the_bar_of_a_map_issue_point_and_its_obstacle() {
     let plain = stop_symbols(&c, &e, page, &sizes(), 1.0)[0].2;
     let large = stop_symbols_with_look(&c, &e, page, &sizes(), 1.0, &look)[0].2;
     assert!(near(large, 2.0 * plain));
+}
+
+/// Purple Pen keeps the crosses of a forbidden route as they are when the course lines get wider.
+#[test]
+fn wider_course_lines_leave_the_crosses_of_a_forbidden_route_alone() {
+    let mut wide = sizes();
+    wide.line_width_mm *= 4.0;
+    let c = course(CourseKind::Normal, &["S1", "31"]);
+    let o = overprint_with_course_look(
+        &c,
+        &sheet(),
+        &[],
+        page,
+        &wide,
+        1.0,
+        ScoreLabelStyle::Code,
+        None,
+        &CourseLook::default(),
+    );
+    let widths: Vec<f64> = o
+        .upper
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Stroke { path, width, .. } if path.len() == 2 && path[0].1 > 80.0 => {
+                Some(*width)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(widths.len(), 12);
+    assert!(widths.iter().all(|w| near(*w, 0.35)), "{widths:?}");
+}
+
+#[test]
+fn a_registration_mark_takes_both_ratios() {
+    let mut e = sheet();
+    e.specials = vec![Special::RegistrationMark {
+        id: None,
+        pt: MapCoord::new(10_000, 90_000),
+        courses: CourseFilter::All,
+    }];
+    let c = course(CourseKind::Normal, &["S1", "31"]);
+    let styles = Default::default();
+    let images = Default::default();
+    let looks = SpecialLooks {
+        styles: &styles,
+        images: &images,
+    };
+    let look = CourseLook {
+        circle_ratio: 1.5,
+        line_ratio: 2.0,
+        ..CourseLook::default()
+    };
+    let o = overprint_with_course_look(
+        &c,
+        &e,
+        &[],
+        page,
+        &sizes(),
+        1.0,
+        ScoreLabelStyle::Code,
+        Some(looks),
+        &look,
+    );
+    let arms: Vec<(f64, f64)> = o
+        .upper
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Stroke { path, width, .. } if path[0].1 > 80.0 => {
+                Some(((path[0].0 - path[1].0).hypot(path[0].1 - path[1].1), *width))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(arms.len(), 2);
+    assert!(
+        arms.iter().all(|(l, w)| near(*l, 6.0) && near(*w, 0.2)),
+        "{arms:?}"
+    );
 }

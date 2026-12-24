@@ -515,6 +515,8 @@ struct Scaled {
     forbidden_spacing: f64,
     /// Length of each arm of a forbidden-route cross.
     forbidden_cross: f64,
+    /// Line width of its arms.
+    forbidden_line: f64,
     /// Length and width of the bar of a map issue point.
     issue_length: f64,
     issue_width: f64,
@@ -528,6 +530,9 @@ const FORBIDDEN_CROSS_SPACING_MM: f64 = 5.0;
 /// ISOM 2017-2 set draws it (arms from (-1.061, 1.061) to (1.061, -1.061) mm): the cross spans 2.1 mm. ISSprOM
 /// 2019-2 has no symbol 711; sprint maps take the same size.
 const FORBIDDEN_CROSS_MM: f64 = 3.0;
+
+/// Line width (mm) of the arms. Purple Pen keeps it when the course lines get wider (`CourseObject.cs`).
+const FORBIDDEN_LINE_MM: f64 = 0.35;
 
 impl Scaled {
     fn new(sizes: &CourseSymbolSizes, f: f64) -> Self {
@@ -554,6 +559,7 @@ impl Scaled {
             refreshment_line: sizes.refreshment_line_mm * f,
             forbidden_spacing: FORBIDDEN_CROSS_SPACING_MM * f,
             forbidden_cross: FORBIDDEN_CROSS_MM * f,
+            forbidden_line: FORBIDDEN_LINE_MM * f,
             issue_length: MAP_ISSUE_LENGTH_MM * f,
             issue_width: MAP_ISSUE_WIDTH_MM * f,
         }
@@ -562,6 +568,7 @@ impl Scaled {
     /// The point symbols of fixed size times `ratio`.
     fn with_circle_ratio(mut self, ratio: f64) -> Self {
         self.forbidden_cross *= ratio;
+        self.forbidden_line *= ratio;
         self.issue_length *= ratio;
         self.issue_width *= ratio;
         self
@@ -819,6 +826,7 @@ pub fn overprint_with_course_look(
         sizes: &s,
         course_factor,
         geometry,
+        look,
     };
     let mut own = looks::OwnItems::default();
     for (i, special) in event.specials.iter().enumerate() {
@@ -970,15 +978,18 @@ fn special_shapes(
             match points[..] {
                 [] => {}
                 // Purple Pen's forbidden crossing: one cross.
-                [one] => o
-                    .upper
-                    .extend(symbols::cross(one, s.forbidden_cross, 0.0, s.line)),
+                [one] => o.upper.extend(symbols::cross(
+                    one,
+                    s.forbidden_cross,
+                    0.0,
+                    s.forbidden_line,
+                )),
                 // Crosses along the route, without a line between them.
                 _ => o.upper.extend(symbols::crosses_along(
                     &points,
                     s.forbidden_cross,
                     s.forbidden_spacing,
-                    s.line,
+                    s.forbidden_line,
                     budget,
                 )),
             }

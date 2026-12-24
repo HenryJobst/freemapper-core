@@ -9,6 +9,7 @@ use freemapper_course::extras::{
 };
 use freemapper_course::{
     CourseError, ItemScaling, RawEvent, read_ppen, read_ppen_full, read_ppen_styled,
+    read_ppen_with_appearance,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -318,4 +319,76 @@ fn extras_text_counts_against_the_text_budget() {
     assert!(read_ppen(xml.as_bytes()).is_ok());
     let msg = refused(xml.as_bytes());
     assert!(msg.contains("MiB"), "{msg}");
+}
+
+// --- The appearance alone -----------------------------------------------------------------------------
+
+/// `extras.ppen` with the attribute `name` of `course-appearance` set to `value`.
+fn with_setting(name: &str, value: &str) -> Vec<u8> {
+    let text = String::from_utf8(fixture("extras.ppen")).unwrap();
+    let start = text.find("<course-appearance").unwrap();
+    let end = start + text[start..].find('>').unwrap();
+    let element = &text[start..end];
+    let key = format!(" {name}=\"");
+    let element = match element.find(&key) {
+        Some(at) => {
+            let from = at + key.len();
+            let to = from + element[from..].find('"').unwrap();
+            format!("{}{value}{}", &element[..from], &element[to..])
+        }
+        None => element.replacen(
+            "<course-appearance",
+            &format!("<course-appearance{key}{value}\""),
+            1,
+        ),
+    };
+    format!("{}{element}{}", &text[..start], &text[end..]).into_bytes()
+}
+
+#[test]
+fn the_appearance_reader_gives_the_settings_the_full_reader_gives() {
+    for name in ["sampleevent8.ppen", "extras.ppen", "lincoln-park.ppen"] {
+        let bytes = fixture(name);
+        let (event, styles, appearance) = read_ppen_with_appearance(&bytes).unwrap();
+        let (full_event, full_styles, extras) = read_ppen_full(&bytes).unwrap();
+        assert_eq!((event, styles), (full_event, full_styles), "{name}");
+        let full = extras
+            .event
+            .appearance
+            .map(|a| freemapper_course::extras::Appearance {
+                descriptions_purple: None,
+                ocad_overprint: None,
+                ..a
+            });
+        assert_eq!(
+            appearance.unwrap().unwrap_or_default(),
+            full.unwrap_or_default(),
+            "{name}"
+        );
+    }
+}
+
+/// The full reader refuses this punch pattern; it says nothing about the look.
+#[test]
+fn the_appearance_reader_does_not_fail_on_other_extras() {
+    let bytes = edited(r#"punch-pattern size="5""#, r#"punch-pattern size="0""#);
+    assert!(read_ppen_full(&bytes).is_err());
+    let (_, _, appearance) = read_ppen_with_appearance(&bytes).unwrap();
+    assert!(appearance.unwrap().is_some());
+}
+
+#[test]
+fn a_bad_setting_is_named_and_leaves_the_event_alone() {
+    for (name, value) in [
+        ("control-circle-size-ratio", "NaN"),
+        ("number-outline-width", "INF"),
+        ("number-bold", "yes"),
+        ("line-width-ratio", "wide"),
+    ] {
+        let bytes = with_setting(name, value);
+        let (event, _, appearance) = read_ppen_with_appearance(&bytes).unwrap();
+        assert_eq!(event, read_ppen(&bytes).unwrap());
+        let message = appearance.unwrap_err().to_string();
+        assert!(message.contains(name), "{message}");
+    }
 }
