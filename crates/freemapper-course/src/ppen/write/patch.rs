@@ -540,65 +540,25 @@ struct Matches {
     trusted: bool,
 }
 
-fn match_objects(
+/// Gives event object `ei` the base object `bi`, which no other object gets.
+fn take(ei: usize, bi: usize, taken: &mut [bool], matched: &mut [Option<usize>]) {
+    taken[bi] = true;
+    matched[ei] = Some(bi);
+}
+
+/// The base control of each event control: by code, then by trusted id, then a derived point by
+/// its code or its place.
+fn match_controls(
     ev: &RawEvent,
-    variations: &[VariationCourse],
     v: &View<'_>,
-    ids_from_base: bool,
-) -> Result<Matches, PpenWriteError> {
+    by_code: &HashMap<&str, usize>,
+    by_derived: &HashMap<&str, usize>,
+    trusted: bool,
+) -> Vec<Option<usize>> {
     let st = v.st;
-    let mut by_code: HashMap<&str, usize> = HashMap::new();
-    let mut by_derived: HashMap<&str, usize> = HashMap::new();
-    for (i, rc) in v.reader.controls.iter().enumerate() {
-        let map = if st.controls[i].kind == PKind::Normal {
-            &mut by_code
-        } else {
-            &mut by_derived
-        };
-        map.insert(rc.code.as_str(), i);
-    }
-    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, pc) in st.courses.iter().enumerate() {
-        by_name.entry(pc.name.as_str()).or_default().push(i);
-    }
-
-    // Ids from another file: an id that disagrees with the base object the code or name names.
-    let mut trusted = ids_from_base;
-    for c in &ev.controls {
-        let map = if c.kind == ControlKind::Control {
-            &by_code
-        } else {
-            &by_derived
-        };
-        if let (Some(id), Some(&bi)) = (c.id, map.get(c.code.as_str()))
-            && st.controls[bi].id != i64::from(id)
-        {
-            trusted = false;
-        }
-    }
-    for c in &ev.courses {
-        if let (Some(id), Some(list)) = (c.id, by_name.get(c.name.as_str()))
-            && !list.iter().any(|&bi| st.courses[bi].id == i64::from(id))
-        {
-            trusted = false;
-        }
-    }
-    for c in variations {
-        if let (Some(id), Some(list)) = (c.id, by_name.get(c.name.as_str()))
-            && !list.iter().any(|&bi| st.courses[bi].id == i64::from(id))
-        {
-            trusted = false;
-        }
-    }
     let given = |id: Option<u32>| id.filter(|_| trusted).map(i64::from);
-
-    // Controls.
     let mut taken = vec![false; st.controls.len()];
     let mut controls = vec![None; ev.controls.len()];
-    let take = |ei: usize, bi: usize, taken: &mut Vec<bool>, m: &mut Vec<Option<usize>>| {
-        taken[bi] = true;
-        m[ei] = Some(bi);
-    };
     for (ei, c) in ev.controls.iter().enumerate() {
         if c.kind == ControlKind::Control
             && let Some(&bi) = by_code.get(c.code.as_str())
@@ -655,6 +615,62 @@ fn match_objects(
             take(ei, bi, &mut taken, &mut controls);
         }
     }
+    controls
+}
+
+fn match_objects(
+    ev: &RawEvent,
+    variations: &[VariationCourse],
+    v: &View<'_>,
+    ids_from_base: bool,
+) -> Result<Matches, PpenWriteError> {
+    let st = v.st;
+    let mut by_code: HashMap<&str, usize> = HashMap::new();
+    let mut by_derived: HashMap<&str, usize> = HashMap::new();
+    for (i, rc) in v.reader.controls.iter().enumerate() {
+        let map = if st.controls[i].kind == PKind::Normal {
+            &mut by_code
+        } else {
+            &mut by_derived
+        };
+        map.insert(rc.code.as_str(), i);
+    }
+    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, pc) in st.courses.iter().enumerate() {
+        by_name.entry(pc.name.as_str()).or_default().push(i);
+    }
+
+    // Ids from another file: an id that disagrees with the base object the code or name names.
+    let mut trusted = ids_from_base;
+    for c in &ev.controls {
+        let map = if c.kind == ControlKind::Control {
+            &by_code
+        } else {
+            &by_derived
+        };
+        if let (Some(id), Some(&bi)) = (c.id, map.get(c.code.as_str()))
+            && st.controls[bi].id != i64::from(id)
+        {
+            trusted = false;
+        }
+    }
+    for c in &ev.courses {
+        if let (Some(id), Some(list)) = (c.id, by_name.get(c.name.as_str()))
+            && !list.iter().any(|&bi| st.courses[bi].id == i64::from(id))
+        {
+            trusted = false;
+        }
+    }
+    for c in variations {
+        if let (Some(id), Some(list)) = (c.id, by_name.get(c.name.as_str()))
+            && !list.iter().any(|&bi| st.courses[bi].id == i64::from(id))
+        {
+            trusted = false;
+        }
+    }
+    let given = |id: Option<u32>| id.filter(|_| trusted).map(i64::from);
+
+    let controls = match_controls(ev, v, &by_code, &by_derived, trusted);
 
     // Courses.
     let mut taken = vec![false; st.courses.len()];
