@@ -166,6 +166,44 @@ fn auto_prefers_portrait_on_a_tie() {
 }
 
 #[test]
+fn both_orientations_report_their_overflow() {
+    let wide = |to| map(4000, SymbolSet::issprom_2019(), vec![line(edge(), to)]);
+    let doc = wide((300_000, 150_000));
+    let (_, auto) = render(&doc, &options(Orientation::Auto));
+    let [portrait, landscape] = auto.orientation_overflow.unwrap();
+    // 300.1 x 150.1 mm painted, on a frame of 200 x 287 or 287 x 200 mm: only the width sticks out.
+    let near =
+        |got: (f64, f64), dx: f64| (got.0 - dx * 150.1).abs() < 1e-6 && (got.1 - dx).abs() < 1e-9;
+    assert!(near(portrait, 100.1), "{portrait:?}");
+    assert!(near(landscape, 13.1), "{landscape:?}");
+    assert_eq!(auto.page_mm, (297.0, 210.0), "Auto takes the smaller one");
+    // A fixed orientation reports the same two, and each is the overflow of its own page.
+    for (orientation, own) in [
+        (Orientation::Portrait, portrait),
+        (Orientation::Landscape, landscape),
+    ] {
+        let (_, fixed) = render(&doc, &options(orientation));
+        assert_eq!(fixed.orientation_overflow, auto.orientation_overflow);
+        let (dx, dy) = fixed.overflow_mm.unwrap();
+        assert_eq!(dx + dy, own.1);
+    }
+    // It counts against the frame of the layout and from the centre it sets.
+    let moved = PageSpec {
+        frame_margin_mm: Some(0.0),
+        centre: Some(MapCoord::new(0, 75_000)),
+        ..options(Orientation::Auto)
+    };
+    let [portrait, landscape] = render(&doc, &moved).1.orientation_overflow.unwrap();
+    assert!(near(portrait, 195.05), "{portrait:?}");
+    assert!(near(landscape, 151.55), "{landscape:?}");
+    let fits = render(&wide((20_000, 20_000)), &options(Orientation::Auto)).1;
+    assert_eq!(fits.orientation_overflow, Some([(0.0, 0.0); 2]));
+    let empty = map(4000, SymbolSet::issprom_2019(), Vec::new());
+    let (_, report) = render(&empty, &options(Orientation::Auto));
+    assert_eq!(report.orientation_overflow, None);
+}
+
+#[test]
 fn sheet_tagged_north_line_variants_are_drawn() {
     // A variant 601.x (601.5, the blue north line) is a north line too (ADR 0023); a code
     // that only starts with the digits is not.
