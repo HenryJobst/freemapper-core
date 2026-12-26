@@ -6,6 +6,8 @@
 
 mod course_look;
 mod looks;
+#[cfg(test)]
+mod part_tests;
 mod symbols;
 
 use std::collections::{BTreeSet, HashMap};
@@ -246,7 +248,9 @@ pub fn number_size_styled(
 /// The course symbols of `course` on the page, as obstacles for control numbers: per stop on the map its index,
 /// centre and the radius out to the outer edge of its line (control circle, outer finish circle, the circle
 /// through the corners of a start or map exchange triangle, half a crossing point, the bar of a map issue point).
-/// Ends of marked routes and a map issue point drawn elsewhere on its route draw nothing here and are left out.
+/// Ends of marked routes, a map issue point drawn elsewhere on its route and an exchange point that ends a course
+/// part draw nothing here and are left out. A finish in `CoursePart::finish` comes last; it is no stop of the
+/// course, and its index is `course.stops.len()`.
 pub fn stop_symbols(
     course: &Course<MapCoord>,
     event: &FittedEvent,
@@ -274,7 +278,9 @@ pub fn stop_symbols_with_look(
     look: &CourseLook,
 ) -> Vec<(usize, Pt, f64)> {
     let s = Scaled::new(sizes, course_factor).with_circle_ratio(look.circle_ratio);
-    placed_stops(course, event, &to_page)
+    let mut placed = placed_stops(course, event, &to_page);
+    placed.push(placed_finish(course, event, &to_page));
+    placed
         .iter()
         .enumerate()
         .filter_map(|(i, p)| {
@@ -452,11 +458,19 @@ fn issue_bar(leg: &Leg<MapCoord>, points: &[Pt], s: &Scaled) -> Option<Shape> {
 }
 
 /// The stops of `course` on the page, `None` for a stop whose control is unknown or has no position.
+///
+/// A map exchange that ends a course part becomes a plain control when it is at a control. An exchange point of its
+/// own becomes the end of a marked route, which draws nothing and lets the leg run to the point.
 fn placed_stops<'a>(
     course: &'a Course<MapCoord>,
     event: &'a FittedEvent,
     to_page: &impl Fn(MapCoord) -> Pt,
 ) -> Vec<Option<Placed<'a>>> {
+    let exchange_at_the_end = course
+        .part
+        .as_ref()
+        .filter(|p| p.ends_at_exchange)
+        .and_then(|_| course.stops.len().checked_sub(1));
     let controls: HashMap<&str, &Control<MapCoord>> = event
         .controls
         .iter()
@@ -465,16 +479,51 @@ fn placed_stops<'a>(
     course
         .stops
         .iter()
-        .map(|stop| {
+        .enumerate()
+        .map(|(i, stop)| {
             let control = *controls.get(stop.control.as_str())?;
+            let kind = match stop.kind.unwrap_or(control.kind) {
+                ControlKind::MapExchange if exchange_at_the_end == Some(i) => {
+                    if control.kind == ControlKind::Control {
+                        ControlKind::Control
+                    } else {
+                        ControlKind::EndOfMarkedRoute
+                    }
+                }
+                kind => kind,
+            };
             Some(Placed {
                 at: to_page(control.position?),
-                kind: stop.kind.unwrap_or(control.kind),
+                kind,
                 control,
                 stop,
             })
         })
         .collect()
+}
+
+/// The finish that a course part shows besides its own stops, on the page.
+fn placed_finish<'a>(
+    course: &'a Course<MapCoord>,
+    event: &'a FittedEvent,
+    to_page: &impl Fn(MapCoord) -> Pt,
+) -> Option<Placed<'a>> {
+    let stop = course.part.as_ref()?.finish.as_ref()?;
+    // The last control of a code, as in `placed_stops`.
+    let control = event.controls.iter().rfind(|c| c.code == stop.control)?;
+    Some(Placed {
+        at: to_page(control.position?),
+        kind: ControlKind::Finish,
+        control,
+        stop,
+    })
+}
+
+/// The two circles of the finish `p`.
+fn finish_circles(p: &Placed<'_>, s: &Scaled) -> impl Iterator<Item = Shape> {
+    [s.finish_inner_r, s.finish_outer_r]
+        .into_iter()
+        .flat_map(move |r| symbols::circle(p.at, r, s.line, &p.stop.circle_gaps))
 }
 
 /// Length (mm) of the bar of a map issue point, ISOM 2017-2 symbol 702, across the marked route to the start.
@@ -601,7 +650,8 @@ impl Placed<'_> {
     }
 }
 
-/// Whether a special object with `filter` belongs to the course named `course`.
+/// Whether a special object with `filter` belongs to the course known to special objects as `course`
+/// ([`Course::filter_name`]).
 pub fn applies(filter: &CourseFilter, course: &str) -> bool {
     match filter {
         CourseFilter::All => true,
@@ -615,6 +665,9 @@ pub fn applies(filter: &CourseFilter, course: &str) -> bool {
 /// coordinate to page mm (the map frame and the page share the y direction). Sizes are `sizes` × `course_factor`,
 /// the course factor of the print scale (the app's rule set); leg gaps and offsets scale with the geometry
 /// factor `to_page` applies. Returns `below_priority` unset and the IOF purple: [`on_map`] sets both for a page.
+///
+/// A course part (`Course::part`) that ends at a map exchange draws a control there without the triangle. An exchange
+/// point of its own is left out, and the leg runs to the point. A finish in `CoursePart::finish` has no leg.
 pub fn overprint(
     course: &Course<MapCoord>,
     event: &FittedEvent,
@@ -750,12 +803,7 @@ pub fn overprint_with_course_look(
                 s.line,
                 &p.stop.circle_gaps,
             )),
-            ControlKind::Finish => {
-                for r in [s.finish_inner_r, s.finish_outer_r] {
-                    o.lower
-                        .extend(symbols::circle(p.at, r, s.line, &p.stop.circle_gaps));
-                }
-            }
+            ControlKind::Finish => o.lower.extend(finish_circles(p, &s)),
             ControlKind::CrossingPoint => {
                 // The way through runs along the course: from the point before to the point after.
                 let before = i
@@ -811,9 +859,13 @@ pub fn overprint_with_course_look(
         }
         o.upper.extend(issue_bar(leg, &drawn.points, &s));
     }
+    if let Some(finish) = placed_finish(course, event, &to_page) {
+        o.lower.extend(finish_circles(&finish, &s));
+    }
 
+    let special_name = course.filter_name();
     let sheet = looks::Sheet {
-        course: &course.name,
+        course: &special_name,
         to_page: &to_page,
         sizes: &s,
         course_factor,
@@ -829,7 +881,7 @@ pub fn overprint_with_course_look(
         }
         special_shapes(
             special,
-            &course.name,
+            &special_name,
             &to_page,
             &s,
             geometry,
@@ -886,9 +938,10 @@ pub struct WhiteOutClips {
     pub cut: bool,
 }
 
-/// The masks of the white-outs (`Special::WhiteOut`) that apply to `course`, in the frame `frame` (the page's
-/// `clip`): one clip for each ring, so that overlapping areas hide the union, in the order of the event.
-/// `to_page` maps a map coordinate to page mm, as for [`overprint`]. A ring of fewer than 3 points has no area
+/// The masks of the white-outs (`Special::WhiteOut`) that apply to `course`, the [`Course::filter_name`] of the
+/// course drawn, in the frame `frame` (the page's `clip`): one clip for each ring, so that overlapping areas
+/// hide the union, in the order of the event. `to_page` maps a map coordinate to page mm, as for [`overprint`].
+/// A ring of fewer than 3 points has no area
 /// and gives no clip. At most [`MAX_WHITE_OUTS`] clips are made; [`WhiteOutClips::cut`] says when more applied.
 ///
 /// A white-out hides the map and nothing else: the caller adds the clips to [`crate::page::RenderedPage::map_clips`],
@@ -922,7 +975,7 @@ pub fn white_out_clips(
     out
 }
 
-/// Adds the shapes of `special` to `o` when it applies to `course`.
+/// Adds the shapes of `special` to `o` when it applies to `course` ([`Course::filter_name`]).
 fn special_shapes(
     special: &Special<MapCoord>,
     course: &str,
