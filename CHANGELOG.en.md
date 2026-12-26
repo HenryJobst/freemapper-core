@@ -7,6 +7,12 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-26
+
+### Fixed
+
+- `freemapper-omap`: a sprint map that freemapper wrote as an OCAD file at 1:1000 is read with symbols at their standard size instead of a quarter of it. The reader recognises it by the walkable-area symbol, which schoolyard maps do not have. Schoolyard maps and files without that symbol are read as before.
+
 ## [0.55.0] - 2026-12-24
 
 ### Added
