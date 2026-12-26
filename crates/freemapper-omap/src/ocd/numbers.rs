@@ -90,6 +90,67 @@ pub(crate) fn code_for_number(number: i32, school_set: bool) -> Option<String> {
     set.id_for_code(&code).is_some().then_some(code)
 }
 
+/// The OCAD number freemapper's writer wants for a set code: the exception or the decimal rule. The
+/// inverse of [`code_for_number`].
+fn writer_number(code: &str) -> Option<i32> {
+    if let Some(&(_, number)) = EXCEPTIONS.iter().find(|(c, _)| *c == code) {
+        return Some(number);
+    }
+    let (main, sub) = code.split_once('.').unwrap_or((code, ""));
+    let main: i32 = main.parse().ok()?;
+    if sub.len() > 3 || !sub.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let sub: i32 = format!("{sub:0<3}").parse().ok()?;
+    main.checked_mul(1000)?.checked_add(sub)
+}
+
+/// A symbol name as freemapper's writer puts it into the file: trimmed, a dash as `-`, other
+/// characters outside ASCII left out, at most 63 characters. The sets have no letters that the
+/// writer transliterates.
+fn written_name(name: &str) -> String {
+    name.trim()
+        .chars()
+        .map(|c| if matches!(c, '–' | '—') { '-' } else { c })
+        .filter(char::is_ascii)
+        .take(63)
+        .collect()
+}
+
+/// The number that the symbol `number` of a freemapper file would have had if it had been free, or
+/// `None` when no set symbol of these thousands has this name at or below the number.
+///
+/// The writer moves a taken number to the next free one, and the outline of an area and a second text
+/// alignment take numbers too: with 501 in the file its outline is 501001, and 501.5 moves from there
+/// to 501002. The name says which symbol it is. The writer only counts up, so among symbols of one
+/// name (402 and 402.1) the nearest number at or below is the one. Only for files of freemapper: OCAD
+/// itself numbers a duplicated symbol the same way, and that one may look different.
+pub(crate) fn number_by_name(number: i32, name: &str) -> Option<i32> {
+    static NAMES: OnceLock<HashMap<String, Vec<i32>>> = OnceLock::new();
+    // The school set holds every symbol of ISSprOM too.
+    let names = NAMES.get_or_init(|| {
+        let set = school();
+        let mut names: HashMap<String, Vec<i32>> = HashMap::new();
+        for (id, name) in set.symbol_names() {
+            let Some(code) = set.code_of(id) else {
+                continue;
+            };
+            let numbers = names.entry(written_name(&name)).or_default();
+            numbers.extend(writer_number(code).filter(|n| n / 1000 != WRITER_FALLBACK));
+            if code == "410.1" {
+                numbers.push(SCHOOL_HEDGE);
+            }
+        }
+        names
+    });
+    names
+        .get(name)?
+        .iter()
+        .copied()
+        .filter(|&n| n <= number && n / 1000 == number / 1000)
+        .max()
+}
+
 /// Which embedded set a file's numbers belong to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SetChoice {
@@ -203,7 +264,7 @@ mod tests {
         assert_eq!(code_for_number(501_800, true).as_deref(), Some("501.8"));
         for (set, school_set) in [(issprom(), false), (school(), true)] {
             for (code, _) in set.codes() {
-                let Some(number) = plain_number(code) else {
+                let Some(number) = writer_number(code) else {
                     continue;
                 };
                 // The logo 999 is left out on purpose (see `WRITER_FALLBACK`).
@@ -224,19 +285,65 @@ mod tests {
         }
     }
 
-    /// The writer's decimal rule (freemapper `ocad_number` after the table).
-    fn plain_number(code: &str) -> Option<i32> {
-        let (main, sub) = code.split_once('.').unwrap_or((code, ""));
-        let main: i32 = main.parse().ok()?;
-        if sub.len() > 3 || !sub.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
+    #[test]
+    fn a_moved_number_is_named_back() {
+        let back = |n, name| number_by_name(n, name);
+        assert_eq!(back(501_002, "Paved area, light traffic"), Some(501_001));
+        assert_eq!(
+            back(301_002, "Uncrossable body of water (full colour), fill"),
+            Some(301_001)
+        );
+        // The number of the code itself.
+        assert_eq!(back(501_001, "Paved area, light traffic"), Some(501_001));
+        // The names of 402 and 402.1 are the same: the nearest number at or below counts.
+        let trees = "Open land with scattered trees";
+        assert_eq!(back(402_000, trees), Some(402_000));
+        assert_eq!(back(402_001, trees), Some(402_000));
+        assert_eq!(back(402_100, trees), Some(402_100));
+        assert_eq!(back(402_101, trees), Some(402_100));
+        // The hedge has its number in either set; the writer trims the leading space of the name.
+        let hedge = "Impassable vegetation, minimum width (hedge)";
+        assert_eq!(back(411_003, hedge), Some(411_002));
+        assert_eq!(back(410_003, hedge), Some(410_002));
+        // The writer turns the dash into ASCII.
+        assert_eq!(
+            back(530_001, "Prominent man-made feature - ring"),
+            Some(530_000)
+        );
+    }
+
+    #[test]
+    fn a_name_alone_does_not_make_a_number() {
+        // The writer only counts up, and within the thousands of the code.
+        assert_eq!(number_by_name(501_000, "Paved area, light traffic"), None);
+        assert_eq!(number_by_name(502_001, "Paved area, light traffic"), None);
+        assert_eq!(number_by_name(501_002, "Club area"), None);
+        assert_eq!(number_by_name(501_002, ""), None);
+        assert_eq!(number_by_name(999_001, "OpenOrienteering Logo"), None);
+        assert_eq!(number_by_name(i32::MIN, "Contour"), None);
+    }
+
+    /// Every symbol of both sets comes back from its writer number and its written name.
+    #[test]
+    fn every_code_has_a_written_name() {
+        for (set, count) in [(issprom(), 185), (school(), 191)] {
+            let names = set.symbol_names();
+            assert_eq!(names.len(), count);
+            for (id, name) in names {
+                let code = set.code_of(id).unwrap();
+                let Some(number) = writer_number(code) else {
+                    continue;
+                };
+                if number / 1000 == WRITER_FALLBACK {
+                    continue;
+                }
+                assert_eq!(
+                    number_by_name(number, &written_name(&name)),
+                    Some(number),
+                    "{code} {name}"
+                );
+            }
         }
-        let sub: i32 = if sub.is_empty() {
-            0
-        } else {
-            format!("{sub:0<3}").parse().ok()?
-        };
-        Some(main * 1000 + sub)
     }
 
     /// The writer's fallback for a code it cannot number is 999000 and up; 999 is also the

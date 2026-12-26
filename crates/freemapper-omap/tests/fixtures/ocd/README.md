@@ -13,9 +13,9 @@ The writer report of the run: `sprint` 20 objects written, `school` 28, `skipped
 for both. The `.omap` of a project holds two groups of objects that are freemapper's own and no map content: the
 walkable-area fill (symbol 990, part "base", sprint only) and the information block (title, scale bar, credit
 lines; symbols 991 to 994, part "peripheral information"). The writer writes them under the numbers 990000 to
-994000. The reader recognises them by number, object type and symbol name, leaves them out and counts them in
-`ocd_sheet_objects_ignored`; `ocd_roundtrip.rs` excludes the two parts from the comparison and checks the count
-(sprint 14, school 13). The walkable-area fill is not imported, so it is missing from what the reader returns.
+994000. The reader recognises them by number, object type and symbol name. It reads the fill as the base area, leaves
+the information block out and counts that in `ocd_sheet_objects_ignored`; `ocd_roundtrip.rs` excludes the part
+"peripheral information" from the comparison and checks the count (13 in both).
 
 The credit lines in these files ("(c) OpenStreetMap contributors, ODbL" and "(c) GeoBasis-DE/LGB 2026,
 dl-de/by-2-0") are the writer's default text for a sheet. The objects are synthetic test data, so the lines
@@ -39,7 +39,7 @@ What the writer does not carry, and so what `ocd_roundtrip.rs` does not compare:
 - Text alignment other than left: see the next item. The decode of centre and right is tested with
   hand-built records in `ocd/objects.rs`.
 - A second and third alignment of one text code: the writer gives them the next free numbers (704001, 704002),
-  which the reader cannot map back. The two texts drop with `ocd_symbol_unmapped`, and the test checks both
+  which the reader does not map back here, because `shapes.ocd` has none of freemapper's sheet symbols. The two texts drop with `ocd_symbol_unmapped`, and the test checks both
   that and the note (ADR 0051).
 
 ## Command

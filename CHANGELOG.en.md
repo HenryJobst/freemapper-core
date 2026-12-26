@@ -7,6 +7,10 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `freemapper-omap`: sprint maps that freemapper wrote as OCAD files are read in full. The walkable area comes back as the base area, as in the `.omap`. Water areas, bank lines and paved areas were missing when their symbol number was taken and freemapper had given them the next free one; the reader now finds such symbols by name. This includes files written earlier. Files without freemapper's own symbols are read as before (ADR 0051).
+
 ## [0.55.1] - 2026-12-26
 
 ### Fixed

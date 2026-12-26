@@ -5,8 +5,9 @@
 //!
 //! The symbols are mapped by number to the embedded sets (ISSprOM 2019 or school map 2019). Below
 //! 1:4000 the ISSprOM symbols are enlarged as freemapper writes them
-//! ([`crate::symbol_set::issprom_enlargement`]). What the reader leaves out goes to
-//! [`MapDocument::import_notes`] with one of the codes below.
+//! ([`crate::symbol_set::issprom_enlargement`]). In a file that freemapper wrote, a symbol
+//! whose number was taken is found by its name, and the walkable area is read as the base area.
+//! What the reader leaves out goes to [`MapDocument::import_notes`] with one of the codes below.
 
 mod container;
 mod numbers;
@@ -37,9 +38,8 @@ pub const OCD_TEMPLATE_IGNORED: &str = "ocd_template_ignored";
 /// Hidden objects, and objects of hidden symbols, are left out as OCAD leaves them out of its
 /// print. Info; `symbols` are the numbers, `count` the objects.
 pub const OCD_HIDDEN_IGNORED: &str = "ocd_hidden_ignored";
-/// Objects of freemapper's own sheet symbols (the walkable-area fill, the title, the texts and the
-/// scale bar, numbers 990 to 994, recognised by number, object type and symbol name) are left out
-/// without counting as unmapped. Info; `count` is the number of objects, `symbols` is empty.
+/// Objects of freemapper's own sheet symbols (the title, the texts and the scale bar, numbers 991 to
+/// 994, recognised by number, object type and symbol name) are left out without counting as unmapped. Info; `count` is the number of objects, `symbols` is empty.
 pub const OCD_SHEET_OBJECTS_IGNORED: &str = "ocd_sheet_objects_ignored";
 /// The object index ends at a full block whose link leads outside the file: the file is cut off
 /// and objects after that point are missing. Warning; `count` is the number of objects read.

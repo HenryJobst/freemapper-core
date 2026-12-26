@@ -57,6 +57,13 @@ pub fn issprom_enlargement(scale: u32) -> f64 {
 /// say.
 pub const CURRENT_VERSION: u32 = 9;
 
+/// freemapper's walkable area (belaufbare Fläche), the base area under a sprint map: symbol and colour
+/// as its `SymbolSet::with_walkable_area` appends them (freemapper ADR 0069). The colour is the mix of
+/// "Lower brown 30%" at a priority behind every other one, so it is painted first.
+pub(crate) const WALKABLE_AREA_CODE: &str = "990";
+const WALKABLE_AREA_SYMBOL: &str = r#"<symbol type="4" id="@" code="990" name="Walkable area (base fill)"><area_symbol inner_color="{priority}" min_area="0" patterns="0"/></symbol>"#;
+const WALKABLE_AREA_COLOUR: &str = r#"<color priority="{priority}" name="Lower brown 30% for walkable area" c="0.06" m="0.23" y="0.33" k="0" opacity="1"><spotcolors knockout="true"><component factor="0.3" spotcolor="8"/></spotcolors><cmyk method="custom"/><rgb method="cmyk" r="0.94" g="0.77" b="0.67"/></color>"#;
+
 const ISSPROM_2019_4000: &str = include_str!("../assets/symbol-sets/ISSprOM 2019_4000.omap");
 
 impl SymbolSet {
@@ -226,6 +233,31 @@ impl SymbolSet {
         self.with_additions(SHEET_ADDITIONS)
     }
 
+    /// This set plus freemapper's walkable area ([`WALKABLE_AREA_CODE`]) on a colour of its own behind
+    /// all others. Existing priorities and ids stay.
+    pub(crate) fn with_walkable_area(&self) -> Self {
+        let count: usize = first_attribute_after(&self.colors_xml, "<colors ", "count")
+            .and_then(|c| c.parse().ok())
+            .expect("colours fragment has a count");
+        let priority = count.to_string();
+        let closing = self
+            .colors_xml
+            .rfind("</colors>")
+            .expect("colours fragment is closed");
+        let mut set = self.clone();
+        set.colors_xml = format!(
+            "{}{}\n</colors>",
+            &self.colors_xml[..closing],
+            WALKABLE_AREA_COLOUR.replace("{priority}", &priority)
+        )
+        .replacen(
+            &format!(r#"<colors count="{count}""#),
+            &format!(r#"<colors count="{}""#, count + 1),
+            1,
+        );
+        set.with_additions(&WALKABLE_AREA_SYMBOL.replace("{priority}", &priority))
+    }
+
     /// Appends symbols given one per line with `id="@"`; they get consecutive ids after the
     /// highest existing id, so existing ids stay unchanged.
     pub fn with_additions(&self, additions_xml: &str) -> Self {
@@ -305,6 +337,41 @@ impl SymbolSet {
                     .starts_with(&marker)
                     .then(|| rest[..digits].parse().ok())?
             })
+    }
+
+    /// Id and name of every top-level symbol, in file order.
+    pub(crate) fn symbol_names(&self) -> Vec<(u32, String)> {
+        use quick_xml::Reader;
+        use quick_xml::events::Event;
+
+        let mut reader = Reader::from_str(&self.symbols_xml);
+        let mut names = Vec::new();
+        // Open elements: `symbols` is 1, so a top-level symbol opens at 1 and the parts of a point
+        // symbol deeper.
+        let mut depth = 0usize;
+        loop {
+            // The fragment was read when the set was built, so an error does not occur.
+            let (e, opens) = match reader.read_event() {
+                Ok(Event::Start(e)) => (e, true),
+                Ok(Event::Empty(e)) => (e, false),
+                Ok(Event::End(_)) => {
+                    depth = depth.saturating_sub(1);
+                    continue;
+                }
+                Ok(Event::Eof) | Err(_) => break,
+                Ok(_) => continue,
+            };
+            if depth == 1 && e.name().as_ref() == "symbol" {
+                let text = |name| attribute(&e, name).ok().flatten();
+                if let (Some(id), Some(name)) =
+                    (text("id").and_then(|id| id.parse().ok()), text("name"))
+                {
+                    names.push((id, name));
+                }
+            }
+            depth += usize::from(opens);
+        }
+        names
     }
 
     pub fn symbol_count(&self) -> usize {

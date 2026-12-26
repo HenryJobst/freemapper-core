@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use super::container::{Container, ObjectRecord, bad};
-use super::numbers::{SetChoice, choose_set, code_for_number, issprom, school};
+use super::numbers::{SetChoice, choose_set, code_for_number, issprom, number_by_name, school};
 use super::strings::read_georef;
 use super::symbols::SymbolTable;
 use super::{
@@ -23,9 +23,10 @@ use super::{
     OCD_SHEET_OBJECTS_IGNORED, OCD_SYMBOL_UNMAPPED, OCD_TEMPLATE_IGNORED,
 };
 use crate::coord::{FLAG_CLOSE, FLAG_CURVE_START, FLAG_DASH, FLAG_HOLE};
-use crate::symbol_set::issprom_enlargement;
+use crate::symbol_set::{WALKABLE_AREA_CODE, issprom_enlargement};
 use crate::{
-    ImportNote, ImportSeverity, MapCoord, MapDocument, MapObject, MapObjectKind, MapPart, OmapError,
+    ImportNote, ImportSeverity, MapCoord, MapDocument, MapObject, MapObjectKind, MapPart,
+    OmapError, SymbolSet,
 };
 
 /// The one scale freemapper writes schoolyard maps at; an ISSprOM file there gets no sprint enlargement.
@@ -41,6 +42,12 @@ pub(crate) const MAX_COORDS_PER_FILE: usize = 1 << 24;
 
 /// The name of the one part, as OOM names the part of a new map.
 const PART_NAME: &str = "default part";
+/// Part and tag of freemapper's base area in its `.omap`; page builders know it by the tag
+/// (`freemapper_render::build::BASE_TAG`).
+const BASE_PART: &str = "base";
+const BASE_TAG: (&str, &str) = ("freemapper:source", "base");
+/// Thousands of the walkable-area symbol in [`SHEET_SYMBOLS`].
+const WALKABLE_AREA: i32 = 990;
 /// String type of a background map (reference section 7).
 const STRING_TEMPLATE: i32 = 8;
 /// How many symbol numbers the refusal names before it says how many more there are.
@@ -340,10 +347,11 @@ fn alignment(a: i16) -> (u8, u8) {
 
 /// The symbols freemapper's writer numbers itself, by thousands: the walkable-area fill (990), the
 /// map title, text and small text (991 to 993) and the bar scale line (994), with the object
-/// type and the name the writer gives them. A second alignment or a border takes a number
+/// type and the name the writer gives them. The fill is read as the base area, the others are left
+/// out. A second alignment or a border takes a number
 /// above (993001), which the thousands cover.
 const SHEET_SYMBOLS: [(i32, u8, &str); 5] = [
-    (990, SYMBOL_AREA, "Walkable area (base fill)"),
+    (WALKABLE_AREA, SYMBOL_AREA, "Walkable area (base fill)"),
     (991, SYMBOL_TEXT, "Map title"),
     (992, SYMBOL_TEXT, "Map text"),
     (993, SYMBOL_TEXT, "Map small text"),
@@ -431,7 +439,29 @@ fn fits(otp: u8, ty: u32) -> bool {
 /// Whether the file has freemapper's walkable-area symbol. The writer puts it into every sprint
 /// map, used or not, and never into a school map.
 fn has_walkable_area(infos: &HashMap<i32, SymbolInfo>) -> bool {
-    infos.iter().any(|(&n, i)| i.sheet && n / 1000 == 990)
+    infos
+        .iter()
+        .any(|(&n, i)| i.sheet && n / 1000 == WALKABLE_AREA)
+}
+
+/// The numbers freemapper's writer moved because they were taken, with the number each stands for
+/// (see [`number_by_name`]). Empty for a file without one of freemapper's sheet symbols, which every
+/// map it writes has. The first record of a number wins, as in [`symbol_infos`].
+fn moved_numbers(
+    records: &[&[u8]],
+    table: &SymbolTable,
+    infos: &HashMap<i32, SymbolInfo>,
+) -> HashMap<i32, i32> {
+    if !infos.values().any(|i| i.sheet) {
+        return HashMap::new();
+    }
+    let mut out = HashMap::new();
+    for (rec, &number) in records.iter().zip(&table.numbers) {
+        out.entry(number)
+            .or_insert_with(|| number_by_name(number, &symbol_name(rec)).unwrap_or(number));
+    }
+    out.retain(|from, to| from != to);
+    out
 }
 
 /// Whether the object has a symbol of freemapper's sheet (see [`is_sheet_symbol`]).
@@ -527,6 +557,8 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     let symbol_records = container.symbol_records()?;
     let table = SymbolTable::read(&symbol_records)?;
     let infos = symbol_infos(&symbol_records, &table);
+    let moved = moved_numbers(&symbol_records, &table, &infos);
+    let number_of = |h: &Header| moved.get(&h.symbol).copied().unwrap_or(h.symbol);
     let records = container.object_records()?;
     let cut = container.object_chain_cut()?;
     let hidden_by = |record: &ObjectRecord, h: &Header| {
@@ -539,7 +571,7 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     for record in &records {
         let h = header(record.bytes, limits)?;
         if !hidden_by(record, &h) && !sheet(&h, &infos) && supported(&h, &infos) {
-            numbers.push(h.symbol);
+            numbers.push(number_of(&h));
         }
     }
     let school_set = choose_set(&numbers) == SetChoice::School;
@@ -547,7 +579,7 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     let types = symbol_types(school_set);
     let mut resolved: HashMap<i32, Option<(u32, u32)>> = HashMap::new();
 
-    let mut objects = Vec::new();
+    let (mut objects, mut base) = (Vec::new(), Vec::new());
     let (mut unmapped, mut unsupported, mut hidden) =
         (Tally::default(), Tally::default(), Tally::default());
     let mut sheet_objects = 0usize;
@@ -560,7 +592,15 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
             continue;
         }
         if sheet(&h, &infos) {
-            sheet_objects += 1;
+            if h.symbol / 1000 == WALKABLE_AREA && h.otp == OTP_AREA && h.n_item > 0 {
+                budget += h.n_item;
+                if budget > limits.per_file {
+                    return Err(bad("it has too many coordinates"));
+                }
+                base.push(area_coords(&coords(rec, &h)?));
+            } else {
+                sheet_objects += 1;
+            }
             continue;
         }
         if !supported(&h, &infos) {
@@ -569,7 +609,7 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
         }
         considered += 1;
         let symbol = *resolved.entry(h.symbol).or_insert_with(|| {
-            let code = code_for_number(h.symbol, school_set)?;
+            let code = code_for_number(number_of(&h), school_set)?;
             let id = set.id_for_code(&code)?;
             Some((id, *types.get(&id)?))
         });
@@ -689,17 +729,41 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
     };
     // As in a `.omap`, where the set is the file's own and has the file's scale.
     symbol_set.scale_denominator = georef.scale_denominator;
+    let mut parts = vec![MapPart {
+        name: PART_NAME.to_owned(),
+        objects,
+    }];
+    if !base.is_empty() {
+        symbol_set = symbol_set.with_walkable_area();
+        parts.extend(base_part(&symbol_set, base));
+    }
     Ok(MapDocument {
         notes: String::new(),
         georef,
         symbol_set,
-        parts: vec![MapPart {
-            name: PART_NAME.to_owned(),
-            objects,
-        }],
+        parts,
         templates: Vec::new(),
         unknown_objects: 0,
         import_notes,
+    })
+}
+
+/// freemapper's base area as its `.omap` holds it: a part of its own with the tagged areas.
+fn base_part(set: &SymbolSet, areas: Vec<Vec<MapCoord>>) -> Option<MapPart> {
+    let symbol_id = set.id_for_code(WALKABLE_AREA_CODE)?;
+    let objects = areas
+        .into_iter()
+        .map(|coords| MapObject {
+            symbol_id,
+            kind: MapObjectKind::Path,
+            coords,
+            tags: vec![(BASE_TAG.0.to_owned(), BASE_TAG.1.to_owned())],
+            pattern: None,
+        })
+        .collect();
+    Some(MapPart {
+        name: BASE_PART.to_owned(),
+        objects,
     })
 }
 
@@ -1427,9 +1491,7 @@ mod tests {
 
     #[test]
     fn freemappers_sheet_objects_are_ignored_with_one_info_note() {
-        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
         let b = sheet_symbols()
-            .object(object(990_000, 3, 0, &square, None))
             .object(object(991_000, 4, 0, &[c(0, 0)], Some("Title")))
             .object(line(994_000, &[c(0, 0), c(100, 0)]))
             .object(line(994_001, &[c(0, 0), c(100, 0)]))
@@ -1437,16 +1499,151 @@ mod tests {
             .build();
         let doc = read(&b);
         assert_eq!(objects(&doc).len(), 1);
-        // No unmapped warning and no "mostly unmapped", although 4 of 5 objects are left out.
+        // No unmapped warning and no "mostly unmapped", although 3 of 4 objects are left out.
         assert_eq!(
             doc.import_notes,
             vec![ImportNote {
                 code: OCD_SHEET_OBJECTS_IGNORED,
                 severity: ImportSeverity::Info,
                 symbols: Vec::new(),
-                count: 4,
+                count: 3,
             }]
         );
+        // No walkable area is used, so the set stays the plain one.
+        assert_eq!(doc.symbol_set.id_for_code("990"), None);
+        assert_eq!(doc.parts.len(), 1);
+    }
+
+    /// The walkable area comes back as the base area of the `.omap`: symbol 990 on its own colour
+    /// behind all others, in the part `base`, with the tag the page builder knows it by.
+    #[test]
+    fn the_walkable_area_is_read_as_the_base_area() {
+        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
+        let b = sheet_symbols()
+            .object(object(990_000, 3, 0, &square, None))
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .build();
+        let doc = read(&b);
+        assert!(doc.import_notes.is_empty(), "{:?}", doc.import_notes);
+        assert_eq!(doc.parts.len(), 2);
+        assert_eq!(doc.parts[0].name, "default part");
+        let base = &doc.parts[1];
+        assert_eq!(base.name, "base");
+        assert_eq!(
+            base.objects,
+            [MapObject {
+                symbol_id: doc.symbol_set.id_for_code("990").unwrap(),
+                kind: MapObjectKind::Path,
+                coords: closed_ring(&[(0, 0), (1000, 0), (1000, -1000)]),
+                tags: vec![("freemapper:source".into(), "base".into())],
+                pattern: None,
+            }]
+        );
+        assert!(
+            doc.symbol_set
+                .colors_xml
+                .contains(r#"<color priority="32" name="Lower brown 30% for walkable area""#)
+        );
+        assert!(doc.symbol_set.symbols_xml.contains(r#"inner_color="32""#));
+        // The ids of the set stay, so the other objects keep their symbols.
+        assert_eq!(doc.parts[0].objects[0].symbol_id, id("506"));
+    }
+
+    #[test]
+    fn a_file_with_only_the_walkable_area_has_nothing_to_print() {
+        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
+        let b = sheet_symbols()
+            .object(object(990_000, 3, 0, &square, None))
+            .build();
+        assert!(message(read_document(&b)).contains("no map objects"));
+    }
+
+    #[test]
+    fn the_walkable_area_counts_for_the_coordinate_budget() {
+        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
+        let b = sheet_symbols()
+            .object(object(990_000, 3, 0, &square, None))
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .build();
+        let with = |per_file| {
+            read_with(
+                &b,
+                Limits {
+                    per_file,
+                    ..Limits::default()
+                },
+            )
+        };
+        assert!(with(6).is_ok());
+        assert!(message(with(5)).contains("too many coordinates"));
+    }
+
+    /// The symbols as freemapper writes them for a sprint map with the whole set: the outlines of
+    /// 301 and 501 take the numbers of 301.1 and 501.5, which move on with 301.6 (freemapper-print
+    /// issue 46).
+    fn shifted_symbols() -> Ocd {
+        [
+            (301_001, 2, "Uncrossable body of water (full colour) border"),
+            (301_000, 3, "Uncrossable body of water (full colour)"),
+            (301_002, 3, "Uncrossable body of water (full colour), fill"),
+            (301_003, 2, "Uncrossable body of water, bank line"),
+            (501_001, 2, "Paved area, light traffic, with border border"),
+            (501_000, 3, "Paved area, light traffic, with border"),
+            (501_002, 3, "Paved area, light traffic"),
+        ]
+        .into_iter()
+        .fold(Ocd::new(), |ocd, (n, otp, name)| {
+            ocd.symbol(named(symbol(n, otp), name))
+        })
+    }
+
+    fn shifted_objects(ocd: Ocd) -> Ocd {
+        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
+        ocd.object(object(301_002, 3, 0, &square, None))
+            .object(line(301_003, &[c(0, 0), c(100, 0)]))
+            .object(object(501_002, 3, 0, &square, None))
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+    }
+
+    #[test]
+    fn freemappers_moved_numbers_are_found_by_name() {
+        let doc = read(
+            &shifted_objects(shifted_symbols().symbol(named(symbol(994_000, 2), "Bar scale line")))
+                .build(),
+        );
+        assert!(doc.import_notes.is_empty(), "{:?}", doc.import_notes);
+        let ids: Vec<u32> = objects(&doc).iter().map(|o| o.symbol_id).collect();
+        assert_eq!(ids, [id("301.1"), id("301.6"), id("501.5"), id("506")]);
+    }
+
+    /// Without one of freemapper's own symbols the file is somebody else's: OCAD gives a duplicated
+    /// symbol the next free number under the same name, and such a symbol stays unmapped.
+    #[test]
+    fn another_programs_numbers_are_not_matched_by_name() {
+        let doc = read(&shifted_objects(shifted_symbols()).build());
+        let ids: Vec<u32> = objects(&doc).iter().map(|o| o.symbol_id).collect();
+        assert_eq!(ids, [id("506")]);
+        assert_eq!(
+            note(&doc, OCD_SYMBOL_UNMAPPED).unwrap().symbols,
+            [301_002, 301_003, 501_002]
+        );
+    }
+
+    /// A moved number counts for the choice of the set under the number it stands for.
+    #[test]
+    fn a_moved_school_symbol_chooses_the_school_set() {
+        let doc = read(
+            &Ocd::new()
+                .symbol(named(symbol(991_000, 4), "Map title"))
+                .symbol(named(symbol(544_001, 1), "Pole, small pylon"))
+                .object(point(544_001, 0, c(0, 0)))
+                .build(),
+        );
+        assert_eq!(
+            objects(&doc)[0].symbol_id,
+            school().id_for_code("544").unwrap()
+        );
+        assert!(doc.import_notes.is_empty(), "{:?}", doc.import_notes);
     }
 
     #[test]
