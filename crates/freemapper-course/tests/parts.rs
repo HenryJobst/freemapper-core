@@ -4,10 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use freemapper_course::model::{Course, CourseFilter, RawPoint};
+use freemapper_course::model::{Course, CourseFilter, MAX_TOTAL_TEXT_BYTES, RawPoint, Special};
 use freemapper_course::{
-    PartData, RawEvent, course_parts, part_name, read_ppen, read_ppen_parts, share_part_specials,
-    share_specials,
+    CourseError, PartData, RawEvent, course_parts, part_count, part_name, read_ppen,
+    read_ppen_parts, share_part_specials, share_specials,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -189,6 +189,72 @@ fn no_finish_without_the_option_and_never_on_the_last_part() {
     assert_eq!(parts[0].part.as_ref().unwrap().finish, None);
 }
 
+#[test]
+fn the_finish_of_a_part_counts_towards_its_points() {
+    let ev = event("parts.ppen");
+    let mut whole = course(&ev, "Wechsel").clone();
+    whole.stops.last_mut().unwrap().circle_gaps = vec![(0.0, 10.0), (20.0, 30.0)];
+    let parts = course_parts(&whole, &ev.controls, &set(&[1]));
+    // One bend on part 1, and the two gaps of the finish it shows.
+    assert_eq!(parts[0].points(), 3);
+}
+
+/// [`share_part_specials`] with the whole text budget of a file.
+fn share(
+    specials: &mut [Special<RawPoint>],
+    data: &PartData,
+    limits: &str,
+    part: &Course<RawPoint>,
+) {
+    let mut left = MAX_TOTAL_TEXT_BYTES;
+    share_part_specials(specials, data, limits, part, &mut left).unwrap();
+}
+
+#[test]
+fn every_added_name_is_paid_from_the_text_budget() {
+    let bytes = fixture("parts.ppen");
+    let ev = read_ppen(&bytes).unwrap();
+    let data = read_ppen_parts(&bytes).unwrap();
+    let part = &cut(&ev, "Wechsel", &[])[0];
+    // Part 1 is added to the water and to the text, not to the object for all courses.
+    let needed = 2 * "Wechsel\u{1F}1".len();
+    let share_with = |mut left: usize| {
+        let mut specials = ev.specials.clone();
+        let result = share_part_specials(&mut specials, &data, "Wechsel", part, &mut left);
+        (result, left, specials)
+    };
+    let (result, left, _) = share_with(needed);
+    result.unwrap();
+    assert_eq!(left, 0);
+    let (result, _, specials) = share_with(needed - 1);
+    assert!(matches!(result, Err(CourseError::Limit(_))), "{result:?}");
+    // The first name fitted; the one that did not was not added.
+    let added = specials
+        .iter()
+        .filter(|s| matches!(s.courses(), CourseFilter::Only(n) if n.len() > 1))
+        .count();
+    assert_eq!(added, 1);
+}
+
+#[test]
+fn part_count_agrees_with_course_parts() {
+    let mut cut_courses = 0;
+    for name in ["parts.ppen", "ppen/sampleevent8.ppen"] {
+        let ev = event(name);
+        for c in &ev.courses {
+            let parts = course_parts(c, &ev.controls, &BTreeSet::new());
+            assert_eq!(
+                part_count(c, &ev.controls),
+                parts.len().max(1),
+                "{name} {}",
+                c.name
+            );
+            cut_courses += usize::from(!parts.is_empty());
+        }
+    }
+    assert_eq!(cut_courses, 4);
+}
+
 /// The names each special object of `ev` is limited to; `None` for all courses.
 fn filters(ev: &RawEvent) -> Vec<Option<Vec<String>>> {
     ev.specials
@@ -224,7 +290,7 @@ fn specials_follow_their_part() {
     let parts = cut(&ev, "Wechsel", &[]);
     for _ in 0..2 {
         for p in &parts {
-            share_part_specials(&mut ev.specials, &data, "Wechsel", p);
+            share(&mut ev.specials, &data, "Wechsel", p);
         }
     }
     assert_eq!(
@@ -246,7 +312,7 @@ fn a_part_of_a_variation_takes_the_limits_of_its_base_course() {
     variation.name = "Wechsel A".into();
     share_specials(&mut ev.specials, "Wechsel", "Wechsel A");
     for p in course_parts(&variation, &ev.controls, &BTreeSet::new()) {
-        share_part_specials(&mut ev.specials, &data, "Wechsel", &p);
+        share(&mut ev.specials, &data, "Wechsel", &p);
     }
     assert_eq!(
         filters(&ev)[..2],
@@ -272,9 +338,9 @@ fn a_course_with_the_name_of_a_part_gets_nothing() {
         name: "Wechsel-2".into(),
         ..Course::default()
     };
-    share_part_specials(&mut ev.specials, &data, "Wechsel", &parts[1]);
+    share(&mut ev.specials, &data, "Wechsel", &parts[1]);
     // A whole course has no part, so it is given nothing either.
-    share_part_specials(&mut ev.specials, &data, "Wechsel-2", &plain);
+    share(&mut ev.specials, &data, "Wechsel-2", &plain);
     assert!(
         filters(&ev)
             .iter()
@@ -285,7 +351,7 @@ fn a_course_with_the_name_of_a_part_gets_nothing() {
 }
 
 #[test]
-fn the_event_is_unchanged() {
+fn read_ppen_gives_no_course_a_part() {
     let dir = format!("{}/tests/fixtures/courses", env!("CARGO_MANIFEST_DIR"));
     let mut read = 0;
     for dir in [dir.clone(), format!("{dir}/ppen")] {

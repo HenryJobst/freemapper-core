@@ -7,7 +7,10 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::model::{Control, ControlKind, Course, CourseFilter, CourseKind, Special, Stop};
+use crate::CourseError;
+use crate::model::{
+    Control, ControlKind, Course, CourseFilter, CourseKind, MAX_TOTAL_TEXT_BYTES, Special, Stop,
+};
 
 /// What a part knows of the course it was cut from.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,28 +49,53 @@ pub fn part_name(course: &str, number: u32) -> String {
     format!("{course}-{number}")
 }
 
+/// The indexes of the stops that cut `course`.
+fn cuts<P>(course: &Course<P>, controls: &HashMap<&str, &Control<P>>) -> Vec<usize> {
+    if course.kind == CourseKind::Score {
+        return Vec::new();
+    }
+    let last = course.stops.len().saturating_sub(1);
+    (1..last)
+        .filter(|&i| {
+            let s = &course.stops[i];
+            let kind = s
+                .kind
+                .or_else(|| Some(controls.get(s.control.as_str())?.kind));
+            kind == Some(ControlKind::MapExchange)
+        })
+        .collect()
+}
+
+fn by_code<P>(controls: &[Control<P>]) -> HashMap<&str, &Control<P>> {
+    controls.iter().map(|c| (c.code.as_str(), c)).collect()
+}
+
+/// How many parts [`course_parts`] cuts `course` into; 1 for a course nothing cuts. It copies no part of the
+/// course.
+pub fn part_count<P>(course: &Course<P>, controls: &[Control<P>]) -> usize {
+    cuts(course, &by_code(controls)).len() + 1
+}
+
 /// The parts of `course` in running order, cut at each map exchange that is neither its first nor its last stop;
 /// empty when nothing cuts it. A score course is never cut. `show_finish` holds the numbers of the parts that
 /// show the finish.
+///
+/// Every part is a copy: a caller pays [`Course::points`] of each one, and should count the parts with
+/// [`part_count`] before cutting.
 pub fn course_parts<P: Clone>(
     course: &Course<P>,
     controls: &[Control<P>],
     show_finish: &BTreeSet<u32>,
 ) -> Vec<Course<P>> {
-    if course.kind == CourseKind::Score {
+    let count = part_count(course, controls);
+    if count == 1 {
         return Vec::new();
     }
-    let by_code: HashMap<&str, &Control<P>> =
-        controls.iter().map(|c| (c.code.as_str(), c)).collect();
+    let by_code = by_code(controls);
     let control = |s: &Stop| by_code.get(s.control.as_str()).copied();
     let kind = |s: &Stop| s.kind.or_else(|| control(s).map(|c| c.kind));
     let last = course.stops.len().saturating_sub(1);
-    let cuts: Vec<usize> = (1..last)
-        .filter(|&i| kind(&course.stops[i]) == Some(ControlKind::MapExchange))
-        .collect();
-    if cuts.is_empty() {
-        return Vec::new();
-    }
+    let cuts = cuts(course, &by_code);
     let numbered: Vec<bool> = course
         .stops
         .iter()
@@ -78,7 +106,6 @@ pub fn course_parts<P: Clone>(
         .stops
         .last()
         .filter(|s| kind(s) == Some(ControlKind::Finish));
-    let count = cuts.len() + 1;
     let starts = std::iter::once(0).chain(cuts.iter().copied());
     let ends = cuts.iter().copied().chain([last]);
     let mut before = 0;
@@ -134,15 +161,21 @@ pub fn course_parts<P: Clone>(
 /// Lets the special objects of `part`'s course apply to `part` where `data` does not limit them to other parts:
 /// [`Course::filter_name`] is added to every [`CourseFilter::Only`] list that holds that course (once), and
 /// [`CourseFilter::All`] stays as it is. `limits` is the name under which `data` lists the course, which for a
-/// variation is its base course. A whole course is given nothing.
+/// variation is its base course. A whole course is given nothing. `data` names special objects by their index, so
+/// `specials` must be in the order of `RawEvent::specials` of the file `data` was read from.
+///
+/// Each added name takes its length in bytes from `text_left`; start with
+/// [`MAX_TOTAL_TEXT_BYTES`](crate::model::MAX_TOTAL_TEXT_BYTES) for all parts of a file. A name that does not fit is
+/// a [`CourseError::Limit`]; `specials` may then be partly changed.
 pub fn share_part_specials<P>(
     specials: &mut [Special<P>],
     data: &PartData,
     limits: &str,
     part: &Course<P>,
-) {
+    text_left: &mut usize,
+) -> Result<(), CourseError> {
     let Some(p) = &part.part else {
-        return;
+        return Ok(());
     };
     let name = part.filter_name();
     for (i, s) in specials.iter_mut().enumerate() {
@@ -156,15 +189,23 @@ pub fn share_part_specials<P>(
             && names.contains(&p.course)
             && !names.iter().any(|n| *n == name)
         {
+            *text_left = text_left.checked_sub(name.len()).ok_or_else(|| {
+                CourseError::Limit(format!(
+                    "more than {} MiB of part names in the special objects",
+                    MAX_TOTAL_TEXT_BYTES / (1024 * 1024)
+                ))
+            })?;
             names.push(name.to_string());
         }
     }
+    Ok(())
 }
 
 impl<P> Course<P> {
-    /// The name special objects know this course by: its own name, and for a part one that no course of a file
-    /// has (the separator U+001F is not allowed in XML), so that a course that happens to be called like a part
-    /// shares no object with it.
+    /// The name special objects know this course by: its own name, and for a part one with the separator U+001F,
+    /// so that a course that happens to be called like a part shares no object with it. Valid XML 1.0 cannot
+    /// contain U+001F, but the reader takes `&#31;`, so a crafted file can name a course like that; the only
+    /// effect is that a special object is shared.
     pub fn filter_name(&self) -> Cow<'_, str> {
         match &self.part {
             None => Cow::Borrowed(&self.name),

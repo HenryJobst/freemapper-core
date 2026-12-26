@@ -52,7 +52,7 @@ pub use model::{
     SpecialStyles, Stop, TextStyle,
 };
 pub use number_offset::{offset_from_placement, placement_from_offset};
-pub use parts::{CoursePart, PartData, course_parts, part_name, share_part_specials};
+pub use parts::{CoursePart, PartData, course_parts, part_count, part_name, share_part_specials};
 pub use ppen::write::{
     AssignedIds, Deletions, DescriptionStandard, KeptObject, LineEnding, MapStandard, PatchOptions,
     PpenMap, PpenWriteError, ScratchOptions, WriteNote, Written, write_ppen, write_ppen_full,

@@ -722,9 +722,7 @@ pub fn overprint_with_course_look(
 
     for (i, p) in placed.iter().enumerate() {
         let Some(p) = p else { continue };
-        let circled = p.kind == ControlKind::Control
-            || (p.kind == ControlKind::MapExchange && p.control.kind == ControlKind::Control);
-        if circled && look.center_dot_mm > 0.0 {
+        if p.stop.is_numbered(p.control) && look.center_dot_mm > 0.0 {
             let r = look.center_dot_mm / 2.0 * course_factor;
             o.upper.push(symbols::disc(p.at, r));
         }
