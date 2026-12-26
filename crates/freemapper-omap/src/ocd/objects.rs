@@ -428,6 +428,12 @@ fn fits(otp: u8, ty: u32) -> bool {
     }
 }
 
+/// Whether the file has freemapper's walkable-area symbol. The writer puts it into every sprint
+/// map, used or not, and never into a school map.
+fn has_walkable_area(infos: &HashMap<i32, SymbolInfo>) -> bool {
+    infos.iter().any(|(&n, i)| i.sheet && n / 1000 == 990)
+}
+
 /// Whether the object has a symbol of freemapper's sheet (see [`is_sheet_symbol`]).
 fn sheet(h: &Header, infos: &HashMap<i32, SymbolInfo>) -> bool {
     infos.get(&h.symbol).is_some_and(|i| i.sheet)
@@ -673,8 +679,10 @@ fn read_with(bytes: &[u8], limits: Limits) -> Result<MapDocument, OmapError> {
 
     // freemapper writes a sprint map below 1:4000 with the ISSprOM symbols enlarged, as a `.omap` at that
     // scale holds them; the school set has its fixed size. At 1:1000, the schoolyard scale, a school map
-    // without a school-only symbol reads as ISSprOM too, so the set keeps its size there.
-    let mut symbol_set = if school_set || georef.scale_denominator == SCHOOLYARD_SCALE {
+    // without a school-only symbol reads as ISSprOM too, so the set keeps its size there unless the
+    // file says that it is a sprint map.
+    let school_scale = georef.scale_denominator == SCHOOLYARD_SCALE && !has_walkable_area(&infos);
+    let mut symbol_set = if school_set || school_scale {
         set.clone()
     } else {
         set.enlarged_issprom(issprom_enlargement(georef.scale_denominator))
@@ -1395,6 +1403,26 @@ mod tests {
             .symbol(text)
             .symbol(named(symbol(994_000, 2), "Bar scale line"))
             .symbol(named(symbol(994_001, 2), "Bar scale line"))
+    }
+
+    /// freemapper writes a schoolyard and a sprint map at 1:1000; only the sprint map has the
+    /// walkable-area symbol, whether an object uses it or not.
+    #[test]
+    fn walkable_area_symbol_marks_a_sprint_map_at_1_1000() {
+        let at_1000 = |name: &str| {
+            let mut ocd = Ocd::new()
+                .symbol(named(symbol(990_000, 3), name))
+                .object(line(506_000, &[c(0, 0), c(100, 0)]));
+            ocd.strings = vec![(1039, b"\tm1000".to_vec())];
+            read(&ocd.build()).symbol_set
+        };
+        let mut plain = issprom().clone();
+        plain.scale_denominator = 1000;
+        let mut enlarged = issprom().enlarged_issprom(4.0);
+        enlarged.scale_denominator = 1000;
+        assert_eq!(at_1000("Walkable area (base fill)"), enlarged);
+        // A club's own symbol 990 says nothing about the map.
+        assert_eq!(at_1000("Club area"), plain);
     }
 
     #[test]

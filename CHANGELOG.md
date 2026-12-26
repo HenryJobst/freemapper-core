@@ -7,6 +7,12 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.55.1] - 2026-12-26
+
+### Behoben
+
+- `freemapper-omap`: Eine Sprintkarte, die freemapper in 1:1000 als OCAD-Datei geschrieben hat, wird mit Symbolen in Normgröße gelesen statt mit einem Viertel davon. Der Leser erkennt sie am Symbol der belaufbaren Fläche, das Schulhofkarten nicht haben. Schulhofkarten und Dateien ohne dieses Symbol werden wie bisher gelesen.
+
 ## [0.55.0] - 2026-12-24
 
 ### Hinzugefügt
