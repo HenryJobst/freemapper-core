@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.55.2] - 2026-12-26
+
 ### Behoben
 
 - `freemapper-omap`: Sprintkarten, die freemapper als OCAD-Datei geschrieben hat, kommen vollständig an. Die belaufbare Fläche wird als Grundfläche gelesen, wie in der `.omap`. Wasserflächen, Uferlinien und befestigte Flächen fehlten, wenn ihre Symbolnummer belegt war und freemapper die nächste freie vergeben hatte; der Leser findet solche Symbole jetzt am Namen. Das gilt auch für früher geschriebene Dateien. Dateien ohne freemappers eigene Symbole werden wie bisher gelesen (ADR 0051).
