@@ -16,16 +16,16 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// The parts of the `.omap` that hold freemapper's own sheet symbols: the walkable-area fill
-/// (`base`, sprint only) and the title, scale bar and credits ("peripheral information"). The writer
-/// puts them in the `.ocd` under its numbers 990000 to 994000, and the reader recognises them by
+/// The part of the `.omap` that holds freemapper's own sheet symbols: the title, scale bar and
+/// credits ("peripheral information"). The writer puts them in the `.ocd` under its numbers 991000 to
+/// 994000, and the reader recognises them by
 /// number, object type and symbol name, leaves them out and counts them in one Info note
 /// (`ocd_sheet_objects_ignored`) instead of calling them unmapped. They are excluded from the
-/// comparison and counted: per fixture the number of objects in these parts, taken when the fixtures
+/// comparison and counted: per fixture the number of objects in this part, taken when the fixtures
 /// were generated (README next to them), and the note must say exactly that many. The writer's own
 /// report counted `skipped = 0`, so nothing else is missing.
-const SHEET_PARTS: [&str; 2] = ["base", "peripheral information"];
-const SHEET_OBJECTS: [(&str, usize); 3] = [("sprint", 14), ("school", 13), ("shapes", 0)];
+const SHEET_PART: &str = "peripheral information";
+const SHEET_OBJECTS: [(&str, usize); 3] = [("sprint", 13), ("school", 13), ("shapes", 0)];
 
 /// Coordinates agree to the rounding of OCAD's 0.01 mm unit and of the paper-to-grid transform,
 /// in 0.001 mm on paper.
@@ -168,9 +168,10 @@ fn ocd_fixture_equals_omap_fixture() {
         );
         let (sheet, rest): (Vec<Shape>, Vec<Shape>) = shapes(&omap)
             .into_iter()
-            .partition(|s| SHEET_PARTS.contains(&s.part.as_str()));
+            .partition(|s| s.part == SHEET_PART);
         // The writer gives a second and third text alignment of a code the next free number
-        // (704001, 704002), which the reader cannot map back and drops with a note (ADR 0051).
+        // (704001, 704002). The shapes file has no sheet symbol, so the reader takes it for another
+        // program's and drops the two with a note (ADR 0051).
         let (lost, rest): (Vec<Shape>, Vec<Shape>) = rest
             .into_iter()
             .partition(|s| s.class == "text" && s.extra.is_some_and(|a| a >= 10));
@@ -231,6 +232,23 @@ fn ocd_fixture_equals_omap_fixture() {
             lost.len()
         );
     }
+}
+
+/// The base area of the sprint map keeps its part, its tag and its colour behind all others, so a page
+/// builder treats it as in the `.omap`.
+#[test]
+fn the_base_area_reads_as_in_the_omap() {
+    let base = |name: &str| {
+        let doc = read_map_file(&fixture(name)).unwrap();
+        let part = doc.parts.iter().find(|p| p.name == "base").cloned();
+        let part = part.expect("a sprint map has a base area");
+        let id = doc.symbol_set.id_for_code("990").unwrap();
+        assert!(part.objects.iter().all(|o| o.symbol_id == id), "{name}");
+        let tags: Vec<_> = part.objects.into_iter().map(|o| o.tags).collect();
+        let colours = doc.symbol_set.colors_xml.matches("<color ").count();
+        (tags, colours)
+    };
+    assert_eq!(base("sprint.ocd"), base("sprint.omap"));
 }
 
 /// `shapes.omap` is a hand-made map (written with freemapper's `.omap` writer, README next to it)
