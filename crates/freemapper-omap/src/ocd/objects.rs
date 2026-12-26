@@ -1629,6 +1629,43 @@ mod tests {
         );
     }
 
+    /// A forest file of freemapper has sheet symbols too, but its ISOM names stand for other symbols in
+    /// ISSprOM: 307.1 is a plain fill there and 307 has an outline. Its numbers read as before.
+    #[test]
+    fn a_forest_file_is_read_by_number() {
+        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
+        let doc = read(
+            &Ocd::new()
+                .symbol(named(symbol(991_000, 4), "Map title"))
+                .symbol(named(symbol(307_100, 3), "Uncrossable marsh"))
+                .symbol(named(
+                    symbol(301_100, 3),
+                    "Uncrossable body of water (full colour)",
+                ))
+                .object(object(307_100, 3, 0, &square, None))
+                .object(object(301_100, 3, 0, &square, None))
+                .build(),
+        );
+        assert_eq!(objects(&doc)[0].symbol_id, id("307.1"));
+        assert_eq!(note(&doc, OCD_SYMBOL_UNMAPPED).unwrap().symbols, [301_100]);
+    }
+
+    #[test]
+    fn a_hidden_walkable_area_stays_hidden() {
+        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
+        let mut hidden = named(symbol(990_000, 3), "Walkable area (base fill)");
+        hidden[SYMBOL_STATUS_AT] = SYMBOL_HIDDEN;
+        let doc = read(
+            &Ocd::new()
+                .symbol(hidden)
+                .object(object(990_000, 3, 0, &square, None))
+                .object(line(506_000, &[c(0, 0), c(100, 0)]))
+                .build(),
+        );
+        assert_eq!(doc.parts.len(), 1);
+        assert_eq!(note(&doc, OCD_HIDDEN_IGNORED).unwrap().count, 1);
+    }
+
     /// A moved number counts for the choice of the set under the number it stands for.
     #[test]
     fn a_moved_school_symbol_chooses_the_school_set() {

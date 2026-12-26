@@ -33,6 +33,11 @@ const EXCEPTIONS: [(&str, i32); 11] = [
 /// The thousands of the numbers the writer hands out to codes it cannot number (`999_000` and up).
 const WRITER_FALLBACK: i32 = 999;
 
+/// How far above its own number a moved symbol is still looked for. The writer moves a number by one
+/// or two; the variants of a code start 99 above it (301.1 of ISOM is 301100, the ISSprOM number is
+/// 301001), and a forest map gives them names that ISSprOM has for another symbol.
+const MAX_MOVE: i32 = 9;
+
 /// OCAD number of the hedge in the school set (first 2019 edition). The school set also takes the
 /// ISSprOM 2019-2 number 411002 (it has no 411.002 of its own), see [`code_for_number`].
 pub(crate) const SCHOOL_HEDGE: i32 = 410_002;
@@ -118,7 +123,8 @@ fn written_name(name: &str) -> String {
 }
 
 /// The number that the symbol `number` of a freemapper file would have had if it had been free, or
-/// `None` when no set symbol of these thousands has this name at or below the number.
+/// `None` when no set symbol of these thousands has this name at or just below the number
+/// ([`MAX_MOVE`]).
 ///
 /// The writer moves a taken number to the next free one, and the outline of an area and a second text
 /// alignment take numbers too: with 501 in the file its outline is 501001, and 501.5 moves from there
@@ -147,7 +153,9 @@ pub(crate) fn number_by_name(number: i32, name: &str) -> Option<i32> {
         .get(name)?
         .iter()
         .copied()
-        .filter(|&n| n <= number && n / 1000 == number / 1000)
+        .filter(|&n| {
+            n <= number && n / 1000 == number / 1000 && number.saturating_sub(n) <= MAX_MOVE
+        })
         .max()
 }
 
@@ -317,6 +325,11 @@ mod tests {
         // The writer only counts up, and within the thousands of the code.
         assert_eq!(number_by_name(501_000, "Paved area, light traffic"), None);
         assert_eq!(number_by_name(502_001, "Paved area, light traffic"), None);
+        // ISOM's 301.1 and 601.1 and ISSprOM's 301 and 601 share a name; they are other symbols.
+        let water = "Uncrossable body of water (full colour)";
+        assert_eq!(number_by_name(301_009, water), Some(301_000));
+        assert_eq!(number_by_name(301_010, water), None);
+        assert_eq!(number_by_name(301_100, water), None);
         assert_eq!(number_by_name(501_002, "Club area"), None);
         assert_eq!(number_by_name(501_002, ""), None);
         assert_eq!(number_by_name(999_001, "OpenOrienteering Logo"), None);
