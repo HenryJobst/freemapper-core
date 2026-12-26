@@ -7,6 +7,18 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-course`: `course_parts` cuts a course at its map exchanges and map flips into parts, each an ordinary course named `<course>-<n>`. Control numbers run on, and length and climb are those of the whole course. `part_count` counts the parts without copying anything. `read_ppen_parts` reads from a `.ppen` which parts show the finish and which special objects belong to certain parts only; `share_part_specials` assigns the special objects to the parts, under the name `Course::filter_name` gives (ADR 0067).
+- `freemapper-course`: `Stop::is_numbered` tells whether a stop carries a control number.
+- `freemapper-render`: the course overprint draws parts by Purple Pen's rules. A control with a map exchange at the end of a part is a circle without the triangle; an exchange point of its own at the end is left out, and the leg runs to it. The finish that an earlier part shows has neither leg nor number; `stop_symbols` returns it last, with the index `stops.len()`. For a part, `applies` and `white_out_clips` expect `Course::filter_name` instead of the course name; for whole courses the two are the same (ADR 0067).
+- `freemapper-render`: `BuildReport::orientation_overflow` gives the overflow of the map in portrait and in landscape, so an app can turn the front and the back of a sheet the same way (ADR 0067).
+
+### Changed
+
+- `freemapper-course`: `Course` has the new field `part`. Code that writes the struct out in full adds `part: None` or `..Default::default()`.
+- `freemapper-render`: `BuildReport` has the new field `orientation_overflow`. Code that writes the struct out in full adds `orientation_overflow: None`.
+
 ## [0.55.2] - 2026-12-26
 
 ### Fixed

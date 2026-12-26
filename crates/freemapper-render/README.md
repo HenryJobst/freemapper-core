@@ -13,7 +13,8 @@ Einzige Abhängigkeit aus der Suite ist `freemapper-omap`.
 Für die Editoren (Entscheidungen 0022 und 0023):
 
 - `build::build_page(&map, &spec)` macht aus einer Karte die Seite, die auch das PDF bekommt, und liefert dazu
-  einen `BuildReport` (Seitengröße, Überstand, ausgelassene und gekürzte Objekte, ersetzte Schriften).
+  einen `BuildReport` (Seitengröße, Überstand auf dieser Seite und in beiden Ausrichtungen, ausgelassene
+  und gekürzte Objekte, ersetzte Schriften).
   `PageSpec::new(symbol_factor, geometry_factor, paper)` nimmt die beiden Faktoren als Zahlen. Welcher
   Druckmaßstab für welche Kartenart erlaubt ist und welche Faktoren daraus folgen, entscheidet die Anwendung.
   Papier, Ausrichtung, Kartenmitte, Rand und Randobjekte sind Felder von `PageSpec`.
@@ -59,8 +60,8 @@ the old paths below `render`, for example `freemapper_render::pdf::write_pdf`. T
 For the editors (decisions 0022 and 0023):
 
 - `build::build_page(&map, &spec)` turns a map into the page the PDF gets and returns a `BuildReport` with it
-  (page size, overflow, objects left out or cut short, substituted fonts). `PageSpec::new(symbol_factor,
-  geometry_factor, paper)` takes the two factors as numbers. Which print scales a map kind allows and which
+  (page size, overflow on this page and in both orientations, objects left out or cut short, substituted fonts).
+  `PageSpec::new(symbol_factor, geometry_factor, paper)` takes the two factors as numbers. Which print scales a map kind allows and which
   factors follow from them is the app's decision. Paper, orientation, centre, margin and sheet objects are
   fields of `PageSpec`.
 - `RenderedPage::mapping()` returns the page mapping (`PageMapping`). `to_page` and `to_map` convert between

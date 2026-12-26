@@ -7,6 +7,18 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-course`: `course_parts` teilt eine Bahn an ihren Kartenwechseln und Kartenwenden in Teile, jeder eine gewöhnliche Bahn namens `<Bahn>-<n>`. Die Postennummern laufen weiter, Länge und Steigung sind die der ganzen Bahn. `part_count` zählt die Teile, ohne etwas zu kopieren. `read_ppen_parts` liest aus einer `.ppen`, welche Teile das Ziel zeigen und welche Sonderobjekte nur zu bestimmten Teilen gehören; `share_part_specials` ordnet die Sonderobjekte den Teilen zu, `Course::filter_name` ist der Name dafür (ADR 0067).
+- `freemapper-course`: `Stop::is_numbered` sagt, ob ein Stopp eine Postennummer trägt.
+- `freemapper-render`: Der Bahnaufdruck zeichnet Teile nach den Regeln von Purple Pen. Ein Posten mit Kartenwechsel am Ende eines Teils ist ein Kreis ohne Dreieck, ein eigener Wechselpunkt am Ende entfällt, und die Strecke läuft bis zu ihm. Das Ziel, das ein früherer Teil zeigt, hat weder Strecke noch Nummer; `stop_symbols` nennt es zuletzt, mit dem Index `stops.len()`. `applies` und `white_out_clips` erwarten für einen Teil `Course::filter_name` statt des Bahnnamens; bei ganzen Bahnen sind beide gleich (ADR 0067).
+- `freemapper-render`: `BuildReport::orientation_overflow` nennt den Überstand der Karte im Hoch- und im Querformat, damit eine Anwendung Vorder- und Rückseite gleich ausrichten kann (ADR 0067).
+
+### Geändert
+
+- `freemapper-course`: `Course` hat das neue Feld `part`. Wer die Struktur vollständig ausschreibt, ergänzt `part: None` oder `..Default::default()`.
+- `freemapper-render`: `BuildReport` hat das neue Feld `orientation_overflow`. Wer die Struktur vollständig ausschreibt, ergänzt `orientation_overflow: None`.
+
 ## [0.55.2] - 2026-12-26
 
 ### Behoben
