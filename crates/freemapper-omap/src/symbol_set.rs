@@ -346,8 +346,8 @@ impl SymbolSet {
 
         let mut reader = Reader::from_str(&self.symbols_xml);
         let mut names = Vec::new();
-        // Open elements: `symbols` is 1, so a top-level symbol opens at 1 and the parts of a point
-        // symbol deeper.
+        // Open elements: `symbols` is 1 and holds only symbols, so each element that opens at 1 is a
+        // top-level symbol; the parts of a point symbol open deeper.
         let mut depth = 0usize;
         loop {
             // The fragment was read when the set was built, so an error does not occur.
@@ -361,7 +361,7 @@ impl SymbolSet {
                 Ok(Event::Eof) | Err(_) => break,
                 Ok(_) => continue,
             };
-            if depth == 1 && e.name().as_ref() == "symbol" {
+            if depth == 1 {
                 let text = |name| attribute(&e, name).ok().flatten();
                 if let (Some(id), Some(name)) =
                     (text("id").and_then(|id| id.parse().ok()), text("name"))
