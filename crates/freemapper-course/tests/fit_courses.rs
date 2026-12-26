@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use freemapper_course::CoursePart;
 use freemapper_course::fit::{
     FitError, FitNote, FitOptions, GEOREF_TOLERANCE_M, MapGrid, SkipReason, YAxis, fit,
 };
@@ -117,6 +118,7 @@ fn event(controls: Vec<Control<RawPoint>>) -> RawEvent {
             hide_from_reports: false,
             first_control_number: 1,
             score_column: freemapper_course::ScoreColumn::A,
+            part: None,
         }],
         controls,
         specials: Vec::new(),
@@ -546,6 +548,39 @@ fn circle_gaps_flip_with_y() {
     assert_eq!(
         fitted.event.courses[0].stops[0].circle_gaps,
         [(-30.0, 60.0), (100.0, 150.0)]
+    );
+}
+
+#[test]
+fn the_finish_of_a_part_flips_with_y() {
+    let map = plain_map((0, 0), (200_000, 100_000));
+    let mut ev = event(vec![
+        control("31", Some((50.0, -30.0)), None),
+        control("32", Some((150.0, -80.0)), None),
+    ]);
+    let mut finish = ev.courses[0].stops[1].clone();
+    finish.circle_gaps = vec![(-30.0, 60.0)];
+    ev.courses[0].part = Some(CoursePart {
+        course: "A".into(),
+        number: 1,
+        count: 2,
+        first_stop: 0,
+        controls: 2,
+        ends_at_exchange: true,
+        ends_with_flip: false,
+        finish: Some(finish),
+    });
+    let fitted = fit(ev, &map, &FitOptions::default()).unwrap();
+    let part = fitted.event.courses[0].part.as_ref().unwrap();
+    assert_eq!((part.number, part.count), (1, 2));
+    let finish = part.finish.as_ref().unwrap();
+    assert_eq!(finish.circle_gaps, [(-60.0, 30.0)]);
+    assert_eq!(
+        finish.number_text_at,
+        Some(Offset {
+            dx_mm: 4.0,
+            dy_mm: -3.0
+        })
     );
 }
 

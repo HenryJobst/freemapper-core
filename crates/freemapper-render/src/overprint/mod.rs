@@ -162,12 +162,6 @@ pub fn full_strength_priority(colours: &[RenderColour]) -> Option<i32> {
     deepest(&|c| canonical(&c.name).is_some()).or_else(|| deepest(&|c| by_cmyk(c.cmyk).is_some()))
 }
 
-/// Whether a stop of effective kind `kind` at `control` carries a control number.
-fn numbered(kind: ControlKind, control: &Control<MapCoord>) -> bool {
-    kind == ControlKind::Control
-        || (kind == ControlKind::MapExchange && control.kind == ControlKind::Control)
-}
-
 /// How the number of a score control reads on the map: its code, or the code with the control's points behind it.
 /// A control without points (`Stop::points` none or 0) always shows its code alone; a normal course ignores it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -206,7 +200,7 @@ pub fn labels_styled<'a>(
         let Some(control) = controls.get(stop.control.as_str()) else {
             continue;
         };
-        if !numbered(stop.kind.unwrap_or(control.kind), control) {
+        if !stop.is_numbered(control) {
             continue;
         }
         let text = match course.kind {
@@ -1149,6 +1143,7 @@ pub(crate) mod tests {
             hide_from_reports: false,
             first_control_number: 1,
             score_column: freemapper_course::ScoreColumn::A,
+            part: None,
         }
     }
 

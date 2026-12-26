@@ -241,6 +241,7 @@ impl State {
                         hide_from_reports: false,
                         first_control_number: 1,
                         score_column: ScoreColumn::A,
+                        part: None,
                     },
                     alternatives: false,
                 });

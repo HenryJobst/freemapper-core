@@ -447,7 +447,10 @@ pub fn fit(event: RawEvent, map: &MapDocument, options: &FitOptions) -> Result<F
     }
     // The gap angles run from +x towards the file's +y; with y up, towards the map's -y after the flip.
     if axis == YAxis::Up {
-        for stop in fitted.courses.iter_mut().flat_map(|c| &mut c.stops) {
+        for stop in fitted.courses.iter_mut().flat_map(|c| {
+            let finish = c.part.as_mut().and_then(|p| p.finish.as_mut());
+            c.stops.iter_mut().chain(finish)
+        }) {
             for gap in &mut stop.circle_gaps {
                 *gap = (-gap.1, -gap.0);
             }

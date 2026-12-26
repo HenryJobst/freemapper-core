@@ -644,6 +644,7 @@ fn course_data(v: &VariationCourse) -> Course<RawPoint> {
         hide_from_reports: v.hide_from_reports,
         first_control_number: v.first_control_number,
         score_column: v.score_column,
+        part: None,
     }
 }
 

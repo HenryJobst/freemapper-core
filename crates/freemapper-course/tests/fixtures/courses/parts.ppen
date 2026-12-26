@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<course-scribe-event>
+  <event id="1"><title>Parts</title><map kind="none" scale="10000"></map></event>
+  <control id="1" kind="start"><location x="0" y="0"/></control>
+  <control id="2" kind="normal"><code>31</code><location x="10" y="0"/></control>
+  <control id="3" kind="normal"><code>32</code><location x="20" y="10"/></control>
+  <control id="4" kind="normal"><code>33</code><location x="30" y="0"/></control>
+  <control id="5" kind="finish"><location x="40" y="0"/></control>
+  <control id="6" kind="map-exchange"><location x="25" y="5"/></control>
+  <course id="1" kind="normal" order="1"><name>Wechsel</name><first course-control="10"/><options print-scale="10000" climb="55" course-length="2300"/><part-options part="0" show-finish="true"/></course>
+  <course id="2" kind="normal" order="2"><name>Wende</name><first course-control="20"/><options print-scale="10000"/></course>
+  <course id="3" kind="normal" order="3"><name>Punkt</name><first course-control="30"/><options print-scale="10000"/></course>
+  <course id="4" kind="normal" order="4"><name>Rand</name><first course-control="40"/><options print-scale="10000"/></course>
+  <course id="5" kind="score" order="5"><name>Score</name><first course-control="50"/><options print-scale="10000"/></course>
+  <course-control id="10" control="1"><next course-control="11"/></course-control>
+  <course-control id="11" control="2"><next course-control="12"/></course-control>
+  <course-control id="12" control="3" map-exchange="true"><next course-control="13"/></course-control>
+  <course-control id="13" control="4"><next course-control="14"/></course-control>
+  <course-control id="14" control="2"><next course-control="15"/></course-control>
+  <course-control id="15" control="5"/>
+  <course-control id="20" control="1"><next course-control="21"/></course-control>
+  <course-control id="21" control="2"><next course-control="22"/></course-control>
+  <course-control id="22" control="3" map-exchange="true" map-flip="true"><next course-control="23"/></course-control>
+  <course-control id="23" control="4"><next course-control="24"/></course-control>
+  <course-control id="24" control="2"><next course-control="25"/></course-control>
+  <course-control id="25" control="5"/>
+  <course-control id="30" control="1"><next course-control="31"/></course-control>
+  <course-control id="31" control="2"><next course-control="32"/></course-control>
+  <course-control id="32" control="3"><next course-control="33"/></course-control>
+  <course-control id="33" control="6" map-exchange="true"><next course-control="34"/></course-control>
+  <course-control id="34" control="4"><next course-control="35"/></course-control>
+  <course-control id="35" control="5"/>
+  <course-control id="40" control="2" map-exchange="true"><next course-control="41"/></course-control>
+  <course-control id="41" control="3"><next course-control="42"/></course-control>
+  <course-control id="42" control="4" map-exchange="true"/>
+  <course-control id="50" control="1"><next course-control="51"/></course-control>
+  <course-control id="51" control="2"><next course-control="52"/></course-control>
+  <course-control id="52" control="3" map-exchange="true"><next course-control="53"/></course-control>
+  <course-control id="53" control="4"><next course-control="54"/></course-control>
+  <course-control id="54" control="5"/>
+  <leg id="1" start-control="2" end-control="3"><bends><location x="12" y="8"/></bends></leg>
+  <leg id="2" start-control="3" end-control="4"><gaps><gap start="2" length="1"/></gaps></leg>
+  <special-object id="1" kind="water"><location x="5" y="5"/><courses all="false"><course course="1" part="0"/></courses></special-object>
+  <special-object id="2" kind="text"><text>Road</text><font name="Arial" bold="false" italic="false" height="4"/><location x="0" y="20"/><location x="20" y="16"/><courses all="false"><course course="1"/></courses></special-object>
+  <special-object id="3" kind="boundary"><location x="0" y="-5"/><location x="40" y="-5"/><courses all="true"/></special-object>
+</course-scribe-event>

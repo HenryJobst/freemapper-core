@@ -7,6 +7,8 @@
 #[cfg(feature = "fit")]
 use freemapper_omap::coord::MapCoord;
 
+use crate::parts::CoursePart;
+
 /// Largest course file a reader accepts (ADR 0019).
 pub const MAX_COURSE_FILE_BYTES: usize = 50 * 1024 * 1024;
 /// Most controls in one file.
@@ -119,19 +121,7 @@ impl<P> CourseEvent<P> {
                             }),
                         })
                         .collect(),
-                    stops: c
-                        .stops
-                        .into_iter()
-                        .map(|s| Stop {
-                            control: s.control,
-                            kind: s.kind,
-                            number: s.number,
-                            number_text_at: s.number_text_at.map(&fo),
-                            circle_gaps: s.circle_gaps,
-                            map_flip: s.map_flip,
-                            points: s.points,
-                        })
-                        .collect(),
+                    stops: c.stops.into_iter().map(|s| map_stop(s, &fo)).collect(),
                     climb_m: c.climb_m,
                     length_m: c.length_m,
                     print_scale_hint: c.print_scale_hint,
@@ -141,6 +131,10 @@ impl<P> CourseEvent<P> {
                     hide_from_reports: c.hide_from_reports,
                     first_control_number: c.first_control_number,
                     score_column: c.score_column,
+                    part: c.part.map(|p| CoursePart {
+                        finish: p.finish.map(|s| map_stop(s, &fo)),
+                        ..p
+                    }),
                 })
                 .collect(),
             specials: self
@@ -151,6 +145,14 @@ impl<P> CourseEvent<P> {
             source: self.source,
             notes: self.notes,
         }
+    }
+}
+
+/// `s` with its number offset converted by `fo`.
+fn map_stop(s: Stop, fo: &impl Fn(Offset) -> Offset) -> Stop {
+    Stop {
+        number_text_at: s.number_text_at.map(fo),
+        ..s
     }
 }
 
@@ -277,6 +279,9 @@ pub struct Course<P> {
     /// The description column that shows the points of a score course's controls (`options/@score-column`).
     /// [`ScoreColumn::A`] for a normal course and for a file that names none.
     pub score_column: ScoreColumn,
+    /// What a part knows of the course it was cut from ([`course_parts`](crate::course_parts)); `None` for a
+    /// whole course.
+    pub part: Option<CoursePart>,
 }
 
 /// The description column that holds the points of a control in a score course, as Purple Pen's
@@ -315,6 +320,7 @@ impl<P> Default for Course<P> {
             hide_from_reports: false,
             first_control_number: 1,
             score_column: ScoreColumn::A,
+            part: None,
         }
     }
 }
@@ -354,6 +360,16 @@ pub struct Stop {
     /// The score of the control in a score course (Purple Pen `course-control/@points`). `None` for no score;
     /// a stored 0 reads as `None`.
     pub points: Option<u32>,
+}
+
+impl Stop {
+    /// Whether this visit of `control` carries a control number: a plain control, also one that is a map
+    /// exchange in this course.
+    pub fn is_numbered<P>(&self, control: &Control<P>) -> bool {
+        let kind = self.kind.unwrap_or(control.kind);
+        kind == ControlKind::Control
+            || (kind == ControlKind::MapExchange && control.kind == ControlKind::Control)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1163,6 +1179,7 @@ mod tests {
                 hide_from_reports: true,
                 first_control_number: 5,
                 score_column: ScoreColumn::A,
+                part: None,
             }],
             specials: every_special(),
             source: CourseSource {

@@ -61,7 +61,7 @@
 
 pub mod write;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use quick_xml::events::BytesStart;
 
@@ -73,6 +73,7 @@ use super::extras::{
     SymbolText,
 };
 use super::model::*;
+use super::parts::PartData;
 use super::variation::{
     LegEnd, LegSpec, MAX_BRANCH_LETTERS, RawNode, RawSplit, RefusedCourse, SplitKind,
     VariationCourse, VariationError, Variations, link, make_leg,
@@ -154,6 +155,18 @@ pub fn read_ppen_descriptions(bytes: &[u8]) -> Result<DescriptionTexts, CourseEr
     };
     drive(bytes, &mut state)?;
     state.finish_texts()
+}
+
+/// Reads what a `.ppen` says about single course parts ([`PartData`]): which parts show the finish
+/// (`part-options`) and which special objects are limited to a part (`part` in their course list). A `part` that
+/// is no number from 0 on is ignored.
+pub fn read_ppen_parts(bytes: &[u8]) -> Result<PartData, CourseError> {
+    let mut state = State {
+        keep_parts: true,
+        ..State::default()
+    };
+    drive(bytes, &mut state)?;
+    state.finish_parts()
 }
 
 /// Parses the bytes of a Purple Pen `.ppen` file, and keeps the courses with forks and loops that
@@ -455,6 +468,16 @@ struct PSpecial {
     stretch: Option<f64>,
     image_format: String,
     image_data: String,
+    /// Per listed course, the parts it is limited to; `None` once it is listed without one (`read_ppen_parts`
+    /// only).
+    parts: HashMap<i64, Option<BTreeSet<u32>>>,
+}
+
+/// Purple Pen's `part` attribute, which counts from 0, as a part number from 1; `None` without one and for
+/// anything else.
+fn part_number(e: &BytesStart<'_>) -> Option<u32> {
+    let v = attr(e, "part").ok().flatten()?;
+    v.trim().parse::<u32>().ok()?.checked_add(1)
 }
 
 /// `special-object/appearance`, as far as the model keeps it.
@@ -565,6 +588,10 @@ struct State {
     keep_extras: bool,
     /// The caller wants the texts of the description (`read_ppen_full`, `read_ppen_descriptions`).
     keep_texts: bool,
+    /// The caller wants the part data (`read_ppen_parts`).
+    keep_parts: bool,
+    /// The part data; while reading only `show_finish` is filled.
+    part_data: PartData,
     /// The `course-appearance` read for `read_ppen_with_appearance`; `None` when the caller does not want it.
     appearance: Option<Result<Option<Appearance>, CourseError>>,
     /// The event-level extras read so far.
@@ -1206,6 +1233,22 @@ impl State {
         Ok(())
     }
 
+    fn open_part_options(&mut self, e: &BytesStart<'_>) {
+        // Lenient: `read_ppen` does not look at this element, so it must not fail a file.
+        let shown = attr(e, "show-finish")
+            .ok()
+            .flatten()
+            .is_some_and(|v| matches!(v.trim(), "true" | "1"));
+        let id = self.course.as_ref().and_then(|c| u32::try_from(c.id).ok());
+        if let (true, Some(id), Some(part)) = (shown, id, part_number(e)) {
+            self.part_data
+                .show_finish
+                .entry(id)
+                .or_default()
+                .insert(part);
+        }
+    }
+
     fn open_course_first(&mut self, e: &BytesStart<'_>) -> Result<(), CourseError> {
         let first = need_int(e, "course-control", "first")?;
         // Purple Pen refuses a first control number below 1 (`Course.Validate`).
@@ -1328,6 +1371,7 @@ impl State {
                 }
             }
             ("course", "options") => self.open_course_options(e)?,
+            ("course", "part-options") if self.keep_parts => self.open_part_options(e),
             (ROOT, "course-control") => {
                 if self.cc_count >= MAX_COURSE_CONTROLS {
                     return Err(CourseError::Limit(format!(
@@ -1464,6 +1508,7 @@ impl State {
                     stretch: float(e, "stretch", "special-object")?,
                     image_format: String::new(),
                     image_data: String::new(),
+                    parts: HashMap::new(),
                 });
             }
             ("special-object", "location") => {
@@ -1533,6 +1578,19 @@ impl State {
                         )));
                     }
                     s.courses.push(id);
+                }
+                if self.keep_parts
+                    && let Some(s) = self.special.as_mut()
+                {
+                    let parts = s.parts.entry(id).or_insert_with(|| Some(BTreeSet::new()));
+                    match part_number(e) {
+                        Some(n) => {
+                            if let Some(set) = parts {
+                                set.insert(n);
+                            }
+                        }
+                        None => *parts = None,
+                    }
                 }
             }
             _ => {}
@@ -1892,6 +1950,51 @@ impl State {
         Ok(out)
     }
 
+    /// The part data. The special objects are counted as `finish_full` keeps them, so call it on a file the other
+    /// readers accept.
+    fn finish_parts(self) -> Result<PartData, CourseError> {
+        if !self.stack.is_empty() || !self.seen_root {
+            return Err(CourseError::Xml("unexpected end of file".into()));
+        }
+        let names: HashMap<i64, &str> = self
+            .courses
+            .iter()
+            .map(|c| (c.id, c.name.as_str()))
+            .collect();
+        let mut out = self.part_data;
+        let mut text = TextBudget::default();
+        let kept = self
+            .specials
+            .iter()
+            .filter(|s| !s.locations.is_empty() && special_read(&s.kind, s.locations.len()));
+        for (index, s) in kept.enumerate() {
+            if s.all {
+                continue;
+            }
+            // Two courses can have one name; a listing of either without a part lifts the limit.
+            let mut by_name: BTreeMap<&str, Option<BTreeSet<u32>>> = BTreeMap::new();
+            for id in &s.courses {
+                let (Some(name), Some(parts)) = (names.get(id), s.parts.get(id)) else {
+                    continue;
+                };
+                let all = by_name.entry(name).or_insert_with(|| Some(BTreeSet::new()));
+                match (all.as_mut(), parts) {
+                    (Some(all), Some(parts)) => all.extend(parts),
+                    _ => *all = None,
+                }
+            }
+            for (name, parts) in by_name {
+                if let Some(parts) = parts {
+                    out.specials
+                        .entry(index)
+                        .or_default()
+                        .insert(text.copy(name)?, parts);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn finish_full(
         mut self,
     ) -> Result<(RawEvent, Variations, SpecialStyles, PpenExtras), CourseError> {
@@ -2080,6 +2183,7 @@ impl State {
                 hide_from_reports: pc.hide_from_reports,
                 first_control_number: pc.first_number,
                 score_column: pc.score_column,
+                part: None,
             });
         }
 
