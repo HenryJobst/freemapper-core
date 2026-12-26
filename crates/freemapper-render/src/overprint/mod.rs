@@ -941,8 +941,8 @@ pub struct WhiteOutClips {
 /// The masks of the white-outs (`Special::WhiteOut`) that apply to `course`, the [`Course::filter_name`] of the
 /// course drawn, in the frame `frame` (the page's `clip`): one clip for each ring, so that overlapping areas
 /// hide the union, in the order of the event. `to_page` maps a map coordinate to page mm, as for [`overprint`].
-/// A ring of fewer than 3 points has no area
-/// and gives no clip. At most [`MAX_WHITE_OUTS`] clips are made; [`WhiteOutClips::cut`] says when more applied.
+/// A ring of fewer than 3 points has no area and gives no clip. At most [`MAX_WHITE_OUTS`] clips are made;
+/// [`WhiteOutClips::cut`] says when more applied.
 ///
 /// A white-out hides the map and nothing else: the caller adds the clips to [`crate::page::RenderedPage::map_clips`],
 /// which the backends apply to the map primitives only, never to the overprint or the sheet layer, so the layer

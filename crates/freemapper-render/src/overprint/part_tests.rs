@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::tests::{control, course, event, sizes};
 use super::*;
+use crate::page::{Cap, Join};
 use freemapper_course::{SpecialStyles, course_parts};
 
 /// Page mm are map mm.
@@ -240,12 +241,95 @@ fn special_objects_follow_the_filter_name() {
     }
 }
 
+/// A closed line of the course symbols, 0.5 mm wide.
+fn outline(path: Vec<Pt>) -> Shape {
+    Shape::Stroke {
+        path,
+        closed: true,
+        width: 0.5,
+        cap: Cap::Flat,
+        join: Join::Miter,
+    }
+}
+
+/// A whole circle: 72 points from +x towards +y.
+fn full_circle((x, y): Pt, r: f64) -> Shape {
+    let point = |i: i32| {
+        let a = f64::from(5 * i).to_radians();
+        (x + r * a.cos(), y + r * a.sin())
+    };
+    outline((0..72).map(point).collect())
+}
+
+/// A leg without gaps, 0.5 mm wide.
+fn leg_line(from: Pt, to: Pt) -> Shape {
+    Shape::Stroke {
+        path: vec![from, to],
+        closed: false,
+        width: 0.5,
+        cap: Cap::Flat,
+        join: Join::Round,
+    }
+}
+
+/// `got` is `want`, with the points of the paths within a millionth of a mm.
+fn assert_shapes(got: &[Shape], want: &[Shape]) {
+    assert_eq!(got.len(), want.len(), "{got:?}");
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        let (mut g, mut w) = (g.clone(), w.clone());
+        if let (Shape::Stroke { path: a, .. }, Shape::Stroke { path: b, .. }) = (&mut g, &mut w) {
+            assert_eq!(a.len(), b.len(), "shape {i}");
+            for (p, q) in a.iter().zip(b.iter()) {
+                assert!(near(*p, *q), "shape {i}: {p:?} is not {q:?}");
+            }
+            // Compared; what is left is the kind of line.
+            a.clear();
+            b.clear();
+        }
+        assert_eq!(g, w, "shape {i}");
+    }
+}
+
 #[test]
-fn a_whole_course_draws_as_before() {
+fn a_whole_course_with_an_exchange_draws_as_before() {
     let e = an_event();
-    // Uncut, an exchange keeps its triangle wherever it stands, also at the end of the course.
-    let whole = exchange_at_a_control();
-    assert_eq!(triangles(&draw(&whole, &e).upper), [(50, 50)]);
+    let mut c = course(CourseKind::Normal, &["S1", "31", "32", "F1"]);
+    c.stops[2].kind = Some(ControlKind::MapExchange);
+    let o = draw(&c, &e);
+    // The corners of a triangle with sides of 7 mm lie 4.041452 mm from its centre.
+    assert_shapes(
+        &o.lower,
+        &[
+            // The start points east, to 31.
+            outline(vec![
+                (4.041451884, 0.0),
+                (-2.020725942, 3.5),
+                (-2.020725942, -3.5),
+            ]),
+            full_circle((50.0, 0.0), 3.0),
+            full_circle((50.0, 50.0), 3.0),
+            full_circle((-50.0, 50.0), 2.0),
+            full_circle((-50.0, 50.0), 3.0),
+            leg_line((4.041451884, 0.0), (47.0, 0.0)),
+            leg_line((50.0, 3.0), (50.0, 47.0)),
+            leg_line((47.0, 50.0), (-47.0, 50.0)),
+        ],
+    );
+    // The exchange points west, to the finish.
+    assert_shapes(
+        &o.upper,
+        &[outline(vec![
+            (45.958548116, 50.0),
+            (52.020725942, 46.5),
+            (52.020725942, 53.5),
+        ])],
+    );
+    assert!(o.own.is_empty());
+}
+
+#[test]
+fn an_exchange_that_ends_a_whole_course_keeps_its_triangle() {
+    let e = an_event();
     for code in ["32", "X1"] {
         let mut c = course(CourseKind::Normal, &["S1", "31", code]);
         c.stops[2].kind = Some(ControlKind::MapExchange);
