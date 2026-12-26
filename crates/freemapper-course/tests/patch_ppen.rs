@@ -1633,3 +1633,18 @@ fn patch_changes_adds_and_removes_the_score_column() {
     let w2 = patch(&w.text, &back);
     assert!(!w2.text.contains("score-column"), "{}", w2.text);
 }
+
+#[test]
+fn a_control_id_that_contradicts_its_code_drops_the_ids() {
+    let f = fixture("lincoln-park.ppen");
+    let mut ev = read(&f);
+    ev.courses[0].name = "Kurz".into();
+    let mut normal = ev
+        .controls
+        .iter_mut()
+        .filter(|c| c.kind == ControlKind::Control);
+    let first = normal.next().unwrap();
+    first.id = normal.next().unwrap().id;
+    // Without its ids the renamed course is a new one beside the old.
+    assert_eq!(patch_own(&f, &ev).unwrap().ids.courses, [2]);
+}

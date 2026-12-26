@@ -443,3 +443,19 @@ fn a_patch_changes_the_course_data_of_a_real_variation_course_and_nothing_else()
         }
     }
 }
+
+#[test]
+fn a_variation_id_that_contradicts_its_name_drops_the_ids() {
+    let base = text("ppen/variations.ppen");
+    let (ev, v) = read_ppen_with_variations(base.as_bytes()).unwrap();
+    let mut courses = v.courses.clone();
+    courses[0].name = "Renamed".into();
+    let renamed = |courses: &[VariationCourse]| {
+        let w = patch(&base, &ev, courses, &own_ids()).unwrap();
+        w.ids.variation_courses[0] == v.courses[0].id.unwrap()
+    };
+    // The other variation courses agree with the file, so the ids count: a rename.
+    assert!(renamed(&courses));
+    courses[1].id = courses[0].id;
+    assert!(!renamed(&courses));
+}
