@@ -1562,8 +1562,8 @@ mod tests {
     fn the_walkable_area_counts_for_the_coordinate_budget() {
         let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
         let b = sheet_symbols()
-            .object(object(990_000, 3, 0, &square, None))
             .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .object(object(990_000, 3, 0, &square, None))
             .build();
         let with = |per_file| {
             read_with(
@@ -1664,6 +1664,33 @@ mod tests {
         );
         assert_eq!(doc.parts.len(), 1);
         assert_eq!(note(&doc, OCD_HIDDEN_IGNORED).unwrap().count, 1);
+    }
+
+    /// Only an area with coordinates is a walkable area; anything else with a sheet symbol is left out.
+    #[test]
+    fn odd_objects_with_sheet_symbols_are_left_out() {
+        let square = [c(0, 0), c(100, 0), c(100, 100), c(0, 0)];
+        let b = sheet_symbols()
+            .object(line(990_000, &[c(0, 0), c(100, 0)]))
+            .object(object(990_000, 3, 0, &[], None))
+            .object(object(994_000, 3, 0, &square, None))
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .build();
+        let doc = read(&b);
+        assert_eq!(doc.parts.len(), 1);
+        assert_eq!(note(&doc, OCD_SHEET_OBJECTS_IGNORED).unwrap().count, 3);
+    }
+
+    #[test]
+    fn hidden_objects_do_not_choose_the_set() {
+        let mut hidden = symbol(542_000, 1);
+        hidden[SYMBOL_STATUS_AT] = SYMBOL_HIDDEN;
+        let b = Ocd::new()
+            .symbol(hidden)
+            .object(point(542_000, 0, c(0, 0)))
+            .object(line(506_000, &[c(0, 0), c(100, 0)]))
+            .build();
+        assert_eq!(read(&b).symbol_set.id_for_code("542"), None);
     }
 
     /// A moved number counts for the choice of the set under the number it stands for.

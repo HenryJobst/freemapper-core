@@ -321,6 +321,21 @@ mod tests {
     }
 
     #[test]
+    fn writer_numbers_follow_the_exceptions_and_the_decimal_rule() {
+        for (code, number) in [
+            ("506", Some(506_000)),
+            ("501.5", Some(501_001)),
+            ("501.8", Some(501_800)),
+            ("501.123", Some(501_123)),
+            ("501.1234", None),
+            ("501.+1", None),
+            ("x", None),
+        ] {
+            assert_eq!(writer_number(code), number, "{code}");
+        }
+    }
+
+    #[test]
     fn a_name_alone_does_not_make_a_number() {
         // The writer only counts up, and within the thousands of the code.
         assert_eq!(number_by_name(501_000, "Paved area, light traffic"), None);
