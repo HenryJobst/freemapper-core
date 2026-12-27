@@ -1233,6 +1233,25 @@ impl State {
         Ok(())
     }
 
+    /// Notes the part to which the open special object is limited in the course `id`.
+    fn limit_special_to_part(&mut self, e: &BytesStart<'_>, id: i64) {
+        if !self.keep_parts {
+            return;
+        }
+        let Some(s) = self.special.as_mut() else {
+            return;
+        };
+        let parts = s.parts.entry(id).or_insert_with(|| Some(BTreeSet::new()));
+        match part_number(e) {
+            Some(n) => {
+                if let Some(set) = parts {
+                    set.insert(n);
+                }
+            }
+            None => *parts = None,
+        }
+    }
+
     fn open_part_options(&mut self, e: &BytesStart<'_>) {
         if !self.keep_parts {
             return;
@@ -1582,19 +1601,7 @@ impl State {
                     }
                     s.courses.push(id);
                 }
-                if self.keep_parts
-                    && let Some(s) = self.special.as_mut()
-                {
-                    let parts = s.parts.entry(id).or_insert_with(|| Some(BTreeSet::new()));
-                    match part_number(e) {
-                        Some(n) => {
-                            if let Some(set) = parts {
-                                set.insert(n);
-                            }
-                        }
-                        None => *parts = None,
-                    }
-                }
+                self.limit_special_to_part(e, id);
             }
             _ => {}
         }

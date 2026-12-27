@@ -165,8 +165,8 @@ pub fn course_parts<P: Clone>(
 /// `specials` must be in the order of `RawEvent::specials` of the file `data` was read from.
 ///
 /// Each added name takes its length in bytes from `text_left`; start with
-/// [`MAX_TOTAL_TEXT_BYTES`](crate::model::MAX_TOTAL_TEXT_BYTES) for all parts of a file. A name that does not fit is
-/// a [`CourseError::Limit`]; `specials` may then be partly changed.
+/// [`MAX_TOTAL_TEXT_BYTES`] for all parts of a file. A name that does not fit is a [`CourseError::Limit`]; `specials`
+/// may then be partly changed.
 pub fn share_part_specials<P>(
     specials: &mut [Special<P>],
     data: &PartData,
