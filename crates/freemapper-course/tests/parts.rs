@@ -145,6 +145,11 @@ fn sampleevent8_exchanges_has_four_parts() {
             vec!["75", "45", "80", "38", "FIN1"],
         ]
     );
+    // Each part has the legs between its own stops, so together they are those of the course.
+    let legs: Vec<_> = parts.iter().map(|p| p.legs.len()).collect();
+    assert_eq!(legs, [3, 3, 5, 4]);
+    let all: Vec<_> = parts.iter().flat_map(|p| p.legs.clone()).collect();
+    assert_eq!(all, course(&ev, "Exchanges").legs);
     let flips: Vec<_> = parts
         .iter()
         .map(|p| p.part.as_ref().unwrap().ends_with_flip)
