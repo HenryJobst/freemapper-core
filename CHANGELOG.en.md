@@ -7,6 +7,14 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-web`: a local page can listen on an address of the network, named by `ServeOptions::address`. The default stays 127.0.0.1. The host and origin checks hold for exactly that address, and 0.0.0.0 is refused. `LocalServer::address` returns the address and port (ADR 0068).
+
+### Changed
+
+- `freemapper-web`: `ServeOptions` and `WebError::Bind` have the new field `address`. Code that writes out all of `ServeOptions` adds it or uses `..ServeOptions::new(csp)`.
+
 ## [0.56.0] - 2026-12-27
 
 ### Added
