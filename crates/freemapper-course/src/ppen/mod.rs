@@ -1234,6 +1234,9 @@ impl State {
     }
 
     fn open_part_options(&mut self, e: &BytesStart<'_>) {
+        if !self.keep_parts {
+            return;
+        }
         // Lenient: `read_ppen` does not look at this element, so it must not fail a file.
         let shown = attr(e, "show-finish")
             .ok()
@@ -1371,7 +1374,7 @@ impl State {
                 }
             }
             ("course", "options") => self.open_course_options(e)?,
-            ("course", "part-options") if self.keep_parts => self.open_part_options(e),
+            ("course", "part-options") => self.open_part_options(e),
             (ROOT, "course-control") => {
                 if self.cc_count >= MAX_COURSE_CONTROLS {
                     return Err(CourseError::Limit(format!(
