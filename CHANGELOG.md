@@ -7,6 +7,14 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+
+- `freemapper-web`: Eine lokale Seite kann auf einer Adresse des Netzwerks lauschen, `ServeOptions::address` nennt sie. Voreingestellt bleibt 127.0.0.1. Host- und Origin-Prüfung gelten für genau diese Adresse, 0.0.0.0 wird abgelehnt. `LocalServer::address` gibt Adresse und Port zurück (ADR 0068).
+
+### Geändert
+
+- `freemapper-web`: `ServeOptions` und `WebError::Bind` haben das neue Feld `address`. Wer `ServeOptions` vollständig ausschreibt, ergänzt es oder nutzt `..ServeOptions::new(csp)`.
+
 ## [0.56.0] - 2026-12-27
 
 ### Hinzugefügt

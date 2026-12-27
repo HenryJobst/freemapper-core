@@ -76,3 +76,4 @@ status to `Superseded by NNNN`.
 | [0065](0065-texts-of-the-control-description.md) | Texts of the control description | Accepted, extends ADR 0017, 0048 and 0060 | 2026-12-24 |
 | [0066](0066-writing-courses-with-forks-and-loops.md) | Writing courses with forks and loops | Accepted, extends ADR 0048 and 0060 | 2026-12-24 |
 | [0067](0067-course-parts.md) | Cutting a course into its parts | Accepted, extends ADR 0049 | 2026-12-27 |
+| [0068](0068-local-pages-on-a-network-address.md) | A local page may listen on one address of the network | Accepted, extends ADR 0020 | 2026-12-28 |

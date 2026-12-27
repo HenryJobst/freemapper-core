@@ -94,14 +94,24 @@ async fn request(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Reply {
+    request_at(Ipv4Addr::LOCALHOST, port, method, path, headers, body).await
+}
+
+/// [`request`] to a server on another address.
+async fn request_at(
+    address: Ipv4Addr,
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Reply {
     let mut text = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
     for (name, value) in headers {
         text.push_str(&format!("{name}: {value}\r\n"));
     }
     text.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
-    let mut stream = TcpStream::connect(("127.0.0.1", port))
-        .await
-        .expect("connect");
+    let mut stream = TcpStream::connect((address, port)).await.expect("connect");
     stream.write_all(text.as_bytes()).await.expect("write");
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).await.expect("read");
@@ -1225,4 +1235,84 @@ fn a_multibyte_character_in_a_tag_does_not_end_the_scan() {
     }
     let found = problems(&[("index.html", "<p =\"\u{e4}\">x</p><script>y</script>")]);
     assert!(has(&found, "inline script"), "{found:?}");
+}
+
+/// An address of this machine other than 127.0.0.1, if it has a network. Sends nothing.
+fn network_address() -> Option<Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
+#[test]
+fn only_loopback_is_also_called_localhost() {
+    let hosts = |ip: [u8; 4]| allowed_hosts(SocketAddrV4::new(ip.into(), 8770));
+    assert_eq!(hosts([127, 0, 0, 1]), ["127.0.0.1:8770", "localhost:8770"]);
+    assert_eq!(hosts([192, 168, 1, 5]), ["192.168.1.5:8770"]);
+}
+
+#[tokio::test]
+async fn the_default_listens_on_loopback_only() {
+    let server = start(false).await;
+    assert_eq!(*server.address.ip(), Ipv4Addr::LOCALHOST);
+    assert_eq!(server.address.port(), port_of(&server));
+    if let Some(ip) = network_address() {
+        // A firewall may drop the packets without an answer: no connection within a second is as good as a refusal.
+        let connect = TcpStream::connect((ip, server.address.port()));
+        let reached = tokio::time::timeout(Duration::from_secs(1), connect).await;
+        assert!(!matches!(reached, Ok(Ok(_))), "reached over {ip}");
+    }
+}
+
+#[tokio::test]
+async fn a_network_address_answers_to_its_own_name_only() {
+    let Some(ip) = network_address() else { return };
+    let server = start_with(ServeOptions {
+        address: ip,
+        ..ServeOptions::new(CSP)
+    })
+    .await;
+    let port = server.address.port();
+    assert_eq!(server.url, format!("http://{ip}:{port}/{}/", server.token));
+    let path = format!("/{}/ping", server.token);
+    for (host, origin, status) in [
+        (format!("{ip}:{port}"), None, 200),
+        (
+            format!("{ip}:{port}"),
+            Some(format!("http://{ip}:{port}")),
+            200,
+        ),
+        (
+            format!("{ip}:{port}"),
+            Some(format!("http://127.0.0.1:{port}")),
+            403,
+        ),
+        (format!("localhost:{port}"), None, 403),
+        (format!("127.0.0.1:{port}"), None, 403),
+        ("evil.example".to_string(), None, 403),
+    ] {
+        let mut headers = vec![("Host", host.as_str())];
+        if let Some(origin) = &origin {
+            headers.push(("Origin", origin));
+        }
+        let reply = request_at(ip, port, "GET", &path, &headers, "").await;
+        assert_eq!(reply.status, status, "{host} {origin:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_unspecified_address_is_refused() {
+    let error = serve(
+        routes,
+        ServeOptions {
+            address: Ipv4Addr::UNSPECIFIED,
+            ..ServeOptions::new(CSP)
+        },
+    )
+    .await
+    .expect_err("0.0.0.0");
+    assert!(error.to_string().contains("0.0.0.0:0"), "{error}");
 }

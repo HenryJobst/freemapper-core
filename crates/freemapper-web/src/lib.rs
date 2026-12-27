@@ -2,7 +2,7 @@
 
 //! Shell for the local web pages of the suite.
 //!
-//! [`serve`] starts an HTTP server on 127.0.0.1 and wraps the app's routes in the guards every local page
+//! [`serve`] starts an HTTP server on 127.0.0.1 (or on one address of the local network, decision 0068) and wraps the app's routes in the guards every local page
 //! needs: a random token as the first path segment, a `Host` allowlist against DNS rebinding, an `Origin`
 //! check, and fixed security headers. The app brings its own routes, handlers and assets; this crate knows
 //! nothing about maps, projects or tiles. See decision 0020.
@@ -39,7 +39,7 @@
 //!    `page-rules`, as a dev-dependency) against 300 KiB; vendored libraries count separately.
 #![forbid(unsafe_code)]
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Arc;
 
 use axum::Router;
@@ -65,9 +65,10 @@ pub use revision::{REVISION_HEADER, refused, revision, stale};
 /// What can go wrong before the server runs.
 #[derive(Debug, thiserror::Error)]
 pub enum WebError {
-    /// 127.0.0.1 could not be bound; `port` is the requested one (0 = system-chosen).
-    #[error("cannot listen on 127.0.0.1:{port}: {source}")]
+    /// `address` could not be bound; `port` is the requested one (0 = system-chosen).
+    #[error("cannot listen on {address}:{port}: {source}")]
     Bind {
+        address: Ipv4Addr,
         port: u16,
         #[source]
         source: std::io::Error,
@@ -83,7 +84,11 @@ pub enum WebError {
 /// How [`serve`] starts.
 #[derive(Debug, Clone, Copy)]
 pub struct ServeOptions {
-    /// Port on 127.0.0.1; 0 lets the system choose a free one.
+    /// The address to listen on; 127.0.0.1 by default. With another one every device that reaches it can send
+    /// requests, unencrypted: serve only what may be read there, and keep the page that controls the program on
+    /// 127.0.0.1. 0.0.0.0 is refused with [`WebError::Bind`], because the `Host` check needs one address.
+    pub address: Ipv4Addr,
+    /// Port on `address`; 0 lets the system choose a free one.
     pub port: u16,
     /// The `Content-Security-Policy` header value sent with every response.
     pub csp: &'static str,
@@ -105,9 +110,10 @@ pub struct ServeOptions {
 pub const DEFAULT_MAX_BODY: usize = 1024 * 1024;
 
 impl ServeOptions {
-    /// System-chosen port, no strict POST rules, [`DEFAULT_MAX_BODY`], and the given CSP.
+    /// 127.0.0.1, system-chosen port, no strict POST rules, [`DEFAULT_MAX_BODY`], and the given CSP.
     pub fn new(csp: &'static str) -> Self {
         Self {
+            address: Ipv4Addr::LOCALHOST,
             port: 0,
             csp,
             strict_post: false,
@@ -121,10 +127,12 @@ impl ServeOptions {
 /// Dropping it does not stop the server: the task keeps running until the process ends or the
 /// [`Notify`] from [`LocalServer::shutdown`] is notified. Call [`LocalServer::finished`] to wait for it.
 pub struct LocalServer {
-    /// `http://127.0.0.1:{port}/{token}/`
+    /// `http://{address}:{port}/{token}/`
     pub url: String,
     /// 128 random bits as 32 hex digits, the first path segment of every route.
     pub token: String,
+    /// The address and port the server listens on.
+    pub address: SocketAddrV4,
     done: Arc<Notify>,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
@@ -149,8 +157,8 @@ impl LocalServer {
 }
 
 struct Guard {
-    hosts: [String; 2],
-    origins: [String; 2],
+    hosts: Vec<String>,
+    origins: Vec<String>,
     csp: HeaderValue,
     strict_post: bool,
 }
@@ -184,7 +192,7 @@ fn suite_file(path: &str) -> Response {
     }
 }
 
-/// Binds 127.0.0.1, calls `build` with the path prefix `/{token}` and the shutdown [`Notify`], and serves the
+/// Binds [`ServeOptions::address`], calls `build` with the path prefix `/{token}` and the shutdown [`Notify`], and serves the
 /// routes it returns behind the guards. The `Notify` is the one [`LocalServer::shutdown`] returns and the
 /// graceful shutdown waits on, so a handler (for example `done`) can call `notify_one()` to stop the server.
 ///
@@ -196,17 +204,22 @@ pub async fn serve(
 ) -> Result<LocalServer, WebError> {
     let csp = HeaderValue::from_str(options.csp).map_err(|_| WebError::BadCsp)?;
     let bind_error = |source| WebError::Bind {
+        address: options.address,
         port: options.port,
         source,
     };
-    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], options.port)))
+    if options.address.is_unspecified() {
+        return Err(bind_error(std::io::ErrorKind::InvalidInput.into()));
+    }
+    let listener = tokio::net::TcpListener::bind(SocketAddrV4::new(options.address, options.port))
         .await
         .map_err(bind_error)?;
     let port = listener.local_addr().map_err(bind_error)?.port();
+    let address = SocketAddrV4::new(options.address, port);
     let token = token()?;
-    let hosts = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    let hosts = allowed_hosts(address);
     let guard = Arc::new(Guard {
-        origins: hosts.clone().map(|host| format!("http://{host}")),
+        origins: hosts.iter().map(|host| format!("http://{host}")).collect(),
         hosts,
         csp,
         strict_post: options.strict_post,
@@ -229,11 +242,21 @@ pub async fn serve(
             .await
     });
     Ok(LocalServer {
-        url: format!("http://127.0.0.1:{port}/{token}/"),
+        url: format!("http://{address}/{token}/"),
         token,
+        address,
         done,
         task,
     })
+}
+
+/// The `Host` values of a server on `address`. `localhost` names only 127.0.0.1.
+fn allowed_hosts(address: SocketAddrV4) -> Vec<String> {
+    let mut hosts = vec![address.to_string()];
+    if *address.ip() == Ipv4Addr::LOCALHOST {
+        hosts.push(format!("localhost:{}", address.port()));
+    }
+    hosts
 }
 
 /// 128 random bits from the operating system, as hex.
