@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-27
+
 ### Added
 
 - `freemapper-course`: `course_parts` cuts a course at its map exchanges and map flips into parts, each an ordinary course named `<course>-<n>`. Control numbers run on, and length and climb are those of the whole course. `part_count` counts the parts without copying anything. `read_ppen_parts` reads from a `.ppen` which parts show the finish and which special objects belong to certain parts only; `share_part_specials` assigns the special objects to the parts, under the name `Course::filter_name` gives (ADR 0067).
