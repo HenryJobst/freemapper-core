@@ -1262,12 +1262,18 @@ impl State {
             .flatten()
             .is_some_and(|v| matches!(v.trim(), "true" | "1"));
         let id = self.course.as_ref().and_then(|c| u32::try_from(c.id).ok());
-        if let (true, Some(id), Some(part)) = (shown, id, part_number(e)) {
-            self.part_data
-                .show_finish
-                .entry(id)
-                .or_default()
-                .insert(part);
+        let (Some(id), Some(part)) = (id, part_number(e)) else {
+            return;
+        };
+        // The last options of a part count, as in Purple Pen.
+        let show_finish = &mut self.part_data.show_finish;
+        if shown {
+            show_finish.entry(id).or_default().insert(part);
+        } else if let Some(parts) = show_finish.get_mut(&id) {
+            parts.remove(&part);
+            if parts.is_empty() {
+                show_finish.remove(&id);
+            }
         }
     }
 

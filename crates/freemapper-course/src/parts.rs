@@ -164,9 +164,9 @@ pub fn course_parts<P: Clone>(
 /// variation is its base course. A whole course is given nothing. `data` names special objects by their index, so
 /// `specials` must be in the order of `RawEvent::specials` of the file `data` was read from.
 ///
-/// Each added name takes its length in bytes from `text_left`; start with
-/// [`MAX_TOTAL_TEXT_BYTES`] for all parts of a file. A name that does not fit is a [`CourseError::Limit`]; `specials`
-/// may then be partly changed.
+/// Each added name takes its length in bytes and the size of a `String` from `text_left`, so that many short names
+/// are paid for too; start with [`MAX_TOTAL_TEXT_BYTES`] for all parts of a file. A name that does not fit is a
+/// [`CourseError::Limit`]; `specials` may then be partly changed.
 pub fn share_part_specials<P>(
     specials: &mut [Special<P>],
     data: &PartData,
@@ -189,7 +189,8 @@ pub fn share_part_specials<P>(
             && names.contains(&p.course)
             && !names.iter().any(|n| *n == name)
         {
-            *text_left = text_left.checked_sub(name.len()).ok_or_else(|| {
+            let cost = name.len() + size_of::<String>();
+            *text_left = text_left.checked_sub(cost).ok_or_else(|| {
                 CourseError::Limit(format!(
                     "more than {} MiB of part names in the special objects",
                     MAX_TOTAL_TEXT_BYTES / (1024 * 1024)

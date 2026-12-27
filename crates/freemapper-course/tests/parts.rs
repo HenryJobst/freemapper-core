@@ -222,7 +222,8 @@ fn every_added_name_is_paid_from_the_text_budget() {
     let data = read_ppen_parts(&bytes).unwrap();
     let part = &cut(&ev, "Wechsel", &[])[0];
     // Part 1 is added to the water and to the text, not to the object for all courses.
-    let needed = 2 * "Wechsel\u{1F}1".len();
+    // A name costs its bytes and the `String` that holds them.
+    let needed = 2 * ("Wechsel\u{1F}1".len() + size_of::<String>());
     let share_with = |mut left: usize| {
         let mut specials = ev.specials.clone();
         let result = share_part_specials(&mut specials, &data, "Wechsel", part, &mut left);
@@ -239,6 +240,34 @@ fn every_added_name_is_paid_from_the_text_budget() {
         .filter(|s| matches!(s.courses(), CourseFilter::Only(n) if n.len() > 1))
         .count();
     assert_eq!(added, 1);
+}
+
+#[test]
+fn an_ordinary_event_stays_far_from_the_text_budget() {
+    let ev = event("parts.ppen");
+    let part = &cut(&ev, "Wechsel", &[])[0];
+    // 50 parts, and 400 special objects that belong to the course: each part is added to each object.
+    let object = ev.specials[1].clone();
+    let mut specials = vec![object; 400];
+    let mut left = MAX_TOTAL_TEXT_BYTES;
+    for number in 1..=50 {
+        let mut p = part.clone();
+        p.part.as_mut().unwrap().number = number;
+        share_part_specials(
+            &mut specials,
+            &PartData::default(),
+            "Wechsel",
+            &p,
+            &mut left,
+        )
+        .unwrap();
+    }
+    assert!(
+        specials
+            .iter()
+            .all(|s| matches!(s.courses(), CourseFilter::Only(n) if n.len() == 51))
+    );
+    assert!(left > MAX_TOTAL_TEXT_BYTES / 10 * 9, "{left}");
 }
 
 #[test]
@@ -396,6 +425,25 @@ fn bad_part_values_are_ignored() {
     }
     let data = changed("show-finish=\"true\"", "show-finish=\"perhaps\"");
     assert!(data.show_finish.is_empty());
+}
+
+#[test]
+fn the_last_of_repeated_part_options_counts() {
+    let on = "<part-options part=\"0\" show-finish=\"true\"/>";
+    let off = "<part-options part=\"0\" show-finish=\"false\"/>";
+    let shown = |options: &str| changed(on, options).show_finish;
+    assert!(shown(&format!("{on}{off}")).is_empty());
+    assert!(shown(&format!("{on}<part-options part=\"0\"/>")).is_empty());
+    assert_eq!(
+        shown(&format!("{off}{on}")),
+        BTreeMap::from([(1, set(&[1]))])
+    );
+    // Another part keeps what it says.
+    let second = "<part-options part=\"1\" show-finish=\"true\"/>";
+    assert_eq!(
+        shown(&format!("{on}{second}{off}")),
+        BTreeMap::from([(1, set(&[2]))])
+    );
 }
 
 #[test]

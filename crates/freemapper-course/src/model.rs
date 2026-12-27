@@ -328,8 +328,8 @@ impl<P> Default for Course<P> {
 /// One visit of a control in a course.
 impl<P> Course<P> {
     /// The points the output budget of a read (`MAX_TOTAL_POINTS`) counts for this course: the circle gaps
-    /// of every stop (with the finish a part shows), and the bends and gaps of every leg. A caller that copies courses, for example by
-    /// expanding variations with `VariationCourse::expand`, pays each copy this many points.
+    /// of every stop (with the finish a part shows), and the bends and gaps of every leg. A caller that copies
+    /// courses, for example by expanding variations with `VariationCourse::expand`, pays each copy this many points.
     pub fn points(&self) -> usize {
         let finish = self.part.as_ref().and_then(|p| p.finish.as_ref());
         let stops: usize = self

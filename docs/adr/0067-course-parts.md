@@ -44,6 +44,7 @@ Alternatives:
 - `read_ppen_parts` reads `part-options/@show-finish` and the `part` of a special object's course list in a pass of its
   own and returns `PartData`. The results of the other readers do not change. Purple Pen counts parts from 0 in the
   file, `PartData` from 1. A `part` that is not a number from 0 on is ignored.
+  When a course repeats the options of a part, the last ones count (`EventDB.cs:1465-1470`, same commit as below).
 - `PartData` names special objects by their index in `RawEvent::specials` of the same file, because not every object has
   an id.
 
@@ -53,8 +54,9 @@ what it needs to set one.
 - `part_count` counts the parts without copying anything.
 - `Course::points` includes the circle gaps of the shown finish, so the caller can charge every part to
   `MAX_TOTAL_POINTS`.
-- `share_part_specials` takes the length of each added name from a budget the caller passes in and returns
-  `CourseError::Limit` when it is used up. The caller starts with `MAX_TOTAL_TEXT_BYTES` for all parts of a file.
+- `share_part_specials` takes the length of each added name plus the size of a `String` from a budget the caller passes
+  in and returns `CourseError::Limit` when it is used up. Without the fixed share, a course with a one-letter name could
+  add millions of names. The caller starts with `MAX_TOTAL_TEXT_BYTES` for all parts of a file.
 
 ### Drawing
 The rules are Purple Pen's, from `src/PurplePenCore/` at commit `ea4b5137a25c70a5f7fa220cc971003e479003d8`.
