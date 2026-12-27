@@ -27,6 +27,10 @@ Cargo-Feature `fit`, das standardmäßig an ist. Wer nur Modell, Leser und Numme
 `best` von freemapper-print und `auto_place` von freemapper-courseplan; gehaltene Nummern bleiben stehen, und
 jede gesetzte Nummer ist Hindernis für die nächsten (Entscheidung 0016).
 
+`course_parts` teilt eine Bahn an ihren Kartenwechseln in Teile, die gewöhnliche Bahnen sind. Was eine `.ppen` über
+einzelne Teile sagt, liest `read_ppen_parts`. Jeder Teil ist eine Kopie; wie viele er zulässt, entscheidet der Aufrufer,
+`part_count` zählt sie vorher (Entscheidung 0067).
+
 Das Modul `description_symbols` enthält die Symbole der IOF-Postenbeschreibung (Zeichnung, deutscher und
 englischer Text) aus Purple Pens `symbols.xml`. Es bildet auch zwischen Purple-Pen-Kennungen und IOF-2024-Nummern
 ab, in beide Richtungen (Entscheidung 0017). Die Datei liegt unverändert in [`data/`](data/README.md). Purple
@@ -64,6 +68,10 @@ decision 0019). Error texts are English; the app translates them.
 `placement::place_course_numbers` places all numbers of a course in running order. It takes the search `best`
 from freemapper-print and `auto_place` from freemapper-courseplan; kept numbers stay where they are, and each
 placed number blocks the next ones (decision 0016).
+
+`course_parts` cuts a course at its map exchanges into parts, which are ordinary courses. `read_ppen_parts` reads what a
+`.ppen` says about single parts. Each part is a copy; the caller decides how many to allow and can count them first with
+`part_count` (decision 0067).
 
 The module `description_symbols` holds the IOF control description symbols (drawing, German and English text)
 from Purple Pen's `symbols.xml`. It also maps between Purple Pen ids and IOF 2024 numbers, in both directions

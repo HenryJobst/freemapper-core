@@ -31,6 +31,7 @@ pub mod iof_teams;
 pub mod iof_xml;
 pub mod model;
 pub mod number_offset;
+pub mod parts;
 pub mod placement;
 pub mod ppen;
 pub mod variation;
@@ -51,6 +52,7 @@ pub use model::{
     SpecialStyles, Stop, TextStyle,
 };
 pub use number_offset::{offset_from_placement, placement_from_offset};
+pub use parts::{CoursePart, PartData, course_parts, part_count, part_name, share_part_specials};
 pub use ppen::write::{
     AssignedIds, Deletions, DescriptionStandard, KeptObject, LineEnding, MapStandard, PatchOptions,
     PpenMap, PpenWriteError, ScratchOptions, WriteNote, Written, write_ppen, write_ppen_full,
@@ -58,8 +60,8 @@ pub use ppen::write::{
     write_ppen_styled, write_ppen_variations,
 };
 pub use ppen::{
-    course_obj_ratio, read_ppen, read_ppen_descriptions, read_ppen_full, read_ppen_styled,
-    read_ppen_with_appearance, read_ppen_with_variations,
+    course_obj_ratio, read_ppen, read_ppen_descriptions, read_ppen_full, read_ppen_parts,
+    read_ppen_styled, read_ppen_with_appearance, read_ppen_with_variations,
 };
 pub use variation::{
     CodeError, MAX_BRANCH_LETTERS, MAX_SPLIT_DEPTH, MAX_VARIATIONS_LISTED, RefusedCourse, Shape,

@@ -75,3 +75,4 @@ status to `Superseded by NNNN`.
 | [0064](0064-the-look-of-the-courses-from-the-file.md) | The look of the courses from the course file | Accepted, extends ADR 0060 and 0063 | 2026-12-24 |
 | [0065](0065-texts-of-the-control-description.md) | Texts of the control description | Accepted, extends ADR 0017, 0048 and 0060 | 2026-12-24 |
 | [0066](0066-writing-courses-with-forks-and-loops.md) | Writing courses with forks and loops | Accepted, extends ADR 0048 and 0060 | 2026-12-24 |
+| [0067](0067-course-parts.md) | Cutting a course into its parts | Accepted, extends ADR 0049 | 2026-12-27 |

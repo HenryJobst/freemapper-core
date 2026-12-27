@@ -157,6 +157,11 @@ pub struct BuildReport {
     /// included, the base area of a sprint map not) reaches beyond the clip rectangle in x and in
     /// y, both sides together; `None` when everything fits.
     pub overflow_mm: Option<(f64, f64)>,
+    /// What the map would overflow in portrait and in landscape, whatever orientation the page has: the area
+    /// (mm²) beyond the clip rectangle and the overflow in x and y added up (mm). [`Orientation::Auto`] takes
+    /// the smaller area, then the smaller sum, and portrait on a tie. An app adds these up over the front and the
+    /// back of a sheet to turn both the same way. `None` for a map that paints nothing.
+    pub orientation_overflow: Option<[(f64, f64); 2]>,
     /// Objects not drawn because their symbol is unknown or hidden (`is_hidden` in the file).
     /// Sheet objects left out by [`PageSpec::show_sheet_objects`] do not count.
     pub skipped_objects: usize,
@@ -298,7 +303,8 @@ pub fn build_page_within(
         (None, None) => (0.0, 0.0),
     };
     let margin = spec.frame_margin_mm.unwrap_or(PAGE_MARGIN_MM);
-    let page_mm = page_size(portrait, spec.orientation, bounds, centre, margin);
+    let orientation_overflow = bounds.map(|b| orientation_overflow(portrait, b, centre, margin));
+    let page_mm = page_size(portrait, spec.orientation, orientation_overflow);
     let frame = frame_box(page_mm, margin);
     // The centre of the frame is the centre of the page: the margin is the same on every side.
     let offset = (page_mm.0 / 2.0 - centre.0, page_mm.1 / 2.0 - centre.1);
@@ -323,6 +329,7 @@ pub fn build_page_within(
         geometry_factor,
         symbol_factor,
         overflow_mm,
+        orientation_overflow,
         skipped_objects,
         unknown_type_objects: map.unknown_objects,
         truncated_objects,
@@ -441,30 +448,37 @@ fn overflow((min, max): Bounds, offset: Pt, frame: PaperBox) -> Overflow {
     }
 }
 
-/// The page (mm) in the requested orientation. `Auto` takes the one whose overflowing area beyond
-/// the frame (the page minus `margin_mm`) is smaller, then the one with the smaller overflow
+/// The overflowing area beyond the frame (the page minus `margin_mm`) and the sum of the overflow lengths, for the
+/// page in portrait and in landscape.
+fn orientation_overflow(
+    portrait: (f64, f64),
+    bounds: Bounds,
+    centre: Pt,
+    margin_mm: f64,
+) -> [(f64, f64); 2] {
+    [portrait, (portrait.1, portrait.0)].map(|page| {
+        let o = overflow(
+            bounds,
+            (page.0 / 2.0 - centre.0, page.1 / 2.0 - centre.1),
+            frame_box(page, margin_mm),
+        );
+        (o.area, o.dx + o.dy)
+    })
+}
+
+/// The page (mm) in the requested orientation. `Auto` takes the one whose overflowing area in
+/// `overflow` ([`orientation_overflow`]) is smaller, then the one with the smaller overflow
 /// lengths (a map of a single straight line has almost no area), and portrait on a tie.
 fn page_size(
     portrait: (f64, f64),
     orientation: Orientation,
-    bounds: Option<Bounds>,
-    centre: Pt,
-    margin_mm: f64,
+    overflow: Option<[(f64, f64); 2]>,
 ) -> (f64, f64) {
     let landscape = (portrait.1, portrait.0);
-    match (orientation, bounds) {
+    match (orientation, overflow) {
         (Orientation::Portrait, _) | (Orientation::Auto, None) => portrait,
         (Orientation::Landscape, _) => landscape,
-        (Orientation::Auto, Some(b)) => {
-            let cost = |page: (f64, f64)| {
-                let o = overflow(
-                    b,
-                    (page.0 / 2.0 - centre.0, page.1 / 2.0 - centre.1),
-                    frame_box(page, margin_mm),
-                );
-                (o.area, o.dx + o.dy)
-            };
-            let (p, l) = (cost(portrait), cost(landscape));
+        (Orientation::Auto, Some([p, l])) => {
             if l.0 < p.0 || (l.0 == p.0 && l.1 < p.1) {
                 landscape
             } else {

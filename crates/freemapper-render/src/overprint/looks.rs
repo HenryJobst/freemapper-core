@@ -73,6 +73,7 @@ impl OwnItems {
 
 /// The page a special object is drawn on.
 pub(super) struct Sheet<'a, F> {
+    /// The name special objects know the course by (`Course::filter_name`).
     pub course: &'a str,
     pub to_page: &'a F,
     pub sizes: &'a Scaled,
