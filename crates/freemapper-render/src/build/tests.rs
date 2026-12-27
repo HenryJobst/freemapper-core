@@ -204,6 +204,24 @@ fn both_orientations_report_their_overflow() {
 }
 
 #[test]
+fn the_overflow_of_width_and_height_is_added_up() {
+    // 250.1 x 300.1 mm painted. The frame is 200 x 287 mm in portrait, where 50.1 mm of the width and 13.1 mm
+    // of the height stick out, and 287 x 200 mm in landscape, where only 100.1 mm of the height do.
+    let doc = map(
+        4000,
+        SymbolSet::issprom_2019(),
+        vec![line(edge(), (250_000, 300_000))],
+    );
+    let (_, report) = render(&doc, &options(Orientation::Auto));
+    let [portrait, landscape] = report.orientation_overflow.unwrap();
+    let near = |got: (f64, f64), area: f64, sum: f64| {
+        (got.0 - area).abs() < 1e-6 && (got.1 - sum).abs() < 1e-9
+    };
+    assert!(near(portrait, 17_655.01, 63.2), "{portrait:?}");
+    assert!(near(landscape, 25_035.01, 100.1), "{landscape:?}");
+}
+
+#[test]
 fn sheet_tagged_north_line_variants_are_drawn() {
     // A variant 601.x (601.5, the blue north line) is a north line too (ADR 0023); a code
     // that only starts with the digits is not.
