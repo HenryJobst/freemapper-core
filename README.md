@@ -20,6 +20,9 @@ als Kopie in jeder:
 - [freemapper-courseplan](https://github.com/HenryJobst/freemapper-courseplan) – Bahnlegung,
 - [freemapper-print](https://github.com/HenryJobst/freemapper-print) – Druck von Karten und Bahnen.
 
+Die Android-App [freemapper-transfer](https://github.com/HenryJobst/freemapper-transfer) bringt die Karte aufs Tablet und zurück. Sie ist in Kotlin geschrieben und nutzt
+diese Bibliotheken nicht.
+
 ## Stand
 
 Das Projekt beginnt gerade. Enthalten sind bisher `freemapper-contract`, `freemapper-course`, `freemapper-fs`, `freemapper-georef`,

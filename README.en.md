@@ -20,6 +20,9 @@ as a copy in each:
 - [freemapper-courseplan](https://github.com/HenryJobst/freemapper-courseplan) – course setting,
 - [freemapper-print](https://github.com/HenryJobst/freemapper-print) – printing maps and courses.
 
+The Android app [freemapper-transfer](https://github.com/HenryJobst/freemapper-transfer) takes the map to the tablet and back. It is written in Kotlin and does not use
+these libraries.
+
 ## Status
 
 The project is just starting. So far it contains `freemapper-contract`, `freemapper-course`, `freemapper-fs`, `freemapper-georef`,
