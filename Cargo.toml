@@ -45,6 +45,8 @@ subsetter = { version = "=0.2.6", default-features = false }
 skrifa = { version = "=0.49.0", default-features = false, features = ["std"] }
 # Same versions as freemapper's Cargo.lock. The local web page shell: HTTP server, embedded assets, token.
 axum = { version = "=0.8.9", default-features = false }
+hyper = { version = "=1.12.0", default-features = false }
+hyper-util = { version = "=0.1.21", default-features = false }
 getrandom = "=0.4.3"
 rust-embed = { version = "=8.13.0", default-features = false }
 tokio = { version = "=1.54.1", default-features = false }

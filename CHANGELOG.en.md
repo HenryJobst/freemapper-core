@@ -5,6 +5,12 @@
 This file lists all notable changes to freemapper-core, newest first, each with the library it affects. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- `freemapper-web`: Half-sent requests can no longer stall the local server. A device has 15 seconds to send a request head, and at most 64 connections are open at once (ADR 0069).
+
 ## [0.57.0] - 2026-12-28
 
 ### Added

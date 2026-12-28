@@ -50,7 +50,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tokio::sync::Notify;
 
+use listen::Limits;
+
 mod language;
+mod listen;
 #[cfg(any(test, feature = "page-rules"))]
 mod page_rules;
 mod revision;
@@ -134,7 +137,7 @@ pub struct LocalServer {
     /// The address and port the server listens on.
     pub address: SocketAddrV4,
     done: Arc<Notify>,
-    task: tokio::task::JoinHandle<std::io::Result<()>>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl std::fmt::Debug for LocalServer {
@@ -152,7 +155,7 @@ impl LocalServer {
 
     /// Waits until the server has stopped.
     pub async fn finished(self) -> std::io::Result<()> {
-        self.task.await.map_err(std::io::Error::other)?
+        self.task.await.map_err(std::io::Error::other)
     }
 }
 
@@ -198,9 +201,20 @@ fn suite_file(path: &str) -> Response {
 ///
 /// Next to the app's routes it serves the suite assets at `/{token}/suite/<file>` (decision 0030), behind the
 /// same guards and headers. The app must not add routes below `/{token}/suite/`; axum panics on the overlap.
+///
+/// A client has 15 s to send a request head, also on a kept-alive connection, and at most 64 connections are
+/// open at once; further ones wait (decision 0069).
 pub async fn serve(
     build: impl FnOnce(&str, Arc<Notify>) -> Router,
     options: ServeOptions,
+) -> Result<LocalServer, WebError> {
+    serve_limited(build, options, Limits::default()).await
+}
+
+async fn serve_limited(
+    build: impl FnOnce(&str, Arc<Notify>) -> Router,
+    options: ServeOptions,
+    limits: Limits,
 ) -> Result<LocalServer, WebError> {
     let csp = HeaderValue::from_str(options.csp).map_err(|_| WebError::BadCsp)?;
     let bind_error = |source| WebError::Bind {
@@ -236,11 +250,7 @@ pub async fn serve(
             async move { guarded(&guard, request, next).await }
         }));
     let stop = Arc::clone(&done);
-    let task = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move { stop.notified().await })
-            .await
-    });
+    let task = tokio::spawn(listen::run(listener, app, stop, limits));
     Ok(LocalServer {
         url: format!("http://{address}/{token}/"),
         token,

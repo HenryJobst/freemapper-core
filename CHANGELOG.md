@@ -5,6 +5,12 @@
 Hier stehen alle wichtigen Änderungen an freemapper-core, die neueste zuerst, jeweils mit der betroffenen
 Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [Unveröffentlicht]
+
+### Behoben
+
+- `freemapper-web`: Halbe Anfragen können den lokalen Server nicht mehr lahmlegen. Für den Kopf einer Anfrage hat ein Gerät 15 Sekunden, und höchstens 64 Verbindungen sind gleichzeitig offen (ADR 0069).
+
 ## [0.57.0] - 2026-12-28
 
 ### Hinzugefügt

@@ -1316,3 +1316,70 @@ async fn the_unspecified_address_is_refused() {
     .expect_err("0.0.0.0");
     assert!(error.to_string().contains("0.0.0.0:0"), "{error}");
 }
+
+const HALF_REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: ";
+
+async fn start_limited(max_connections: usize, header_timeout: Duration) -> LocalServer {
+    let limits = Limits {
+        max_connections,
+        header_timeout,
+    };
+    serve_limited(routes, ServeOptions::new(CSP), limits)
+        .await
+        .expect("serve")
+}
+
+async fn connect(server: &LocalServer) -> TcpStream {
+    TcpStream::connect(server.address).await.expect("connect")
+}
+
+/// Reads until the server closes the connection; `false` if it stays open for `within`.
+async fn closed_within(stream: &mut TcpStream, within: Duration) -> bool {
+    let mut rest = Vec::new();
+    tokio::time::timeout(within, stream.read_to_end(&mut rest))
+        .await
+        .is_ok()
+}
+
+#[tokio::test]
+async fn half_a_request_head_is_closed_after_the_timeout() {
+    let server = start_limited(4, Duration::from_millis(200)).await;
+    let mut stream = connect(&server).await;
+    stream.write_all(HALF_REQUEST).await.expect("write");
+    assert!(closed_within(&mut stream, Duration::from_secs(5)).await);
+}
+
+#[tokio::test]
+async fn a_connection_above_the_limit_waits_for_a_free_one() {
+    let server = start_limited(1, Duration::from_secs(60)).await;
+    let mut held = connect(&server).await;
+    held.write_all(HALF_REQUEST).await.expect("write");
+    let host = host(server.address.port());
+    let path = format!("/{}/ping", server.token);
+    let ping = get_ping(&server, &host);
+    tokio::pin!(ping);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut ping)
+            .await
+            .is_err(),
+        "{path} was answered above the limit"
+    );
+    drop(held);
+    let reply = tokio::time::timeout(Duration::from_secs(5), ping)
+        .await
+        .expect("served once the other connection is gone");
+    assert_eq!(reply.status, 200);
+}
+
+#[tokio::test]
+async fn shutdown_does_not_wait_for_a_connection_above_the_limit() {
+    let server = start_limited(1, Duration::from_millis(300)).await;
+    let mut held = connect(&server).await;
+    held.write_all(HALF_REQUEST).await.expect("write");
+    let _waiting = connect(&server).await;
+    server.shutdown().notify_one();
+    tokio::time::timeout(Duration::from_secs(5), server.finished())
+        .await
+        .expect("stopped")
+        .expect("no error");
+}
