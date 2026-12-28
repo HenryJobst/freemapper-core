@@ -342,6 +342,8 @@ ALLOWED = {
 # Third-party crate -> the only crates that may depend on it.
 OWNED = {
     "axum": {"freemapper-web"},
+    "hyper": {"freemapper-web"},
+    "hyper-util": {"freemapper-web"},
     "tokio": {"freemapper-web"},
     "rust-embed": {"freemapper-web"},
     "pdf-writer": {"freemapper-render"},

@@ -393,6 +393,8 @@ version = "0.57.0"
 dependencies = [
  "axum",
  "getrandom",
+ "hyper",
+ "hyper-util",
  "rust-embed",
  "thiserror",
  "tokio",
