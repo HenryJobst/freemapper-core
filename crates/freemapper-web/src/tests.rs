@@ -1383,3 +1383,13 @@ async fn shutdown_does_not_wait_for_a_connection_above_the_limit() {
         .expect("stopped")
         .expect("no error");
 }
+
+#[tokio::test]
+async fn finished_waits_for_the_shutdown() {
+    let server = start(false).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), server.finished())
+            .await
+            .is_err()
+    );
+}
