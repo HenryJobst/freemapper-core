@@ -5,6 +5,12 @@
 Hier stehen alle wichtigen Änderungen an freemapper-core, die neueste zuerst, jeweils mit der betroffenen
 Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [Unveröffentlicht]
+
+### Behoben
+
+- `freemapper-update`: Unter Windows scheiterten Update und Zurücksetzen, wenn ein anderes Programm, etwa ein Virenscanner, die Programmdatei kurz offen hatte (Fehler 32). Das Umbenennen wird jetzt auch dann wiederholt.
+
 ## [0.58.0] - 2026-12-29
 
 ### Behoben
