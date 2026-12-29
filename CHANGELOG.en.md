@@ -5,6 +5,12 @@
 This file lists all notable changes to freemapper-core, newest first, each with the library it affects. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- `freemapper-update`: on Windows, update and rollback failed when another program, a virus scanner for one, held the program file for a moment (error 32). The rename is now retried then too.
+
 ## [0.58.0] - 2026-12-29
 
 ### Fixed

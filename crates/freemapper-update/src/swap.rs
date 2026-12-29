@@ -144,12 +144,13 @@ pub(crate) trait Renamer {
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
 }
 
-/// How often a rename refused with `PermissionDenied` is tried, and the pause in between: on Windows
-/// a virus scanner opens a fresh executable for a moment (like `freemapper_fs::rename_cache_file`).
+/// How often a rename refused because the file is held ([`is_held`]) is tried, and the pause in
+/// between: on Windows a virus scanner opens a fresh executable for a moment (like
+/// `freemapper_fs::rename_cache_file`).
 const RENAME_ATTEMPTS: u32 = 5;
 const RENAME_PAUSE: Duration = Duration::from_millis(100);
 
-/// `std::fs::rename`, tried again a few times while it fails with `PermissionDenied`.
+/// `std::fs::rename`, tried again a few times while the file is held.
 struct FsRenamer;
 
 impl Renamer for FsRenamer {
@@ -158,7 +159,15 @@ impl Renamer for FsRenamer {
     }
 }
 
-/// Runs `op` up to `attempts` times while it fails with `PermissionDenied`; other errors end at once.
+/// Another process has the file open for a moment: `PermissionDenied`, and on Windows also a sharing
+/// violation, which std leaves uncategorised.
+fn is_held(error: &io::Error) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    error.kind() == io::ErrorKind::PermissionDenied
+        || cfg!(windows) && error.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+}
+
+/// Runs `op` up to `attempts` times while [`is_held`] says its error may pass; others end at once.
 fn retry_denied(
     attempts: u32,
     pause: Duration,
@@ -167,7 +176,7 @@ fn retry_denied(
     let mut attempt = 1;
     loop {
         match op() {
-            Err(e) if e.kind() == io::ErrorKind::PermissionDenied && attempt < attempts => {
+            Err(e) if is_held(&e) && attempt < attempts => {
                 attempt += 1;
                 std::thread::sleep(pause);
             }
@@ -903,6 +912,19 @@ mod tests {
         });
         assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(calls.get(), 1);
+    }
+
+    /// Windows: the same scanner can also give a sharing violation (32), which std does not report as
+    /// `PermissionDenied`. Elsewhere 32 is another error and ends at once.
+    #[test]
+    fn rename_is_retried_on_a_sharing_violation_on_windows() {
+        let calls = Cell::new(0u32);
+        let result = retry_denied(5, Duration::ZERO, || {
+            calls.set(calls.get() + 1);
+            Err(io::Error::from_raw_os_error(32))
+        });
+        assert_eq!(result.unwrap_err().raw_os_error(), Some(32));
+        assert_eq!(calls.get(), if cfg!(windows) { 5 } else { 1 });
     }
 
     #[test]
