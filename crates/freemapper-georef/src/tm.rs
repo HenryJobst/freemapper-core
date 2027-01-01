@@ -6,9 +6,9 @@
 //! nanometers", eq. (35). Within a UTM zone the series is accurate to nanometres, far beyond what a map or a
 //! course needs. This is the one UTM implementation of the suite; [`crate::crs::Crs`] projects through it.
 //!
-//! Only the UTM projections are recognised from a map's CRS text ([`utm_from_crs`]): `EPSG:258NN` (ETRS89,
-//! GRS80), `EPSG:326NN` and `EPSG:327NN` (WGS84 north and south), also as `+init=epsg:...`, and `+proj=utm
-//! +zone=NN` on WGS84 or GRS80.
+//! Only the UTM projections and NZTM2000 are recognised from a map's CRS text ([`utm_from_crs`]): `EPSG:258NN`
+//! (ETRS89, GRS80), `EPSG:326NN` and `EPSG:327NN` (WGS84 north and south) and `EPSG:2193`, also as
+//! `+init=epsg:...`, and `+proj=utm +zone=NN` on WGS84 or GRS80.
 
 // Provenance: the projection, `Ellipsoid` and `utm_from_crs` with their tests come from freemapper-print's
 // `course/tm.rs` (freemapper-course 0.4.2, core ADR 0013), which used the series to n^4 and was forward only.
@@ -213,7 +213,7 @@ fn krueger_alpha(n: f64) -> [f64; 6] {
     ]
 }
 
-/// The projection a map's CRS text names, when it is a UTM projection this module knows.
+/// The projection a map's CRS text names, when it is a UTM projection or NZTM2000.
 pub fn utm_from_crs(spec: &str) -> Option<TransverseMercator> {
     let s = spec.trim().to_ascii_lowercase();
     if let Some(i) = s.find("epsg:") {
@@ -226,6 +226,9 @@ pub fn utm_from_crs(spec: &str) -> Option<TransverseMercator> {
             return None;
         }
         let code: u32 = code.parse().ok()?;
+        if code == 2193 {
+            return Some(TransverseMercator::nztm2000());
+        }
         let zone = u8::try_from(code % 100)
             .ok()
             .filter(|z| (1..=60).contains(z))?;
@@ -339,6 +342,16 @@ mod tests {
             "+proj=utm",
             "",
         ] {
+            assert_eq!(utm_from_crs(spec), None, "{spec}");
+        }
+    }
+
+    #[test]
+    fn utm_from_crs_reads_nztm2000() {
+        let nztm = TransverseMercator::nztm2000();
+        assert_eq!(utm_from_crs("EPSG:2193"), Some(nztm));
+        assert_eq!(utm_from_crs("+init=epsg:2193"), Some(nztm));
+        for spec in ["EPSG:2193x", "EPSG:2194", "EPSG:4167"] {
             assert_eq!(utm_from_crs(spec), None, "{spec}");
         }
     }
