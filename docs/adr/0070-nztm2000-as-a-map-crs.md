@@ -1,7 +1,7 @@
 # 0070. NZTM2000 as a map CRS
 
 Date: 2027-01-01
-Status: Accepted, extends [0015](0015-one-transverse-mercator.md)
+Status: Accepted, extends [0015](0015-the-georef-crate.md)
 
 ## Context
 
