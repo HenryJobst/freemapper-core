@@ -14,7 +14,7 @@
 #   machete    no dependency is declared and never used
 #   actions    every action in `.github/workflows` hangs on a commit
 #   adr        `docs/adr/README.md` lists exactly the ADRs that exist
-#   changelog  `CHANGELOG.md` and `CHANGELOG.en.md` match `Cargo.toml`
+#   changelog  `CHANGELOG.de.md` and `CHANGELOG.md` match `Cargo.toml`
 #   badges     the README badges match the data in the repository
 #   tests      `docs/tests.json` names the number of tests the sources declare (`tests --fix` rewrites it)
 #   budget     the timed test run (`TEST_SECONDS`) stays within `budget_seconds` of `docs/tests.json`
@@ -68,7 +68,7 @@ rust_files() {
 # `_typos.toml` holds the German words that stand as quotes in English text.
 english_documents() {
   git ls-files '*.md' | grep -Ev \
-    '^(examples/|tests/fixtures/|assets/|docs/ai-cost/|docs/manual/de\.md$|docs/glossary\.md$|README\.md$|CHANGELOG\.md$)' |
+    '^(examples/|tests/fixtures/|assets/|docs/ai-cost/|docs/manual/de\.md$|docs/glossary\.md$)|\.de\.md$' |
     grep -E '(\.en\.md$|(^|/)AGENTS\.md$|(^|/)CLAUDE\.md$|^docs/adr/|^docs/superpowers/|/en\.md$)'
 }
 
@@ -179,21 +179,21 @@ gate_changelog() {
     return
   fi
 
+  grep -q "^## \[$version\]" CHANGELOG.de.md || report "CHANGELOG.de.md has no section for $version"
   grep -q "^## \[$version\]" CHANGELOG.md || report "CHANGELOG.md has no section for $version"
-  grep -q "^## \[$version\]" CHANGELOG.en.md || report "CHANGELOG.en.md has no section for $version"
 
   # The section for the next change is optional, because a release turns it into
   # the released one; it must stand in both files or in neither.
-  if [ "$(grep -c '^## \[Unveröffentlicht\]' CHANGELOG.md)" -ne \
-    "$(grep -c '^## \[Unreleased\]' CHANGELOG.en.md)" ]; then
+  if [ "$(grep -c '^## \[Unveröffentlicht\]' CHANGELOG.de.md)" -ne \
+    "$(grep -c '^## \[Unreleased\]' CHANGELOG.md)" ]; then
     report "one changelog has an open section for the next change, the other has not"
   fi
 
-  headings_de=$(grep -E '^## \[' CHANGELOG.md | sed -e 's/^## \[Unveröffentlicht\]/## [Unreleased]/' -e 's/ - .*//')
-  headings_en=$(grep -E '^## \[' CHANGELOG.en.md | sed -e 's/ - .*//')
+  headings_de=$(grep -E '^## \[' CHANGELOG.de.md | sed -e 's/^## \[Unveröffentlicht\]/## [Unreleased]/' -e 's/ - .*//')
+  headings_en=$(grep -E '^## \[' CHANGELOG.md | sed -e 's/ - .*//')
 
   if [ "$headings_de" != "$headings_en" ]; then
-    report "CHANGELOG.md and CHANGELOG.en.md name different versions"
+    report "CHANGELOG.de.md and CHANGELOG.md name different versions"
   fi
 }
 

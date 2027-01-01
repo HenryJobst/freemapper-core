@@ -101,16 +101,16 @@ EOF
 
 failed=0
 
-for document in README.md README.en.md; do
+for document in README.md README.de.md; do
   if ! grep -qF "$start" "$document" || ! grep -qF "$end" "$document"; then
     echo "badges.sh: $document carries no badge markers" >&2
     failed=1
     continue
   fi
 
-  language=de
+  language=en
   case "$document" in
-  *.en.md) language=en ;;
+  *.de.md) language=de ;;
   esac
 
   desired=$(badge_block "$language")
