@@ -7,6 +7,8 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+## [0.59.0] - 2027-01-01
+
 ### Neu
 
 - `freemapper-georef`, `freemapper-contract`, `freemapper-omap`: Karten in NZTM2000 (EPSG:2193, Neuseeland). `Crs` kennt das Gitter, die CRS-Angabe wird gelesen, solche Karten bestehen die Vertragsprüfung, und der OCAD-Leser kennt ihren Gittercode 19000 (ADR 0070).

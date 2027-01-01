@@ -7,6 +7,8 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.59.0] - 2027-01-01
+
 ### Added
 
 - `freemapper-georef`, `freemapper-contract`, `freemapper-omap`: maps in NZTM2000 (EPSG:2193, New Zealand). `Crs` knows the grid, its CRS text is read, such maps pass the contract check and the OCAD reader knows their grid code 19000 (ADR 0070).
