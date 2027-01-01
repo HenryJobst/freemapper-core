@@ -70,6 +70,19 @@ impl TransverseMercator {
         }
     }
 
+    /// NZTM2000 (EPSG:2193): GRS80, central meridian 173° E, scale 0.9996, false easting 1 600 000 m,
+    /// false northing 10 000 000 m.
+    pub fn nztm2000() -> Self {
+        Self {
+            ellipsoid: GRS80,
+            lat0: 0.0,
+            lon0: 173.0,
+            k0: 0.9996,
+            false_easting: 1_600_000.0,
+            false_northing: 10_000_000.0,
+        }
+    }
+
     /// Easting and northing (m) of `lat`, `lon` (degrees). Not finite for points 90 degrees or more from
     /// the central meridian.
     pub fn forward(&self, lat: f64, lon: f64) -> (f64, f64) {
