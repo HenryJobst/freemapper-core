@@ -4,7 +4,7 @@
 
 
 <!-- badges:start -->
-[![Tests](https://img.shields.io/badge/Tests-1351-blue)](docs/tests.json) [![Test budget](https://img.shields.io/badge/Test_budget-2_min-blue)](docs/tests.json) [![Line coverage](https://img.shields.io/badge/Coverage-96.3%25-brightgreen)](docs/coverage.json) [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue)](Cargo.toml) [![ADRs](https://img.shields.io/badge/ADRs-69-blue)](docs/adr/README.md) [![Hygiene](https://img.shields.io/badge/Hygiene-18-brightgreen)](scripts/check.sh) [![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue)](LICENSE)
+[![Tests](https://img.shields.io/badge/Tests-1356-blue)](docs/tests.json) [![Test budget](https://img.shields.io/badge/Test_budget-2_min-blue)](docs/tests.json) [![Line coverage](https://img.shields.io/badge/Coverage-96.3%25-brightgreen)](docs/coverage.json) [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue)](Cargo.toml) [![ADRs](https://img.shields.io/badge/ADRs-69-blue)](docs/adr/README.md) [![Hygiene](https://img.shields.io/badge/Hygiene-18-brightgreen)](scripts/check.sh) [![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue)](LICENSE)
 <!-- badges:end -->
 
 <!-- claude-cost:start -->
@@ -32,7 +32,7 @@ The project is just starting. So far it contains `freemapper-contract`, `freemap
 |---|---|---|---|
 | `freemapper-text` | program texts with Fluent, language detection | freemapper-courseplan | included |
 | `freemapper-rules` | rule profiles for checks, read and validated against an app schema | freemapper-courseplan, freemapper-print | included |
-| `freemapper-georef` | coordinates and coordinate systems: UTM projection (Transverse Mercator) for ETRS89 and WGS84, EPSG:25832 and 25833, forward and inverse, bounding boxes, tile names; no dependencies | freemapper, freemapper-print | included |
+| `freemapper-georef` | coordinates and coordinate systems: UTM projection (Transverse Mercator) for ETRS89 and WGS84, EPSG:25828 to 25836, NZTM2000 (EPSG:2193), forward and inverse, bounding boxes, tile names; no dependencies | freemapper, freemapper-print | included |
 | `freemapper-fs` | writing, copying and removing inside the project folder without following a link | freemapper | included |
 | `freemapper-omap` | map model, reading .omap, embedded symbol sets ISSprOM 2019 and school map 2019; no writer yet | freemapper, freemapper-print | included |
 | `freemapper-render` | map rendering: drawing OOM symbols, the page builder, the page model, PDF and SVG output, hit test, the embedded Arimo font | freemapper-print | included |

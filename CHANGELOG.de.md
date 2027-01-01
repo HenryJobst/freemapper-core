@@ -7,8 +7,13 @@ Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.
 
 ## [Unveröffentlicht]
 
+### Neu
+
+- `freemapper-georef`, `freemapper-contract`, `freemapper-omap`: Karten in NZTM2000 (EPSG:2193, Neuseeland). `Crs` kennt das Gitter, die CRS-Angabe wird gelesen, solche Karten bestehen die Vertragsprüfung, und der OCAD-Leser kennt ihren Gittercode 19000 (ADR 0070).
+
 ### Geändert
 
+- `freemapper-georef`: `Crs::utm_zone` liefert `Option<u8>`, weil NZTM2000 keine UTM-Zone ist. Apps, die die Funktion aufrufen, müssen `None` behandeln.
 - Englisch steht vorn: `README.md`, `CHANGELOG.md` und die übrigen Dokumente sind englisch, Deutsch steht in `X.de.md`.
 
 ## [0.58.2] - 2027-01-01

@@ -7,8 +7,13 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `freemapper-georef`, `freemapper-contract`, `freemapper-omap`: maps in NZTM2000 (EPSG:2193, New Zealand). `Crs` knows the grid, its CRS text is read, such maps pass the contract check and the OCAD reader knows their grid code 19000 (ADR 0070).
+
 ### Changed
 
+- `freemapper-georef`: `Crs::utm_zone` returns `Option<u8>`, because NZTM2000 is not a UTM zone. Apps that call it have to handle `None`.
 - English comes first: `README.md`, `CHANGELOG.md` and the other documents are English, German is in `X.de.md`.
 
 ## [0.58.2] - 2027-01-01
