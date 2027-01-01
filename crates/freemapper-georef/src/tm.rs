@@ -51,7 +51,7 @@ pub struct Projected {
     pub easting: f64,
     pub northing: f64,
     /// Grid convergence in degrees: angle from true north to grid north, negative west of the central
-    /// meridian (same sign convention as OOM).
+    /// meridian in the northern hemisphere and positive there in the southern (same sign convention as OOM).
     pub convergence_deg: f64,
     /// Point scale factor.
     pub scale_factor: f64,

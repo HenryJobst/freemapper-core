@@ -212,7 +212,8 @@ impl Crs {
     }
 
     /// Grid convergence in degrees: angle from true north to grid north, negative west of the
-    /// central meridian (same sign convention as OOM).
+    /// central meridian in the northern hemisphere and positive there in the southern (same sign
+    /// convention as OOM).
     pub fn convergence_deg(self, p: LatLon) -> f64 {
         self.project(p).convergence_deg
     }

@@ -1,6 +1,6 @@
 [package]
 name = "freemapper-georef"
-description = "Coordinate reference systems for the freemapper suite: UTM (Transverse Mercator), EPSG:25832/25833, bounding boxes and tile ids"
+description = "Coordinate reference systems for the freemapper suite: UTM and NZTM2000 (Transverse Mercator), bounding boxes and tile ids"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
