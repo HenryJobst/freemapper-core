@@ -1,58 +1,58 @@
 # freemapper-core
 
-[English version](README.en.md)
+[Deutsche Version](README.de.md)
 
 
 <!-- badges:start -->
-[![Tests](https://img.shields.io/badge/Tests-1351-blue)](docs/tests.json) [![Testbudget](https://img.shields.io/badge/Testbudget-2_min-blue)](docs/tests.json) [![Zeilenabdeckung](https://img.shields.io/badge/Coverage-96.3%25-brightgreen)](docs/coverage.json) [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue)](Cargo.toml) [![ADRs](https://img.shields.io/badge/ADRs-69-blue)](docs/adr/README.md) [![Hygiene](https://img.shields.io/badge/Hygiene-18-brightgreen)](scripts/check.sh) [![Lizenz](https://img.shields.io/badge/Lizenz-AGPL--3.0--or--later-blue)](LICENSE)
+[![Tests](https://img.shields.io/badge/Tests-1351-blue)](docs/tests.json) [![Test budget](https://img.shields.io/badge/Test_budget-2_min-blue)](docs/tests.json) [![Line coverage](https://img.shields.io/badge/Coverage-96.3%25-brightgreen)](docs/coverage.json) [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue)](Cargo.toml) [![ADRs](https://img.shields.io/badge/ADRs-69-blue)](docs/adr/README.md) [![Hygiene](https://img.shields.io/badge/Hygiene-18-brightgreen)](scripts/check.sh) [![License](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue)](LICENSE)
 <!-- badges:end -->
 
 <!-- claude-cost:start -->
-[![KI-Aufwand (Claude API): 0 $](https://img.shields.io/badge/KI--Aufwand%20%28Claude%20API%29-0%20%24-8A2BE2)](docs/ai-cost/history.csv)
+[![AI effort (Claude API): $0](https://img.shields.io/badge/AI%20effort%20%28Claude%20API%29-%240-8A2BE2)](docs/ai-cost/history.csv)
 <!-- claude-cost:end -->
 
-Die Entstehung der Bibliotheken ist im KI-Aufwand der Anwendungen erfasst, vor allem in freemapper und freemapper-courseplan; das Badge zählt nur Sessions, die direkt in freemapper-core gestartet wurden.
+The libraries were built mostly in the sessions of the apps, above all freemapper and freemapper-courseplan, and that effort is counted there; this badge counts only sessions started directly in freemapper-core.
 
-Gemeinsame Bibliotheken der freemapper-Suite. Was mehr als eine der Anwendungen braucht, steht hier einmal statt
-als Kopie in jeder:
+Shared libraries of the freemapper suite. Code that more than one of the apps needs is kept here once instead of
+as a copy in each:
 
-- [freemapper](https://github.com/HenryJobst/freemapper) – Karten aus offenen Daten,
-- [freemapper-courseplan](https://github.com/HenryJobst/freemapper-courseplan) – Bahnlegung,
-- [freemapper-print](https://github.com/HenryJobst/freemapper-print) – Druck von Karten und Bahnen.
+- [freemapper](https://github.com/HenryJobst/freemapper) – maps from open data,
+- [freemapper-courseplan](https://github.com/HenryJobst/freemapper-courseplan) – course setting,
+- [freemapper-print](https://github.com/HenryJobst/freemapper-print) – printing maps and courses.
 
-Die Android-App [freemapper-transfer](https://github.com/HenryJobst/freemapper-transfer) bringt die Karte aufs Tablet und zurück. Sie ist in Kotlin geschrieben und nutzt
-diese Bibliotheken nicht.
+The Android app [freemapper-transfer](https://github.com/HenryJobst/freemapper-transfer) takes the map to the tablet and back. It is written in Kotlin and does not use
+these libraries.
 
-## Stand
+## Status
 
-Das Projekt beginnt gerade. Enthalten sind bisher `freemapper-contract`, `freemapper-course`, `freemapper-fs`, `freemapper-georef`,
-`freemapper-omap`, `freemapper-printrules`, `freemapper-render`, `freemapper-rules`, `freemapper-text`, `freemapper-update` und `freemapper-web`, die anderen Bibliotheken sind geplant:
+The project is just starting. So far it contains `freemapper-contract`, `freemapper-course`, `freemapper-fs`, `freemapper-georef`,
+`freemapper-omap`, `freemapper-printrules`, `freemapper-render`, `freemapper-rules`, `freemapper-text`, `freemapper-update` and `freemapper-web`; the other libraries are planned:
 
-| Bibliothek | Inhalt | kommt aus | Stand |
+| Library | Content | comes from | Status |
 |---|---|---|---|
-| `freemapper-text` | Programmtexte mit Fluent, Spracherkennung | freemapper-courseplan | enthalten |
-| `freemapper-rules` | Regelprofile für Prüfungen, gelesen und geprüft nach einem Schema der Anwendung | freemapper-courseplan, freemapper-print | enthalten |
-| `freemapper-georef` | Koordinaten und Koordinatensysteme: UTM-Projektion (Transverse Mercator) für ETRS89 und WGS84, EPSG:25832 und 25833, Hin- und Rückrechnung, Begrenzungsrechtecke, Kachelnamen; ohne Abhängigkeiten | freemapper, freemapper-print | enthalten |
-| `freemapper-fs` | Schreiben, Kopieren und Löschen im Projektordner, ohne einer Verknüpfung zu folgen | freemapper | enthalten |
-| `freemapper-omap` | Kartenmodell, .omap lesen, eingebettete Symbolsätze ISSprOM 2019 und Schulkarte 2019; noch ohne Schreiben | freemapper, freemapper-print | enthalten |
-| `freemapper-render` | Kartendarstellung: OOM-Symbole zeichnen, Seitenaufbau, Seitenmodell, PDF- und SVG-Ausgabe, Treffertest, eingebettete Schrift Arimo | freemapper-print | enthalten |
-| `freemapper-printrules` | Druckregeln als Daten: Kartenarten, Symbolgrößentabelle je Druckmaßstab, Nordlinienabstand, Kurssymbolgrößen des Profils `iof-print` | freemapper-print | enthalten |
-| `freemapper-web` | Rahmen für lokale Webseiten: Server auf 127.0.0.1 oder einer Adresse des Netzwerks mit Token im Pfad, Host- und Origin-Prüfung, Sicherheitsheader, eingebettete Dateien, Browser öffnen; die Suite-Oberfläche (gemeinsames CSS und Module unter `/{token}/suite/`, Revision, Sprache der Seitentexte, Prüfung der Seitenregeln) | freemapper, freemapper-courseplan | enthalten |
-| `freemapper-contract` | Vertrag zwischen freemapper und seinen Lesern: Kartenart, Leser der Begleitdatei, reservierte Wörter, Objektklassen, Bestandsaufnahme, Vokabular und Regeln für Karte und Begleitdatei; mit dem Feature `fixtures` fünf Karten von freemapper samt Erwartungswerten für die Tests der Anwendungen | freemapper | enthalten |
-| `freemapper-course` | Bahnen, .ppen und IOF-XML lesen, Einpassung in die Karte, Nummernplatzierung für eine ganze Bahn, Teilen an Kartenwechseln, Symbole der Postenbeschreibung; schreibt auch .ppen, neu oder als Patch einer vorhandenen Datei | freemapper-print, freemapper-courseplan | enthalten |
-| `freemapper-update` | Selbst-Aktualisierung aus signierten Veröffentlichungen: Manifest, minisign-Prüfung mit Schlüsselliste, Versionen, Hostregel, Prüfvermerk und Modus, Tausch der Programmdatei mit Rückweg; das Netz liefern die Anwendungen über `UpdateSource` | freemapper | enthalten |
+| `freemapper-text` | program texts with Fluent, language detection | freemapper-courseplan | included |
+| `freemapper-rules` | rule profiles for checks, read and validated against an app schema | freemapper-courseplan, freemapper-print | included |
+| `freemapper-georef` | coordinates and coordinate systems: UTM projection (Transverse Mercator) for ETRS89 and WGS84, EPSG:25832 and 25833, forward and inverse, bounding boxes, tile names; no dependencies | freemapper, freemapper-print | included |
+| `freemapper-fs` | writing, copying and removing inside the project folder without following a link | freemapper | included |
+| `freemapper-omap` | map model, reading .omap, embedded symbol sets ISSprOM 2019 and school map 2019; no writer yet | freemapper, freemapper-print | included |
+| `freemapper-render` | map rendering: drawing OOM symbols, the page builder, the page model, PDF and SVG output, hit test, the embedded Arimo font | freemapper-print | included |
+| `freemapper-printrules` | print rules as data: map kinds, symbol size table by print scale, north-line spacing, course symbol sizes of the profile `iof-print` | freemapper-print | included |
+| `freemapper-web` | shell for local web pages: server on 127.0.0.1 or an address of the network with token path, host and origin checks, security headers, embedded assets, opening the browser; the suite page frame (shared CSS and modules under `/{token}/suite/`, revision, language of the page texts, page rules check) | freemapper, freemapper-courseplan | included |
+| `freemapper-contract` | contract between freemapper and its readers: map kind, sidecar reader, reserved words, object classes, census, vocabulary and rules for map and sidecar file; with the feature `fixtures`, five maps written by freemapper with their expected values for the apps' tests | freemapper | included |
+| `freemapper-course` | courses, reading .ppen and IOF XML, fitting to the map, number placement for a whole course, cutting at map exchanges, control description symbols; also writes .ppen, new or as a patch of an existing file | freemapper-print, freemapper-courseplan | included |
+| `freemapper-update` | self-update from signed releases: manifest, minisign check against a key list, versions, host rule, check record and mode, swapping the executable with a way back; the apps bring the network through `UpdateSource` | freemapper | included |
 
-## Nutzung
+## Use
 
-Die Anwendungen binden die Bibliotheken, die sie brauchen, über Git mit fester Version ein:
+The apps include the libraries they need through git with a fixed version:
 
 ```toml
 freemapper-text = { git = "https://github.com/HenryJobst/freemapper-core", tag = "v0.5.1" }
 freemapper-rules = { git = "https://github.com/HenryJobst/freemapper-core", tag = "v0.5.1" }
 ```
 
-Wer eine Anwendung und eine Bibliothek zugleich ändert, legt freemapper-core neben die Anwendung
-(`../freemapper-core`) und trägt in der `Cargo.toml` der Anwendung vorübergehend den lokalen Ordner ein:
+To change an app and a library together, check freemapper-core out next to the app (`../freemapper-core`) and
+point the app's `Cargo.toml` at the local folder for the time being:
 
 ```toml
 [patch."https://github.com/HenryJobst/freemapper-core"]
@@ -60,11 +60,11 @@ freemapper-text = { path = "../freemapper-core/crates/freemapper-text" }
 freemapper-rules = { path = "../freemapper-core/crates/freemapper-rules" }
 ```
 
-Der Eintrag gilt nur zum Entwickeln. Vor dem Merge der Anwendung kommt er wieder heraus, nachdem die Änderung in
-freemapper-core veröffentlicht ist und die Anwendung die neue Version einbindet (Entscheidung 0006).
+The entry is for development only. It comes out again before the app is merged, once the change is released in
+freemapper-core and the app pins the new version (decision 0006).
 
-Entscheidungen stehen in [`docs/adr/`](docs/adr/README.md), Änderungen im [Changelog](CHANGELOG.md).
+Decisions are in [`docs/adr/`](docs/adr/README.md), changes in the [changelog](CHANGELOG.md).
 
-## Lizenz
+## Licence
 
-AGPL-3.0-or-later, siehe [LICENSE](LICENSE). Die Symbolsätze und Testkarten von OpenOrienteering Mapper behalten ihre eigene Lizenz, GPL-3.0 (neben ihnen aufgeführt).
+AGPL-3.0-or-later, see [LICENSE](LICENSE). The OpenOrienteering Mapper symbol sets and fixtures keep their own licence, GPL-3.0 (listed beside them).
