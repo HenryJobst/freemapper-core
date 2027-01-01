@@ -30,6 +30,7 @@ fn epsg_of_grid_code(code: i64) -> Option<u32> {
         8009 => Some(25834),
         8010 => Some(25835),
         8011 => Some(25836),
+        19000 => Some(2193),
         _ => None,
     }
 }
@@ -149,6 +150,7 @@ mod tests {
             (8009, 25834),
             (8010, 25835),
             (8011, 25836),
+            (19000, 2193),
         ] {
             let s = format!("\tm4000\tr1\tx1\ty2\ti{code}");
             let (g, _) = read(s.as_bytes()).unwrap();
@@ -157,6 +159,7 @@ mod tests {
         // An unknown code keeps the position and leaves the CRS open (never a guessed UTM zone).
         for i in [
             &b"\ti99999"[..],
+            b"\ti19001",
             b"\ti8008.5",
             b"\ti-1",
             b"\ti4294967296",

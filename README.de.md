@@ -4,7 +4,7 @@
 
 
 <!-- badges:start -->
-[![Tests](https://img.shields.io/badge/Tests-1351-blue)](docs/tests.json) [![Testbudget](https://img.shields.io/badge/Testbudget-2_min-blue)](docs/tests.json) [![Zeilenabdeckung](https://img.shields.io/badge/Coverage-96.3%25-brightgreen)](docs/coverage.json) [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue)](Cargo.toml) [![ADRs](https://img.shields.io/badge/ADRs-69-blue)](docs/adr/README.md) [![Hygiene](https://img.shields.io/badge/Hygiene-18-brightgreen)](scripts/check.sh) [![Lizenz](https://img.shields.io/badge/Lizenz-AGPL--3.0--or--later-blue)](LICENSE)
+[![Tests](https://img.shields.io/badge/Tests-1356-blue)](docs/tests.json) [![Testbudget](https://img.shields.io/badge/Testbudget-2_min-blue)](docs/tests.json) [![Zeilenabdeckung](https://img.shields.io/badge/Coverage-96.3%25-brightgreen)](docs/coverage.json) [![MSRV](https://img.shields.io/badge/MSRV-1.88-blue)](Cargo.toml) [![ADRs](https://img.shields.io/badge/ADRs-70-blue)](docs/adr/README.md) [![Hygiene](https://img.shields.io/badge/Hygiene-18-brightgreen)](scripts/check.sh) [![Lizenz](https://img.shields.io/badge/Lizenz-AGPL--3.0--or--later-blue)](LICENSE)
 <!-- badges:end -->
 
 <!-- claude-cost:start -->
@@ -32,7 +32,7 @@ Das Projekt beginnt gerade. Enthalten sind bisher `freemapper-contract`, `freema
 |---|---|---|---|
 | `freemapper-text` | Programmtexte mit Fluent, Spracherkennung | freemapper-courseplan | enthalten |
 | `freemapper-rules` | Regelprofile für Prüfungen, gelesen und geprüft nach einem Schema der Anwendung | freemapper-courseplan, freemapper-print | enthalten |
-| `freemapper-georef` | Koordinaten und Koordinatensysteme: UTM-Projektion (Transverse Mercator) für ETRS89 und WGS84, EPSG:25832 und 25833, Hin- und Rückrechnung, Begrenzungsrechtecke, Kachelnamen; ohne Abhängigkeiten | freemapper, freemapper-print | enthalten |
+| `freemapper-georef` | Koordinaten und Koordinatensysteme: UTM-Projektion (Transverse Mercator) für ETRS89 und WGS84, EPSG:25828 bis 25836, NZTM2000 (EPSG:2193), Hin- und Rückrechnung, Begrenzungsrechtecke, Kachelnamen; ohne Abhängigkeiten | freemapper, freemapper-print | enthalten |
 | `freemapper-fs` | Schreiben, Kopieren und Löschen im Projektordner, ohne einer Verknüpfung zu folgen | freemapper | enthalten |
 | `freemapper-omap` | Kartenmodell, .omap lesen, eingebettete Symbolsätze ISSprOM 2019 und Schulkarte 2019; noch ohne Schreiben | freemapper, freemapper-print | enthalten |
 | `freemapper-render` | Kartendarstellung: OOM-Symbole zeichnen, Seitenaufbau, Seitenmodell, PDF- und SVG-Ausgabe, Treffertest, eingebettete Schrift Arimo | freemapper-print | enthalten |

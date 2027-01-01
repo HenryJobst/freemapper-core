@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Coordinate reference systems: ETRS89 / UTM zones 28N through 34N (EPSG:25828 to EPSG:25834), and
-//! the Polish source grid PL-1992.
+//! Coordinate reference systems: ETRS89 / UTM zones 28N through 36N (EPSG:25828 to EPSG:25836),
+//! NZTM2000 (EPSG:2193) and the Polish source grid PL-1992.
 //!
 // Provenance: freemapper `crates/freemapper/src/crs.rs` (freemapper v0.9.0, commit 0f25841), public items
 // and tests unchanged. The Krüger series moved to [`crate::tm`], the one Transverse Mercator implementation;
@@ -77,7 +77,7 @@ pub const EPSG_UTM33: u32 = 25833;
 /// Central meridian of UTM zone 33 in degrees (zone 32: 9°).
 use crate::tm::{GRS80, Projected, TransverseMercator};
 
-/// A projected CRS freemapper works in: ETRS89 / UTM zones 28N through 36N.
+/// A projected CRS freemapper works in: ETRS89 / UTM zones 28N through 36N, or NZTM2000.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Crs {
     /// EPSG:25828, the Canary Islands. REGCAN95 / UTM zone 28N (EPSG:4083) is the same to well under
@@ -99,15 +99,29 @@ pub enum Crs {
     Utm35,
     /// EPSG:25836, eastern Finland and the north-east.
     Utm36,
+    /// EPSG:2193, New Zealand Transverse Mercator (NZGD2000, treated as identical to WGS84).
+    Nztm2000,
 }
 
 impl Crs {
     pub fn epsg(self) -> u32 {
-        25800 + u32::from(self.utm_zone())
+        match self {
+            Self::Utm28 => 25828,
+            Self::Utm29 => 25829,
+            Self::Utm30 => 25830,
+            Self::Utm31 => 25831,
+            Self::Utm32 => 25832,
+            Self::Utm33 => EPSG_UTM33,
+            Self::Utm34 => 25834,
+            Self::Utm35 => 25835,
+            Self::Utm36 => 25836,
+            Self::Nztm2000 => 2193,
+        }
     }
 
     pub fn from_epsg(epsg: u32) -> Option<Self> {
         match epsg {
+            2193 => Some(Self::Nztm2000),
             25828 => Some(Self::Utm28),
             25829 => Some(Self::Utm29),
             25830 => Some(Self::Utm30),
@@ -121,18 +135,19 @@ impl Crs {
         }
     }
 
-    /// UTM zone number.
-    pub fn utm_zone(self) -> u8 {
+    /// UTM zone number; `None` for a grid that is not UTM.
+    pub fn utm_zone(self) -> Option<u8> {
         match self {
-            Self::Utm28 => 28,
-            Self::Utm29 => 29,
-            Self::Utm30 => 30,
-            Self::Utm31 => 31,
-            Self::Utm32 => 32,
-            Self::Utm33 => 33,
-            Self::Utm34 => 34,
-            Self::Utm35 => 35,
-            Self::Utm36 => 36,
+            Self::Utm28 => Some(28),
+            Self::Utm29 => Some(29),
+            Self::Utm30 => Some(30),
+            Self::Utm31 => Some(31),
+            Self::Utm32 => Some(32),
+            Self::Utm33 => Some(33),
+            Self::Utm34 => Some(34),
+            Self::Utm35 => Some(35),
+            Self::Utm36 => Some(36),
+            Self::Nztm2000 => None,
         }
     }
 
@@ -159,7 +174,11 @@ impl Crs {
 
     /// The projection of this CRS, for callers that work with [`crate::tm`] directly.
     pub fn transverse_mercator(self) -> TransverseMercator {
-        TransverseMercator::utm(self.utm_zone(), false, GRS80)
+        // `utm_zone` is `None` for NZTM2000 alone.
+        match self.utm_zone() {
+            Some(zone) => TransverseMercator::utm(zone, false, GRS80),
+            None => TransverseMercator::nztm2000(),
+        }
     }
 
     fn project(self, p: LatLon) -> Projected {
@@ -193,7 +212,8 @@ impl Crs {
     }
 
     /// Grid convergence in degrees: angle from true north to grid north, negative west of the
-    /// central meridian (same sign convention as OOM).
+    /// central meridian in the northern hemisphere and positive there in the southern (same sign
+    /// convention as OOM).
     pub fn convergence_deg(self, p: LatLon) -> f64 {
         self.project(p).convergence_deg
     }
@@ -259,6 +279,67 @@ pub fn point_scale_factor(p: LatLon) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nztm2000_matches_proj() {
+        for (lat, lon, e, n) in [
+            (-41.2865, 174.7762, 1748735.5531, 5427916.4789),
+            (-36.8485, 174.7633, 1757209.2535, 5920482.8089),
+            (-45.8742, 170.5036, 1406262.1590, 4916899.0331),
+            (-41.0, 173.0, 1_600_000.0, 5461242.9382),
+        ] {
+            let p = Crs::Nztm2000.forward(LatLon { lat, lon });
+            assert!(
+                (p.easting - e).abs() < 0.001 && (p.northing - n).abs() < 0.001,
+                "{p:?}"
+            );
+            let back = Crs::Nztm2000.inverse(p).unwrap();
+            assert!(
+                (back.lat - lat).abs() < 1e-9 && (back.lon - lon).abs() < 1e-9,
+                "{back:?}"
+            );
+        }
+        assert_eq!(Crs::Nztm2000.epsg(), 2193);
+        assert_eq!(Crs::from_epsg(2193), Some(Crs::Nztm2000));
+        assert_eq!(Crs::from_epsg(2194), None);
+        assert_eq!(Crs::Nztm2000.utm_zone(), None);
+    }
+
+    #[test]
+    fn nztm2000_across_the_antimeridian() {
+        let west = Crs::Nztm2000.forward(LatLon {
+            lat: -43.9,
+            lon: -176.5,
+        });
+        let east = Crs::Nztm2000.forward(LatLon {
+            lat: -43.9,
+            lon: 183.5,
+        });
+        assert!(
+            (west.easting - east.easting).abs() < 0.001,
+            "{west:?} {east:?}"
+        );
+        assert!(
+            (west.northing - east.northing).abs() < 0.001,
+            "{west:?} {east:?}"
+        );
+    }
+
+    #[test]
+    fn convergence_in_the_southern_hemisphere_follows_true_north() {
+        for lon in [170.5, 175.5] {
+            let p = LatLon { lat: -41.0, lon };
+            let a = Crs::Nztm2000.forward(p);
+            let b = Crs::Nztm2000.forward(LatLon {
+                lat: p.lat + 1e-4,
+                lon,
+            });
+            let true_north = (b.easting - a.easting)
+                .atan2(b.northing - a.northing)
+                .to_degrees();
+            assert!((Crs::Nztm2000.convergence_deg(p) + true_north).abs() < 1e-4);
+        }
+    }
 
     #[test]
     fn utm33_inverse_reports_impossible_points() {
@@ -425,7 +506,7 @@ mod tests {
         assert!((p.easting - 500_833.243).abs() < 0.002, "{p:?}");
         assert!((p.northing - 5_786_586.672).abs() < 0.002, "{p:?}");
         assert_eq!(Crs::Utm34.epsg(), 25834);
-        assert_eq!(Crs::Utm34.utm_zone(), 34);
+        assert_eq!(Crs::Utm34.utm_zone(), Some(34));
         assert_eq!(Crs::from_epsg(25834), Some(Crs::Utm34));
         let back = Crs::Utm34.inverse(p).unwrap();
         assert!((back.lat - warsaw.lat).abs() < 1e-9 && (back.lon - warsaw.lon).abs() < 1e-9);
@@ -436,7 +517,7 @@ mod tests {
         // The central meridians are 27° and 33° E: easting 500 000 m on them.
         for (crs, zone, epsg, lon) in [(Crs::Utm35, 35, 25835, 27.0), (Crs::Utm36, 36, 25836, 33.0)]
         {
-            assert_eq!((crs.utm_zone(), crs.epsg()), (zone, epsg));
+            assert_eq!((crs.utm_zone(), crs.epsg()), (Some(zone), epsg));
             assert_eq!(Crs::from_epsg(epsg), Some(crs));
             let p = crs.forward(LatLon { lat: 62.0, lon });
             assert!((p.easting - 500_000.0).abs() < 1e-6, "{p:?}");
@@ -542,7 +623,7 @@ mod tests {
             assert!((restored.lat - lat).abs() < 1e-8 && (restored.lon - lon).abs() < 1e-8);
         }
         assert_eq!(Crs::Utm28.epsg(), 25828);
-        assert_eq!(Crs::Utm28.utm_zone(), 28);
+        assert_eq!(Crs::Utm28.utm_zone(), Some(28));
         assert_eq!(Crs::from_epsg(25828), Some(Crs::Utm28));
     }
 
