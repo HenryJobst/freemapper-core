@@ -5,6 +5,12 @@
 Hier stehen alle wichtigen Änderungen an freemapper-core, die neueste zuerst, jeweils mit der betroffenen
 Bibliothek. Das Format folgt [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [Unveröffentlicht]
+
+### Behoben
+
+- `freemapper-contract`, `freemapper-omap`: Karten in UTM 35N und 36N (EPSG:25835 und 25836, Finnland, Estland, Norwegen) bestehen die Vertragsprüfung, und der OCAD-Leser kennt ihre Gittercodes 8010 und 8011 (freemapper#759).
+
 ## [0.58.1] - 2026-12-29
 
 ### Behoben

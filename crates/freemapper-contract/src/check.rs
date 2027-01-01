@@ -61,7 +61,7 @@ pub struct Violation {
     pub detail: String,
 }
 
-const CRS_CODES: std::ops::RangeInclusive<u32> = 25828..=25834;
+const CRS_CODES: std::ops::RangeInclusive<u32> = 25828..=25836;
 
 /// Checks a map (OOM XML) and its sidecar (the text of `freemapper.toml`) against the rules. A map or
 /// sidecar that cannot be read at all is an error; everything else comes back as violations.
@@ -326,6 +326,15 @@ mod tests {
     #[test]
     fn british_utm_zones_are_valid_map_coordinates() {
         for epsg in [25829, 25830, 25831] {
+            let map = test_map(1000, &format!("+init=epsg:{epsg}"), &good_parts());
+            let sidecar = sidecar_with("crs", &format!("crs = {epsg}"));
+            assert_eq!(rules(&map, &sidecar), [], "EPSG:{epsg}");
+        }
+    }
+
+    #[test]
+    fn the_eastern_utm_zones_are_valid_map_coordinates() {
+        for epsg in [25835, 25836] {
             let map = test_map(1000, &format!("+init=epsg:{epsg}"), &good_parts());
             let sidecar = sidecar_with("crs", &format!("crs = {epsg}"));
             assert_eq!(rules(&map, &sidecar), [], "EPSG:{epsg}");

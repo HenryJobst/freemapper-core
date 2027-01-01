@@ -28,6 +28,8 @@ fn epsg_of_grid_code(code: i64) -> Option<u32> {
         8007 => Some(25832),
         8008 => Some(25833),
         8009 => Some(25834),
+        8010 => Some(25835),
+        8011 => Some(25836),
         _ => None,
     }
 }
@@ -145,6 +147,8 @@ mod tests {
             (8007, 25832),
             (8008, 25833),
             (8009, 25834),
+            (8010, 25835),
+            (8011, 25836),
         ] {
             let s = format!("\tm4000\tr1\tx1\ty2\ti{code}");
             let (g, _) = read(s.as_bytes()).unwrap();

@@ -5,6 +5,12 @@
 This file lists all notable changes to freemapper-core, newest first, each with the library it affects. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- `freemapper-contract`, `freemapper-omap`: maps in UTM 35N and 36N (EPSG:25835 and 25836, Finland, Estonia, Norway) pass the contract check, and the OCAD reader knows their grid codes 8010 and 8011 (freemapper#759).
+
 ## [0.58.1] - 2026-12-29
 
 ### Fixed
